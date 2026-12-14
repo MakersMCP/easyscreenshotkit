@@ -3737,8 +3737,11 @@ test("an address whose request head is longer than the proxy takes is said so, a
     for (const [given, words] of [
       [`${site.origin}/empty`, "net::ERR_HTTP_RESPONSE_CODE_FAILURE."],
       [long(site.origin), why],
-      [`http://${name}/`, why],
-      [`https://${name}/`, why],
+      // A host this long is far past the 253 characters DNS can name:
+      // Chrome 159 refuses it itself as an invalid address before it asks
+      // the proxy, where Chrome 155 asked the proxy for it.
+      [`http://${name}/`, [why, "net::ERR_INVALID_URL."]],
+      [`https://${name}/`, [why, "net::ERR_INVALID_URL."]],
       [`${site.origin}/redirect`, `it leads to ${site.origin}/landing, and the browser's request for that is longer than the 256 KB that easyscreenshotkit's proxy takes.`],
       [`http://user:pw@127.0.0.1:${port}/landing`, why],
       [`http://localhost:${port}/self`, why],
@@ -3746,7 +3749,10 @@ test("an address whose request head is longer than the proxy takes is said so, a
       chrome.guard = await guardFor(given);
       const tab = await openTab(chrome, DESKTOP);
       try {
-        await assert.rejects(navigate(tab, given), { message: `Could not open ${shownAddress(given)}: ${words}` }, given.slice(0, 60));
+        await assert.rejects(navigate(tab, given), (err) => {
+          assert.ok([words].flat().some((one) => err.message === `Could not open ${shownAddress(given)}: ${one}`), `${given.slice(0, 60)}: ${err.message.slice(0, 300)}`);
+          return true;
+        });
       } finally {
         await closeTab(chrome, tab);
       }
@@ -3944,9 +3950,17 @@ test("a page's notes count each host the proxy refused that is alike in all the 
   const root = tempDir();
   try {
     const { manifest } = await takeShots(`${origin}/`, { dir: path.join(root, "shots"), pages: 1, sizes: "desktop", timeLimit: 100_000 });
-    const notes = manifest.pages[0].notes.filter((note) => /nothing was sent there/.test(note));
+    // Chrome 159 refuses a name past DNS's bounds itself as an invalid
+    // address before it asks the proxy, so each is a file of the page's that
+    // did not load, in the browser's words, counted the same way; Chrome 155
+    // asked the proxy, which refused each.
+    const { shownAddress } = require("../skills/easyscreenshotkit/scripts/lib/address");
+    const all = manifest.pages[0].notes;
+    const notes = all.filter((note) => /nothing was sent there/.test(note));
     const named = `it asked for http://${prefix}`.slice(0, "it asked for ".length + 200) + `, which is ${UNRESOLVED}: nothing was sent there`;
-    assert.deepEqual(notes, [named, named, named, "it asked for 9 more addresses the run does not open: nothing was sent there"], notes.join("\n"));
+    const lost = `its data ${shownAddress(`http://${prefix}x0.example/data`)} did not load (net::ERR_INVALID_URL): its pictures may lack what its script draws from that data`;
+    if (notes.length) assert.deepEqual(notes, [named, named, named, "it asked for 9 more addresses the run does not open: nothing was sent there"], all.join("\n"));
+    else assert.deepEqual(all.filter((note) => /did not load/.test(note)), [lost, lost, lost, "9 more of its style sheets, scripts, fonts and data did not load"], all.join("\n"));
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
