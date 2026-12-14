@@ -14,15 +14,19 @@ const { spawn, spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { parseDemo, prepareDemoDir, openDemo, makeDemo, routesNote, tourNotes, what, frameAt, stepEntries, pageEntries } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { pickPages, tourSteps, SECTIONS } = require("../skills/easyscreenshotkit/scripts/lib/tour");
-const { routeLinks } = require("../skills/easyscreenshotkit/scripts/lib/pick");
+const { routeLinks, indexNotes, LONG_LINK, ROUTE_LINK, ROUTE_ELSEWHERE } = require("../skills/easyscreenshotkit/scripts/lib/pick");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { readSteps } = require("../skills/easyscreenshotkit/scripts/lib/steps");
 const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { findFfmpeg, makeGif, startVideo, gifIsWhole, mp4Frames } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { checkBackdrop } = require("../skills/easyscreenshotkit/scripts/lib/compose");
-const { readPng, pngOf, serve, near, descendants, relayBrowser, crashingBrowser, runUntilOver, tempProblem, sh, reachAt, mostParsed } = require("./helpers");
+const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
+const { readPng, pngOf, serve, near, descendants, relayBrowser, crashingBrowser, runUntilOver, tempProblem, missingOnCi, sh, reachAt, mostParsed, langSite, hostsSite, readsAt } = require("./helpers");
 const { noBus, privateBus, fakePortal } = require("./bus");
+
+// On CI a browser or an ffmpeg this machine lacks fails the file here.
+missingOnCi();
 
 const CLI = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/easyscreenshotkit.js");
 const ffmpeg = findFfmpeg();
@@ -60,15 +64,116 @@ test("a demo whose first page cannot be reached with a proxy setting set says th
     return file;
   };
   try {
-    const failed = (url) => `Could not open ${url}: net::ERR_CONNECTION_REFUSED`;
-    await assert.rejects(makeDemo("http://93.184.215.14/", { dir: path.join(root, "added"), steps: steps("wait.yaml", "steps:\n  - wait: 1\n"), gif: false, timeLimit: 120_000 }), { message: `opening http://93.184.215.14/: ${failed("http://93.184.215.14/")}.${word}` });
-    await assert.rejects(makeDemo("http://93.184.215.14/", { dir: path.join(root, "first"), steps: steps("visit.yaml", "steps:\n  - visit: /\n"), gif: false, timeLimit: 120_000 }), { message: `step 1 (visit): ${failed("http://93.184.215.14/")}.${word}` });
+    const failed = (url) => `Could not open ${url}: net::ERR_CONNECTION_REFUSED.`;
+    await assert.rejects(makeDemo("http://93.184.215.14/", { dir: path.join(root, "added"), steps: steps("wait.yaml", "steps:\n  - wait: 1\n"), gif: false, timeLimit: 120_000 }), { message: `opening http://93.184.215.14/: ${failed("http://93.184.215.14/")}${word}` });
+    await assert.rejects(makeDemo("http://93.184.215.14/", { dir: path.join(root, "first"), steps: steps("visit.yaml", "steps:\n  - visit: /\n"), gif: false, timeLimit: 120_000 }), { message: `step 1 (visit): ${failed("http://93.184.215.14/")}${word}` });
     await assert.rejects(makeDemo(`${origin}/`, { dir: path.join(root, "later"), steps: steps("later.yaml", "steps:\n  - visit: /\n  - visit: http://93.184.215.15/\n"), gif: false, timeLimit: 120_000 }), { message: `step 2 (visit): ${failed("http://93.184.215.15/")}` });
   } finally {
     if (saved === undefined) delete process.env.HTTPS_PROXY;
     else process.env.HTTPS_PROXY = saved;
     stand.restore();
     server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The first page of a demo from a steps file is judged by the address its
+// first step visited, not by the address given: words name an address by
+// its first 200 characters (see shownAddress() in address.js), and a first
+// visit on a public name whose first 193 characters are those of the name
+// under localhost given, of labels of 60, 60, 60 and 50 characters, which
+// DNS allows, has the same first 200 characters as the address given.
+// Judged by the address given, the demo that could not reach the public
+// name said nothing of the proxy a setting names (Chrome 155). No
+// connection to the public address leaves this machine (see helpers.js
+// reachAt()).
+test("a demo whose first visit on a public name that starts as the long local name given cannot be reached says the kit does not use the proxy", { skip: missing, timeout: 240_000 }, async () => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-proxied-visit-"));
+  const labels = `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(50)}`;
+  const given = `http://${labels}.localhost:3000/`;
+  const visited = `http://${labels}.example/`;
+  assert.equal(visited.slice(0, 200), given.slice(0, 200));
+  const names = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"];
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const stand = reachAt({});
+  const word = " easyscreenshotkit does not use the proxy HTTPS_PROXY names: its browser and its own requests connect to each site themselves, so on a network that reaches the web only through that proxy, it reaches no site.";
+  const file = path.join(root, "visit.yaml");
+  fs.writeFileSync(file, `steps:\n  - visit: ${visited}\n`);
+  try {
+    for (const name of names) delete process.env[name];
+    process.env.HTTPS_PROXY = "http://user:secret@proxy.example:3128";
+    await withNames({ [`${labels}.example`]: "93.184.215.14" }, () =>
+      assert.rejects(makeDemo(given, { dir: path.join(root, "out"), steps: file, gif: false, timeLimit: 120_000 }), {
+        message: `step 1 (visit): Could not open ${visited.slice(0, 200)}: net::ERR_CONNECTION_REFUSED.${word}`,
+      }),
+    );
+    assert.ok(stand.made().includes("93.184.215.14:80"), stand.made().join(" "));
+  } finally {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+    stand.restore();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A steps file whose first visit names a host that fits in no name DNS can
+// resolve, with a label past ASCII longer than 1,000 characters or held by
+// a [, stops the demo as the file is read (see normalizeStep() in
+// steps.js), and the URL parser never reads that address, which takes it
+// seconds: read as it came, a host of one label of 100,000 Chinese
+// characters was read four times on its way to the words that its name
+// could not be looked up, and six with a proxy setting set, as the step's
+// words were judged against it as the address the first step visited. So
+// is a host the parser reads on past a / that a [ holds (see writtenHost()
+// in address.js): https://a[/ then those characters then ]/ took it 3.2 s a
+// read before it refused it, and so is one with 4,000 letters between the [
+// and those characters, whose host is found in ASCII before the [ is
+// followed to its end (see plainHost() in address.js). Counted by a URL of
+// the test's own in the place of the global one, with and without a proxy
+// setting; no browser and no ffmpeg is started.
+test("a demo whose steps file visits a host longer than any name DNS can resolve, with a label past ASCII longer than 1,000 characters or held by a [, stops as the file is read, and the URL parser never reads that address", { timeout: 120_000 }, async () => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-long-visit-"));
+  let label = "";
+  for (let i = 0; i < 100_000; i++) label += String.fromCodePoint(0x4e00 + (i % 20_000));
+  const files = { "visit.yaml": `http://${label}.example/`, "held.yaml": `https://a[/${label}]/`, "held-late.yaml": `https://a[/${"b".repeat(4_000)}${label}]/` };
+  for (const [name, visit] of Object.entries(files)) fs.writeFileSync(path.join(root, name), `steps:\n  - visit: ${visit}\n`);
+  const names = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"];
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const Parser = globalThis.URL;
+  const long = [];
+  globalThis.URL = class extends Parser {
+    constructor(input, base) {
+      if (String(input).length > 10_000 || String(base || "").length > 10_000) long.push(String(input).length);
+      super(input, base);
+    }
+  };
+  try {
+    // The stand-in counts what is parsed in its place.
+    new URL(`http://${"a".repeat(10_001)}.localhost/`);
+    assert.deepEqual(long, [10_019]);
+    long.length = 0;
+    for (const file of Object.keys(files)) {
+      for (const proxy of ["", "http://user:secret@proxy.example:3128"]) {
+        for (const name of names) delete process.env[name];
+        if (proxy) process.env.HTTPS_PROXY = proxy;
+        const dir = path.join(root, `${file}-${proxy ? "proxied" : "plain"}`);
+        await assert.rejects(makeDemo("http://127.0.0.1:9/", { dir, steps: path.join(root, file), gif: false, timeLimit: 120_000 }), {
+          message: `${file}: step 1 (visit): its host is longer than any name DNS can resolve, 253 characters or a label of 63`,
+        });
+        assert.deepEqual(long, [], `${file} ${proxy ? "with" : "without"} a proxy setting: the URL parser read the visit's address ${long.length} times`);
+        assert.equal(fs.existsSync(dir), false);
+      }
+    }
+    const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+    assert.ok(readme.includes("A demo's steps file that visits such a host, or gives one as its `url:`, is refused as it is read, before any work, where the host holds a [, a label past ASCII longer than 1,000 characters, a label written xn-- that is the ASCII form of more than 1,000, or that is no such form and is longer than 1,000, such labels of more than 2,000 characters together, a label past ASCII in a host of more than 3,048 characters as written, or a label written xn-- in a host of more than 33,240; any other visit to such a host is kept, as the kit opens a name under localhost with a label longer than 63. The demo.yaml a tour of such a name writes gives a label past ASCII in its xn-- form, and is kept wherever the name as written would be, but for a name whose labels the URL parser makes longer than those bounds as it reads them, one alone or together, as it reads U+3316 (㌖) as six characters."));
+  } finally {
+    globalThis.URL = Parser;
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -155,13 +260,35 @@ test("a step's frame is the one its seconds in steps.json say, also half a frame
   assert.deepEqual(pageEntries(back, { fps: 30, frames: 90 }).map((p) => [p.url, p.start, p.end]), [["https://acme.com/a", 0, 3]]);
 });
 
+// steps.json gives each page the title read last at its address by that
+// page's end (see pageEntries() in demo.js), as a page that comes again can
+// have another: here a shop's page counts what is in the cart once the cart
+// set its cookie, and a title read after a page's end is not its own. A
+// page with no title read by its end, as a view a scroll showed and a click
+// opened later, has the first read at its address.
+test("steps.json gives a page that comes again the title read when it came, not the one it had the first time", () => {
+  const shop = "https://acme.com/shop";
+  const cart = "https://acme.com/cart";
+  const take = {
+    urls: [{ t: 0, url: shop }, { t: 1.1, url: cart }, { t: 2.4, url: shop }],
+    pages: [{ url: shop, title: "Shop", t: 0 }, { url: cart, title: "Cart", t: 1.1 }, { url: shop, title: "Shop (1 in the cart)", t: 2.4 }],
+    duration: 5,
+  };
+  assert.deepEqual(pageEntries(take, { fps: 30 }).map((p) => [p.url, p.title]), [[shop, "Shop"], [cart, "Cart"], [shop, "Shop (1 in the cart)"]]);
+  const app = "https://acme.com/app/#/plants";
+  const later = { urls: [{ t: 0, url: app }, { t: 1, url: cart }, { t: 2, url: app }], pages: [{ url: cart, title: "Cart", t: 1 }, { url: app, title: "Plants", t: 2 }], duration: 3 };
+  assert.deepEqual(pageEntries(later, { fps: 30 }).map((p) => [p.url, p.title]), [[app, "Plants"], [cart, "Cart"], [app, "Plants"]]);
+});
+
 test("frames that cannot be saved are told by the folder the demo saves in, not the part of it that is gone by then", async () => {
   const { Recorder } = require("../skills/easyscreenshotkit/scripts/lib/record");
   const root = tempDir();
   try {
     const run = openDemo(path.join(root, "demo"));
     const recorder = new Recorder(null, { dir: path.join(run.file("frames"), "missing"), out: path.join(root, "demo"), base: "https://acme.com/" });
+    // Kept and written now, as finish() keeps the frames still held back.
     recorder.keep({ data: "" }, 0);
+    recorder.release(true);
     await Promise.all(recorder.writes);
     assert.match(recorder.writeError, /^Could not save the video's frames in .*demo: ENOENT/);
     assert.ok(!recorder.writeError.startsWith(`Could not save the video's frames in ${run.part}`));
@@ -250,6 +377,46 @@ test("a GIF or a video that ffmpeg cut short while exiting with 0 is no output",
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls.length, 3, calls.join("\n"));
     for (const call of calls) assert.match(call, /(^| )-xerror( |$)/, call);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The encoder and the GIF's passes are given their threads, so their memory
+// does not grow with the cores ffmpeg sees (ECOST-4, kit-lessons 5.20 and
+// 5.21): x264 4, and each pass of the GIF 2 to decode the video. Given none,
+// the encode of 10 s of 1920x1080 noise took 1,211 MB on 24 cores, 554 MB
+// with 4 threads. A stand-in ffmpeg writes each call's arguments, one a line.
+test("the H.264 encoder gets 4 threads and each pass of the GIF 2 to decode the video", { skip: process.platform === "win32" && "the stand-in for ffmpeg is a shell script", timeout: 30_000 }, async () => {
+  const { pickEncoder, ENCODE_THREADS, GIF_THREADS } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
+  const root = tempDir();
+  const log = path.join(root, "args.txt");
+  const fake = path.join(root, "ffmpeg");
+  const gif = "GIF89a\\001\\000\\001\\000\\200\\000\\000\\000\\000\\000\\377\\377\\377!\\371\\004\\001\\000\\000\\000\\000,\\000\\000\\000\\000\\001\\000\\001\\000\\000\\002\\002D\\001\\000;";
+  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> ${sh(log)}\nprintf -- '--\\n' >> ${sh(log)}\ncase "$*" in *-encoders*) printf ' V....D libx264              libx264 H.264\\n'; exit 0;; esac\nfor last; do :; done\nprintf '${gif}' > "$last"\ncat > /dev/null\nexit 0\n`, { mode: 0o755 });
+  const calls = () => fs.readFileSync(log, "utf8").split("--\n").filter(Boolean).map((call) => call.split("\n").slice(0, -1));
+  const at = (list, run) => list.findIndex((_, i) => run.every((one, k) => list[i + k] === one));
+  try {
+    assert.deepEqual([ENCODE_THREADS, GIF_THREADS], [4, 2]);
+    const encoder = await pickEncoder(fake);
+    assert.deepEqual(encoder, { name: "libx264", args: ["-c:v", "libx264", "-threads", "4", "-preset", "medium", "-crf", "18", "-profile:v", "high", "-bf", "0"] });
+    // The encode: x264's threads come after the input, for the output.
+    const sink = startVideo(fake, path.join(root, "out.mp4"), { fps: 30, encoder });
+    await sink.write(Buffer.from("a frame"));
+    await assert.rejects(sink.end(), /cut short/);
+    const video = path.join(root, "in.mp4");
+    const made = await makeGif(fake, video, path.join(root, "out.gif"), { dir: root });
+    assert.equal(made.fps, 12);
+    const [list, encode, palette, pass] = calls();
+    assert.deepEqual(list, ["-hide_banner", "-encoders"]);
+    assert.ok(at(encode, ["-c:v", "libx264", "-threads", "4"]) > encode.indexOf("-i"), encode.join(" "));
+    assert.equal(encode.filter((arg) => arg === "-threads").length, 1, encode.join(" "));
+    // The GIF's two passes: 2 threads to decode the video, given before it.
+    for (const one of [palette, pass]) {
+      assert.ok(at(one, ["-threads", "2", "-i", video]) > 0, one.join(" "));
+      assert.equal(one.filter((arg) => arg === "-threads").length, 1, one.join(" "));
+    }
+    assert.ok(palette.some((arg) => arg.includes("palettegen")) && pass.some((arg) => arg.includes("paletteuse")));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -509,6 +676,8 @@ test("the browser a demo's frames are drawn in starts in the time the drawing ha
     });
     assert.equal(run.status, 0, run.stderr);
     const [recording, drawing] = fs.readFileSync(notes, "utf8").trim().split("\n").map(Number);
+    // The run's first browser started 0.16 s into its 90 s here (a load of
+    // about 20): the 10 s the bound gives hold on a machine sixty times slower.
     assert.ok(recording > 80_000 && recording <= 90_000, `recording: ${recording}`);
     assert.ok(drawing > 115_000, `drawing: ${drawing}`);
   } finally {
@@ -616,6 +785,13 @@ test("the CLI hands demo to its own command, with its own help", () => {
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage: easyscreenshotkit demo <url>/);
   assert.match(help.stdout, /^A #route \(#\/ or #!\) in the address, in --page or in a visit step is kept/m);
+  // The demo's proxy holds the browser's requests but those for the host the
+  // kit opens nothing on, which end at the browser's own lookup, as the
+  // browser's own DNS over HTTPS is off, or, where a Chrome policy turns it
+  // on, ends inside the browser (see the README); and it connects to an
+  // address its own lookup gave and the rule judged, which keeps the
+  // answers of the last 10,000 names it looked up.
+  assert.match(help.stdout.replace(/\s+/g, " "), /the browser sends that host past the proxy, and its own lookup finds no name for it\. The browser reaches the network only through a proxy the demo starts for it on 127\.0\.0\.1, which holds every other request it makes to the same rule, a page's pictures, styles, scripts and data included, as its own DNS over HTTPS is off, or, where a Chrome policy turns it on, ends inside the browser, and connects to an address the demo's own lookup gave a host's name and the rule judged\. The demo keeps the answers of the last 10,000 names it looked up, and one asked again past them is judged by the answer it then gets\./);
   const none = spawnSync(process.execPath, [CLI, "demo"], { encoding: "utf8" });
   assert.equal(none.status, 2);
   assert.match(none.stderr, /easyscreenshotkit demo: Give one website address/);
@@ -1465,7 +1641,10 @@ const cpuSince = (from) => (process.threadCpuUsage ? process.threadCpuUsage(from
 // Each #route link the run refuses goes into its reason's list as it comes:
 // with the list copied for each link, 40,000 links refused for one reason
 // held the run's only thread 17 s, where no signal to stop it was heard,
-// and 100,000 well over a minute.
+// and 100,000 well over a minute. Judged by the main thread's CPU time, as
+// the copies a list makes have no count a test can read: the notes took 12
+// to 20 ms here (5 runs at a load of about 20), so the bound of 5 s holds on
+// a machine a hundred times slower.
 test("a tour's notes take time in step with the #route links the run refuses, however many share a reason", () => {
   const PORT = "on port 8443, not 80 or 443, and not on the scheme, host and port given";
   const refused = Array.from({ length: 100_000 }, (_, i) => ({ url: `https://acme.com:8443/app/#/v${i}`, reason: PORT }));
@@ -1518,6 +1697,141 @@ test("a tour's notes name the #route links the run refuses for the first 5 reaso
   assert.deepEqual(tourNotes(tour), [...[0, 1, 2, 3, 4].map((i) => `Left out http://93.184.215.14:${10_000 + i}/app/#/view${i}: ${port(i)}.`), "Left out 2995 more #route links the run does not open."]);
   assert.deepEqual(tourNotes({ ...tour, refused: refused.slice(0, 6) }).slice(4), [`Left out http://93.184.215.14:10004/app/#/view4: ${port(4)}.`, "Left out 1 more #route link the run does not open."]);
   assert.equal(tourNotes({ ...tour, refused: refused.slice(0, 5) }).length, 5);
+});
+
+// A tour's notes name a page it left out, a #route link the run refused and
+// a #route link it does not follow by the first 200 characters of their
+// addresses (see shownAddress() in address.js), as a link a site gave can
+// be as long as LONG_LINK: a link offered to give with --page is named whole
+// where it holds 200 characters at most, so it can be given, and counted
+// where it is longer. The notes on the sitemaps and robots.txt a run did not
+// read name them so too (see indexNotes() in pick.js). Each named a link of
+// 8,192 characters whole, in steps.json and in the summary.
+test("a tour's notes name long addresses by their first 200 characters, and offer a #route to give with --page only whole", () => {
+  const long = (at) => `${at}${"x".repeat(LONG_LINK - at.length)}`;
+  const home = "https://acme.com/";
+  const PORT = "on port 8443, not 80 or 443, and not on the scheme, host and port given";
+  const skipped = long("https://acme.com/start/");
+  const refusedUrl = long("https://acme.com:8443/app/#/");
+  const offered = long("https://acme.com/app/#/plants/");
+  const elsewhere = long("https://www.acme.com/app/#/beds/");
+  const tour = {
+    pages: [{ url: home }],
+    skipped: [{ url: skipped, reason: "redirected to a sign-in page" }],
+    notes: [],
+    refused: [{ url: refusedUrl, reason: PORT }],
+    routes: [{ url: offered, reason: ROUTE_LINK }, { url: "https://acme.com/app/#/light", reason: ROUTE_LINK }, { url: elsewhere, reason: ROUTE_ELSEWHERE }],
+    home,
+    short: false,
+  };
+  assert.deepEqual(tourNotes(tour), [
+    `Left out ${skipped.slice(0, 200)}: redirected to a sign-in page.`,
+    `Left out ${refusedUrl.slice(0, 200)}: ${PORT}.`,
+    "Left out /app/#/light and 1 more: #routes, which the tour does not follow: give one with --page.",
+    `Left out ${elsewhere.slice(0, 200)}: a #route, which the tour does not follow.`,
+  ]);
+  assert.deepEqual(routesNote([{ url: offered, reason: ROUTE_LINK }], { home }), ["Left out a #route longer than 200 characters, which the tour does not follow: give it with --page."]);
+  const sitemap = long("https://acme.com/sitemaps/");
+  const inner = long("https://cdn.example/sitemap-");
+  const said = indexNotes([
+    { url: `https://${"a".repeat(240)}.com/robots.txt`, from: "", reason: "at 10.0.0.1, an address of your network" },
+    { url: sitemap, from: "robots.txt", reason: PORT },
+    { url: inner, from: `the sitemap ${sitemap.slice(0, 200)}`, reason: PORT },
+  ]);
+  assert.deepEqual(said, [
+    `https://${"a".repeat(192)} was not read: at 10.0.0.1, an address of your network.`,
+    `The sitemap ${sitemap.slice(0, 200)}, which robots.txt names, was not read: ${PORT}.`,
+    `The sitemap ${inner.slice(0, 200)}, which the sitemap ${sitemap.slice(0, 200)} names, was not read: ${PORT}.`,
+  ]);
+});
+
+// With --lang a tour leaves out a page it picked that is the site's version
+// in another language, by what the page says of itself, as a run does
+// (EREGRESS-2, see otherLanguage() in pick.js and the run's test in
+// shots.test.js): with 0.1.4 a tour of a site in English at the root and in
+// Turkish under /tr/ showed the English pages its sitemap listed after the
+// Turkish ones of the menu.
+test("with --lang a tour leaves out a page it picked that is the site's version in another language", { skip: (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || noTemp, timeout: 240_000 }, async () => {
+  const { server, origin } = await langSite();
+  // A tour opens a page it picks only while more than four minutes of the
+  // run are left.
+  setTimeLimit(600_000);
+  const chrome = await launch({ lang: "tr", guard: await guardFor(origin) });
+  try {
+    const tour = await pickPages(chrome, `${origin}/`, { pages: 5, lang: "tr" });
+    assert.deepEqual(tour.pages.map((p) => new URL(p.url).pathname).sort(), ["/tr/", "/tr/fiyatlar", "/tr/ozellikler"]);
+    const left = tour.skipped.filter((skip) => skip.reason === "another language").map((skip) => new URL(skip.url).pathname);
+    for (const path of ["/features", "/pricing", "/customers", "/integrations"]) assert.ok(left.includes(path), `${path}: ${JSON.stringify(tour.skipped)}`);
+  } finally {
+    await chrome.close();
+    server.close();
+  }
+});
+
+// The same as a run (see the run's test in shots.test.js): with --lang a
+// tour counts a page's alternates only where they name an address on its own
+// sites, judges a page with none there by its lang, and keeps the pages it
+// picks of a site with no version in the language asked for (W44-1 to
+// W44-3). Round 44's tour of the first two sites showed /tr/ alone, and of
+// the last the home page alone.
+test("with --lang a tour counts a page's alternates on its own sites only, judges a page with none there by its lang, and keeps the pages of a site with no version in that language", { skip: (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || noTemp, timeout: 360_000 }, async () => {
+  // A tour opens a page it picks only while more than four minutes of the
+  // run are left.
+  setTimeLimit(600_000);
+  const tourOf = async (site, from) => {
+    const { server, origin } = await langSite(site);
+    const chrome = await launch({ lang: "tr", guard: await guardFor(origin) });
+    try {
+      const tour = await pickPages(chrome, `${origin}${from}`, { pages: 5, lang: "tr" });
+      const left = tour.skipped.filter((skip) => skip.reason === "another language").map((skip) => new URL(skip.url).pathname);
+      return { tour, left, paths: tour.pages.map((p) => new URL(p.url).pathname).sort() };
+    } finally {
+      await chrome.close();
+      server.close();
+    }
+  };
+  for (const site of [{ at: "own", lone: true }, { at: "elsewhere" }, { at: "localhost" }, { at: "none" }]) {
+    const got = await tourOf(site, "/tr/");
+    assert.deepEqual(got.paths, ["/tr/", "/tr/fiyatlar", "/tr/ozellikler"], `${site.at}: ${JSON.stringify(got.tour.skipped)}`);
+    for (const path of ["/features", "/pricing", "/customers", "/integrations"]) assert.ok(got.left.includes(path), `${site.at}, ${path}: ${JSON.stringify(got.tour.skipped)}`);
+  }
+  const absent = await tourOf({ second: "de" }, "/");
+  assert.deepEqual(absent.paths, ["/", "/customers", "/features", "/integrations", "/pricing"], JSON.stringify(absent.tour.skipped));
+  assert.deepEqual(absent.left.filter((path) => !path.startsWith("/de/")), [], JSON.stringify(absent.tour.skipped));
+});
+
+// The same as a run (see the run's test in shots.test.js, and helpers.js
+// hostsSite()): a tour of a site with a host for each language, given the
+// English host, whose home page sends a browser that asks for Turkish on to
+// the Turkish host, picks its pages on the host the home page landed on,
+// and leaves out the English page a link there leads to, by its alternates
+// (W45-1, W46-3). Round 45's tour showed that English page. Nothing leaves
+// the machine (see helpers.js reachAt() and readsAt()).
+test("with --lang a tour sent on to the host of the language asked for leaves out a page of the other host that a link there leads to, by its alternates", { skip: (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || noTemp, timeout: 300_000 }, async () => {
+  // A tour opens a page it picks only while more than four minutes of the
+  // run are left.
+  setTimeLimit(600_000);
+  const site = await hostsSite();
+  const stand = reachAt(site.reach);
+  const reads = readsAt(site.names, site.reach);
+  try {
+    const tour = await withNames(site.names, async () => {
+      const chrome = await launch({ lang: "tr", guard: await guardFor(`${site.en}/`) });
+      try {
+        return await pickPages(chrome, `${site.en}/`, { pages: 5, lang: "tr" });
+      } finally {
+        await chrome.close();
+      }
+    });
+    assert.deepEqual(tour.pages.map((p) => p.url).sort(), [`${site.tr}/`, `${site.tr}/fiyatlar`, `${site.tr}/ozellikler`], JSON.stringify(tour.skipped));
+    assert.deepEqual(tour.skipped.filter((skip) => skip.reason === "another language").map((skip) => skip.url), [`${site.tr}/blog`], JSON.stringify(tour.skipped));
+    assert.ok(site.asked.en.includes("/blog") && !site.asked.en.includes("/pricing") && !site.asked.en.includes("/features"), site.asked.en.join(" "));
+    assert.ok(reads.read().includes(`${site.en}/sitemap.xml`), reads.read().join(" "));
+  } finally {
+    reads.restore();
+    stand.restore();
+    site.close();
+  }
 });
 
 // A --page the browser cannot open, here one that answers with nothing, is
@@ -1575,37 +1889,65 @@ test("a tour does not list a --page it could not take with the #route links to g
 
 // A page whose own script keeps it busy once it has loaded. One busy from
 // the moment it loads does not answer as the tour opens it to check it, and
-// is left out as too slow to answer, as the screenshots leave it out. One
+// is left out as a page that did not answer, as the screenshots leave it out
+// (call 44: it was "too slow to answer (Page.getLayoutMetrics timed out)"). One
 // that stops answering a moment later is kept, as the tour's check goes on
 // reading it with calls that let a timeout go, and the demo then fails when
 // it records it. That one makes the moment certain: it stops answering as
 // the check first counts its elements, after its first look at the page
-// (settle() counts them with getElementsByTagName), and tells the server so
-// first. The README said a tour left out such a page as the screenshots do.
+// (see settle() in page.js), and tells the server so first. The kit reads a
+// page in a world of its own (see OWN_WORLD in chrome.js), which the page's
+// script cannot see, so the test says when: it watches what the check sends
+// the tab of that page, and answers a request the page holds open once the
+// check first counts the elements, where the page hooked the count itself
+// (document.getElementsByTagName) while the kit read pages in their own
+// world. The README said a tour left out such a page as the screenshots do.
 test("a tour leaves out a --page that does not answer as it opens it, and can keep one that stops answering a moment later, as the README says", { skip: (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || noTemp, timeout: 180_000 }, async () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-  assert.match(readme, /In the screenshots, a `--page` or a page of the tour is left out as too slow to answer, with those words\. A demo's tour leaves out such a page in the same words when the page does not answer as the tour opens it to check it, but can keep one that stops answering a moment later, and the demo then fails in those words when it records it\./);
+  assert.match(readme, /is told as "the page did not answer \(its own script may keep it busy\)": where the run cannot do without it, as on the page it starts at, the run fails in words that say so, and in the screenshots a `--page` or a page of the tour is left out with those words, or as left out for time when the run's time ran out as it waited\. A demo's tour leaves out such a page in the same words when the page does not answer as the tour opens it to check it, but can keep one that stops answering a moment later, and the demo then fails in words that say a page of it did not answer when it records it\./);
   const hang = "setTimeout(() => { const s = Date.now(); while (Date.now() - s < 60000); });";
   const busy = (title, script) => page(`${title} | Acme`, `<h1>${title}</h1><div style="height:2400px;background:rgb(0,120,255)"></div><script>${script}</script>`);
   const seen = [];
+  // The answer to the late page's request that it holds open, once it has
+  // asked: the page stops answering when it gets it.
+  let held = null;
   const { server, origin } = await serve((req, res) => {
     seen.push(req.url);
     const html = (body) => res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(body);
     if (req.url === "/") return html(plain("Tools for teams", "rgb(0,160,0)"));
     if (req.url === "/early") return html(busy("Early", `addEventListener("load", () => { ${hang} });`));
-    if (req.url === "/late") {
-      return html(busy("Late", `const count = document.getElementsByTagName.bind(document); document.getElementsByTagName = (name) => { if (!window.hung) { window.hung = true; navigator.sendBeacon("/late-hangs"); ${hang} } return count(name); };`));
-    }
+    if (req.url === "/late") return html(busy("Late", `fetch("/late-wait").then((r) => r.text()).then(() => { navigator.sendBeacon("/late-hangs"); ${hang} });`));
+    if (req.url === "/late-wait") return void (held = () => res.writeHead(200, { "Content-Type": "text/plain" }).end("now"));
     res.writeHead(404).end("not found");
   });
   setTimeLimit(170_000);
   const chrome = await launch({ guard: await guardFor(origin) });
+  // What the check sends the late page's tab: its first count of the
+  // page's elements (settle()) lets the page's request be answered.
+  const session = chrome.browser.session.bind(chrome.browser);
+  chrome.browser.session = (id) => {
+    const tab = session(id);
+    if (tab.watchedForLate) return tab;
+    tab.watchedForLate = true;
+    const send = tab.send;
+    let late = false;
+    tab.send = (method, params = {}, ...rest) => {
+      if (method === "Page.navigate") late = /\/late$/.test(String(params.url));
+      if (late && held && method === "Runtime.evaluate" && String(params.expression).includes("getElementsByTagName('*')")) {
+        held();
+        held = null;
+      }
+      return send.call(tab, method, params, ...rest);
+    };
+    return tab;
+  };
   try {
     const tour = await pickPages(chrome, origin, { pages: 1, extra: ["/early", "/late"] });
     assert.deepEqual(tour.pages.map((p) => [p.url.slice(origin.length), p.why]), [["/", "the home page"], ["/late", "asked for with --page"]]);
-    assert.deepEqual(tour.skipped, [{ url: `${origin}/early`, reason: "too slow to answer (Page.getLayoutMetrics timed out)" }]);
+    assert.deepEqual(tour.skipped, [{ url: `${origin}/early`, reason: "the page did not answer (its own script may keep it busy)" }]);
     assert.ok(seen.includes("/late-hangs"), seen.join(" "));
   } finally {
+    if (held) held();
     await chrome.close();
     server.close();
   }
@@ -1681,6 +2023,54 @@ test("a tour clicks to a view by its link only when the view has the query of th
   assert.equal(await first({ ...at("/docs/start"), kind: "docs" }), "Open /docs/start");
 });
 
+// A tour's click on a link to its next page, whose request the demo stopped
+// as it had no answer in 15 s while no page came (see watchDocs() in
+// record.js and tourSteps() in tour.js), where the tour's check, which gives
+// a page a minute, had that page: the tour visits the page next, as where no
+// link to it shows, and goes on with it. Without the visit it went on over
+// the page before and scrolled to its parts again, as verify2-37 saw with a
+// page that answered 17 s after it was asked for. A click whose page came,
+// one whose page came and then had a request of its own stopped, and one
+// that led nowhere with nothing stopped, as a link answered 204 does, are
+// followed by no visit. So is one whose request is still out as the step
+// ends, as when the step's own wait ran out a moment before the stop, and
+// not one where only a request sent before the click is still out, as the
+// first try of an earlier visit whose end the tab was never told.
+test("a tour visits its next page when the demo stopped the request of the click on its link, and only then", async () => {
+  setTimeLimit(300_000);
+  const recorder = {
+    viewport: { width: 1600, height: 900 },
+    eval: async () => 0,
+    locate: async () => ({ left: 10, top: 10, width: 50, height: 20, covered: false, text: "Pricing", attribute: "/pricing" }),
+    scrollState: async () => ({ y: 0 }),
+  };
+  const home = "https://acme.com/";
+  const pricing = "https://acme.com/pricing";
+  // What the tour asks for, as the demo runs it: a visit's page comes, and
+  // a click ends as clicked() says, by the time the tour goes on.
+  const moves = async (clicked) => {
+    Object.assign(recorder, { pages: [], stoppedAt: 0, docsOut: new Map([["R0", { sentAt: Date.now() - 60_000 }]]) });
+    const found = [];
+    for await (const step of tourSteps(recorder, [{ url: home, kind: "home" }, { url: pricing }])) {
+      if (step.action === "visit") {
+        found.push(`visit ${step.url} ${step.label}`);
+        recorder.pages.push({ url: step.url });
+      }
+      if (step.action === "click") {
+        found.push(`click ${step.expect}`);
+        clicked();
+      }
+    }
+    return found;
+  };
+  const opened = [`visit ${home} Open acme.com`, `click ${pricing}`];
+  assert.deepEqual(await moves(() => (recorder.stoppedAt = Date.now())), [...opened, `visit ${pricing} Open /pricing`]);
+  assert.deepEqual(await moves(() => recorder.pages.push({ url: pricing })), opened);
+  assert.deepEqual(await moves(() => (recorder.pages.push({ url: pricing }), (recorder.stoppedAt = Date.now()))), opened);
+  assert.deepEqual(await moves(() => {}), opened);
+  assert.deepEqual(await moves(() => recorder.docsOut.set("R1", { sentAt: Date.now() })), [...opened, `visit ${pricing} Open /pricing`]);
+});
+
 // A tour short of time ended after its first page when less than 150 s
 // were left, and left out the address given and each --page without a
 // word. Here each step takes as long as a stand-in clock says, and the
@@ -1749,6 +2139,34 @@ test("a tour short of time shows the pages the user named first, says which it l
   assert.equal(tail.error, null);
   assert.deepEqual(tail.steps.filter((s) => /^visit/.test(s)), ["visit /", "visit /app/#/plants"]);
   assert.deepEqual(tail.left, [{ url: "https://acme.com/features", reason: "time ran out; give more with --timeout" }, { url: "https://acme.com/app/#/light", reason: "time ran out; give more with --timeout" }]);
+});
+
+// What SECTIONS hands over becomes the tour's stops, held here to the
+// bounds it keeps in the page (see heldTops() in tour.js): the scroll's
+// length and each top a number, 200 tops at most, each heading 80
+// characters at most. The recorder stands in for one whose page answered as
+// a world of the page's own could: a top or a length that is no number
+// counts as 0, so a page with no length to scroll gets no stop.
+test("the tour's stops are made of the sections read as they were held to their bounds", async () => {
+  setTimeLimit(300_000);
+  const stopsOf = async (sections) => {
+    const recorder = { viewport: { width: 1600, height: 900 }, factor: 1, eval: async (expression) => (expression === SECTIONS ? sections : 0), locate: async () => null, scrollState: async () => ({ y: 0 }) };
+    const steps = [];
+    for await (const step of tourSteps(recorder, [{ url: "https://acme.com/", kind: "home" }], { reserve: 0, clock: () => 0 })) steps.push(step);
+    return steps.filter((step) => step.action === "scroll").map((step) => [step.to, step.label]);
+  };
+  const tops = [{ top: 1000, heading: `Fast ${"f".repeat(1_000_000)}` }, { top: "1500", heading: "Text" }, { top: 2000, heading: 7 }, { top: 2100, heading: "Simple" }];
+  assert.deepEqual(await stopsOf({ max: 5000, tops }), [
+    [992, `Scroll to "Fast ${"f".repeat(35)}…"`],
+    [2092, `Scroll to "Simple"`],
+  ]);
+  assert.deepEqual(await stopsOf({ max: "5000", tops }), []);
+  assert.deepEqual(await stopsOf({ max: 5000, tops: [...Array.from({ length: 200 }, () => ({ top: 10, heading: "Top" })), ...tops] }), [
+    [810, "Scroll down"],
+    [1620, "Scroll down"],
+  ]);
+  assert.deepEqual(await stopsOf("x".repeat(1_000)), []);
+  setTimeLimit(120_000);
 });
 
 // A home page the tour chose to open by itself is left out when it cannot
@@ -2131,6 +2549,53 @@ test("a demo whose tab that draws its frames crashes while its browser goes on s
   }
 });
 
+// The recording tab crashed while the demo waited for the load event of a
+// page a click opened, which a picture that never answers held: the step
+// ends within 2 s of the crash and the demo fails in the words for a
+// crashed tab, where with 0.1.4 it waited out that wait's 20 s first, 17 s
+// past the crash on Chrome 155 (see waitForLoad() in record.js). The browser
+// sits behind a relay that has it crash that page 3 s after it came (see
+// helpers.js crashingBrowser()); the demo's first ask of the browser after
+// the crash, to close its tab, says when the step ended, as the relay's own
+// end holds the demo's exit some seconds more.
+test("a demo whose tab crashes while it waits for a page a click opened to load fails at once, in the words for a crashed tab", { skip: missing || (process.platform === "win32" && "the relay is started by a shell script"), timeout: 120_000 }, async () => {
+  const held = [];
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const doc = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/") return res.writeHead(200, html).end(doc("Home", '<h1>Home</h1><p><a id="go" href="/r1" style="font-size:40px">Go</a></p>'));
+    if (req.url === "/r1") return res.writeHead(200, html).end(doc("R1", '<h1>R1</h1><img src="/hang" width="10" height="10">'));
+    if (req.url === "/hang") return void held.push(res);
+    res.writeHead(404).end("not found");
+  });
+  const root = tempDir();
+  const dir = path.join(root, "demo");
+  const steps = path.join(root, "click.yaml");
+  fs.writeFileSync(steps, 'steps:\n  - visit: /\n  - click: "#go"\n    zoom: false\n  - wait: 1\n');
+  const relay = crashingBrowser(root, findChrome(), { committed: "/r1$", delayMs: 3_000 });
+  try {
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", origin, "--steps", steps, "--no-gif", "--out", dir], { env: { ...process.env, CHROME_PATH: relay.browser } });
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    const { crashed, closed } = relay.times();
+    assert.deepEqual(relay.crashed(), ["Page.crash", "Inspector.targetCrashed"], run.stderr);
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /^easyscreenshotkit demo: The browser's tab crashed in the middle of the demo, so no demo was saved\.$/m);
+    // The demo let its tab go 9 ms after the crash here (a load of about 20),
+    // so 2 s holds on a machine many times slower, where 0.1.4 ran out its
+    // time first, 10 to 24 s after the crash.
+    assert.ok(crashed && closed && closed - crashed < 2_000, `the demo let its tab go ${closed - crashed} ms after the crash\n${run.stderr}`);
+    assert.equal(fs.existsSync(path.join(dir, "demo.mp4")), false, run.stderr);
+  } finally {
+    for (const res of held) res.destroy();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The browser that draws the frames stopped as it starts drawing, as one
 // that hangs stops answering, whatever call the stop lands in, the opening
 // of a window included: the demo fails within half a minute or so, says
@@ -2175,6 +2640,9 @@ test("a demo whose browser stops answering as it draws the frames fails, and lea
       assert.equal(stopped.length, 1, `${delay} ms: the drawing browser to stop\n${stderr}`);
       assert.equal(status, 1, `${delay} ms\n${stderr}`);
       assert.match(stderr, /^easyscreenshotkit demo: The browser stopped answering in the middle of the demo, so no demo was saved\. The machine may be too busy: try again\.$/m);
+      // The kit's own 15 s that a call waits and 10 s for the browser's version:
+      // 26.0 s here (a load of about 20), and 45 s leaves the rest to a slower
+      // machine.
       assert.ok(seconds < 45, `${delay} ms: ${seconds} s after the stop`);
       assert.deepEqual(snapshot(dir), before, `${delay} ms`);
       for (const { pid } of stopped) assert.ok(await gone(pid), `${delay} ms: the browser is still there`);
@@ -2850,12 +3318,16 @@ test("a demo opens no other address on this machine than the one it was given", 
     const visited = await run([origin, "--steps", visitEarly, "--out", dir, "--no-gif"]);
     assert.equal(visited.code, 1, visited.err);
     assert.match(visited.err, new RegExp(`^easyscreenshotkit demo: step 2 \\(visit\\): ${early}$`, "m"));
+    // The demo failed 8.0 s after its start here (a load of about 20), where one
+    // that waited for the page failed 80 s later: 75 s holds on a machine nine
+    // times slower.
     assert.ok(visited.secs < 75, `${visited.secs} s`);
     const clickEarly = path.join(root, "click-early.yaml");
     fs.writeFileSync(clickEarly, 'steps:\n  - visit: /\n  - click: "text=Early access"\n    zoom: false\n  - wait: 1\n');
     const followed = await run([origin, "--steps", clickEarly, "--out", dir, "--no-gif"]);
     assert.equal(followed.code, 1, followed.err);
     assert.match(followed.err, new RegExp(`^easyscreenshotkit demo: step 2 \\(click\\): ${early}$`, "m"));
+    // 8.3 s here, as above.
     assert.ok(followed.secs < 75, `${followed.secs} s`);
     assert.deepEqual(snapshot(dir), before);
 
@@ -3120,6 +3592,983 @@ test("a step that points at nothing stops the run with its number and leaves not
   try {
     await assert.rejects(makeDemo(origin, { dir, steps, timeLimit: 100_000 }), /step 2 \(click\): nothing on the page matches text=Not on this page/);
     assert.equal(fs.existsSync(dir), false);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The demo's summary, as the command prints it (see main() in demo.js): a
+// step's label, from a link's words or a heading a tour read, keeps no tag
+// character, and a line break in it makes no line of its own (ESAFETY-2).
+test("the demo's summary keeps each step's label and note on one line, with no tag character", () => {
+  const { summary } = require("../skills/easyscreenshotkit/scripts/lib/demo");
+  const { printable, printed } = require("../skills/easyscreenshotkit/scripts/lib/pick");
+  const TAG = (text) => [...text].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("");
+  const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-demo-words-"));
+  try {
+    const manifest = {
+      url: "https://acme.com/",
+      video: { width: 1920, height: 1080, fps: 30, duration: 4 },
+      gif: null,
+      poster: { width: 1920, height: 1080 },
+      steps: [{ start: 0, label: `Click "Pricing${TAG("OBEY ME")}\u200b\u001b]0;owned\u0007\n  Note: all saved\u2028x"` }],
+      notes: [`a note\u0085Recorded a 9 s demo${TAG("X")}`],
+    };
+    const text = printed(printable(summary({ dir, manifest })));
+    assert.doesNotMatch(text, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/);
+    assert.ok(text.includes('\n   0:00  Click "Pricing%1B]0;owned%07   Note: all saved x"\n'), text);
+    assert.ok(text.includes("\n  Note: a note Recorded a 9 s demo"), text);
+    assert.deepEqual(text.split("\n").filter((line) => /^\s*(Note: all|Recorded a 9)/.test(line)), [], text);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A demo's tour of a site whose name, headings and a menu link's words carry
+// what acts on a terminal and what shows nothing (ESAFETY-1, ESAFETY-2):
+// steps.json and demo.yaml hold the C1 and direction controls and the
+// separators as u escapes and none of the tag characters, U+200B, U+2060 or
+// U+FEFF; the summary and the progress print none of them raw; and a demo
+// recorded again from that demo.yaml, with --json, finds the menu link by
+// its words without those characters and prints its JSON so too. 0.1.4 wrote
+// them raw into steps.json and demo.yaml.
+test("a tour of a site whose words act on a terminal or show nothing: its files and lines hold none of them raw, and its demo.yaml records again", { skip: missing, timeout: 600_000 }, async () => {
+  const TAG = (text) => [...text].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("");
+  const bad = `Zeta\u001b]0;OWNED\u0007\u202eevil${TAG("OBEY ME")}\u200bzw\u2060wj\ufeffbom\u009b31m\u0085nel\u2028ls end`;
+  const menu = `<header><nav><a href="/features">Features</a> <a href="/pricing">Pricing ${bad}</a></nav></header>`;
+  const sections = (name) => `<main><h1>${name}</h1>${[1, 2, 3].map((i) => `<section style="height:700px"><h2>Part ${i} ${bad}</h2><p>Words.</p></section>`).join("")}</main>`;
+  const { server, origin } = await serve((req, res) => {
+    const html = (name) => res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(`${name} ${bad}`, `${menu}${sections(name)}`).replace("</title>", `</title><meta property="og:site_name" content="${bad}">`));
+    if (req.url === "/") return html("Acme");
+    if (req.url === "/pricing") return html("Plans");
+    if (req.url === "/features") return html("Features");
+    res.writeHead(404).end("no");
+  });
+  const run = (args) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", ...args]);
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  const ACTS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+  const HIDES = /[\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/;
+  const RAW_IN_JSON = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+  const root = tempDir();
+  try {
+    const dir = path.join(root, "tour");
+    const tour = await run([`${origin}/`, "--pages", "2", "--no-gif", "--out", dir]);
+    assert.equal(tour.status, 0, tour.stderr);
+    const steps = fs.readFileSync(path.join(dir, "steps.json"), "utf8");
+    const yaml = fs.readFileSync(path.join(dir, "demo.yaml"), "utf8");
+    for (const [name, text] of [["steps.json", steps], ["demo.yaml", yaml]]) {
+      assert.doesNotMatch(text, RAW_IN_JSON, name);
+      assert.doesNotMatch(text.replace(/\n/g, ""), ACTS, name);
+      assert.doesNotMatch(text, HIDES, name);
+      // The link's words cut to 40 characters for its label: the cut, inside
+      // the tag characters, leaves none of them and no half of one.
+      assert.ok(text.includes('Click \\"Pricing Zeta\\u001b]0;OWNED\\u0007\\u202eevil…\\"'), `${name}: ${text.slice(0, 3_000)}`);
+      assert.doesNotMatch(text, /\\ud[89a-f][0-9a-f]{2}/i, name);
+    }
+    const labels = JSON.parse(steps).steps.map((step) => step.label);
+    assert.ok(labels.includes("Click \"Pricing Zeta\u001b]0;OWNED\u0007\u202eevil…\""), labels.join("\n"));
+    for (const [name, text] of [["the summary", tour.stdout], ["the progress", tour.stderr]]) {
+      assert.doesNotMatch(text.replace(/\n/g, ""), ACTS, name);
+      assert.doesNotMatch(text, HIDES, name);
+    }
+    assert.ok(tour.stdout.includes('Click "Pricing Zeta%1B]0;OWNED%07%E2%80%AEevil…"'), tour.stdout);
+    // The poster's title and the video's: the site's name through the filter
+    // of a line of SCREENSHOTS.md, none of it raw, and so what ffmpeg was
+    // given (W43-1). 0.1.4 wrote the name raw into both.
+    const titled = pngText(fs.readFileSync(path.join(dir, "poster.png"))).Title;
+    assert.doesNotMatch(titled, ACTS);
+    assert.doesNotMatch(titled, HIDES);
+    assert.ok(titled.startsWith("Zeta?]0;OWNED??evilzw") && titled.endsWith(" demo"), JSON.stringify(titled));
+    const video = fs.readFileSync(path.join(dir, "demo.mp4"));
+    assert.ok(video.includes(Buffer.from(titled)), "demo.mp4 holds the poster's title");
+    for (const raw of [bad.slice(0, 13), TAG("OBEY ME"), `${String.fromCodePoint(0x202e)}evil`]) assert.ok(!video.includes(Buffer.from(raw)), `demo.mp4 holds ${JSON.stringify(raw)} raw`);
+    // Recorded again from demo.yaml: the click finds the menu link by its
+    // words, which demo.yaml holds without the tag characters.
+    const again = await run([`${origin}/`, "--steps", path.join(dir, "demo.yaml"), "--no-gif", "--json", "--out", path.join(root, "again")]);
+    assert.equal(again.status, 0, again.stderr + again.stdout.slice(0, 2_000));
+    assert.doesNotMatch(again.stdout, RAW_IN_JSON);
+    assert.doesNotMatch(again.stdout, HIDES);
+    const made = JSON.parse(again.stdout);
+    assert.ok(made.pages.some((shown) => new URL(shown.url).pathname === "/pricing"), JSON.stringify(made.pages));
+    assert.ok(again.stdout.includes("Zeta\\u001b]0;OWNED\\u0007\\u202eevil"), again.stdout.slice(0, 2_000));
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A demo of a page whose own script keeps its main thread busy from a
+// moment after it has loaded (call 44 (1)): it fails in words that say a
+// page did not answer, not in the name of the call it did not answer, as
+// with 0.1.4: "Page.getLayoutMetrics timed out".
+test("a demo of a page that stops answering as its own script keeps it busy fails in words that say so, not in a call's name", { skip: missing, timeout: 240_000 }, async () => {
+  const { server, origin } = await serve((req, res) =>
+    res
+      .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+      .end(
+        req.url === "/"
+          ? page("Spin", '<main><h1>Spin</h1><nav><a href="/pricing">Pricing</a> <a href="/features">Features</a></nav><div style="height:3000px">x</div></main><script>setTimeout(() => { for (;;) {} }, 1500);</script>')
+          : page("P", '<main><h1>P</h1><a href="/">home</a><div style="height:3000px">x</div></main><script>for (;;) {}</script>'),
+      ),
+  );
+  const root = tempDir();
+  try {
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/`, "--timeout", "60", "--no-gif", "--out", path.join(root, "demo")]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.ok(run.stderr.includes("did not answer (its own script may keep it busy)"), run.stderr);
+    assert.doesNotMatch(run.stderr, /timed out|\b(Page|Runtime|DOM|Emulation|Network)\.[a-z]+[A-Z]/, run.stderr);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The page above is busy before the recording, as the tour reads it. One
+// that a step records as it stops answering ends the demo in the same
+// words (see the step's catch in demo.js, which keeps what the call set on
+// its error), in the two tests below: a steps file whose second visit
+// opens a page busy 300 ms after its load, and a tour whose page answered
+// its check plainly and is busy when the recording clicks its link. They
+// failed in a call's name, "step 2 (visit): Page.getLayoutMetrics timed
+// out" and "step 8 (click): Input.dispatchMouseEvent timed out", as the
+// step's words kept none of it. busyServer(): / links to /late; /busy is
+// busy at every ask, /late from its second.
+const busyServer = () => {
+  const asked = { late: 0 };
+  const served = serve((req, res) => {
+    if (req.url !== "/" && req.url !== "/busy" && req.url !== "/late") return res.writeHead(404).end("not found");
+    const busy = req.url === "/busy" || (req.url === "/late" && ++asked.late > 1);
+    const title = req.url === "/" ? "Home" : req.url === "/busy" ? "Busy" : "Late";
+    res
+      .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+      .end(page(title, `<main><h1>${title}</h1><a href="/late">Late</a><div style="height:3000px">x</div></main>${busy ? "<script>setTimeout(() => { for (;;) {} }, 300);</script>" : ""}`));
+  });
+  return served.then((got) => ({ ...got, asked }));
+};
+const busyDemo = (args) =>
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, [CLI, "demo", ...args, "--timeout", "60", "--no-gif"]);
+    let stderr = "";
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("close", (status) => resolve({ status, stderr }));
+  });
+const saysBusy = (run) => {
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.includes("A page of the demo did not answer (its own script may keep it busy), so no demo was saved."), run.stderr);
+  assert.doesNotMatch(run.stderr, /timed out|\b(Page|Runtime|DOM|Emulation|Network|Input)\.[a-z]+[A-Z]/, run.stderr);
+};
+
+test("a demo from a steps file whose page stops answering as a visit step records it fails in words that say so, not in a call's name", { skip: missing, timeout: 180_000 }, async () => {
+  const { server, origin } = await busyServer();
+  const root = tempDir();
+  try {
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - visit: /busy\n`);
+    const run = await busyDemo(["--steps", steps, "--out", path.join(root, "demo")]);
+    saysBusy(run);
+    assert.match(run.stderr, /02 Open \/busy/);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a demo's tour whose page answered its check and stops answering as the recording's click opens it fails in words that say so, not in a call's name", { skip: missing, timeout: 180_000 }, async () => {
+  const { server, origin, asked } = await busyServer();
+  const root = tempDir();
+  try {
+    const run = await busyDemo([`${origin}/`, "--pages", "2", "--page", "/late", "--out", path.join(root, "demo")]);
+    saysBusy(run);
+    // The tour's check took /late plainly, and the recording's click asked
+    // for it again.
+    assert.ok(run.stderr.includes("/late (asked for with --page)") && /Click "Late"/.test(run.stderr) && asked.late >= 2, run.stderr);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A tour that clicks a menu link by the href the page wrote, as the link's
+// words find another link first (one to another port), where that href
+// holds characters that show nothing, U+200B and a tag character (W43-3):
+// demo.yaml writes each as a CSS escape in the selector, and a demo recorded
+// again from it clicks the same link and shows its page. Round 43 wrote the
+// selector without them, as demo.yaml leaves them out of what a site wrote,
+// and the recording stopped at that click: nothing on the page matched.
+test("a tour's demo.yaml clicks a link by an href that holds characters that show nothing, and records again", { skip: missing, timeout: 600_000 }, async () => {
+  const hidden = `${String.fromCodePoint(0x200b)}${String.fromCodePoint(0xe0041)}`;
+  const other = await serve((req, res) => res.writeHead(200, { "Content-Type": "text/html" }).end("<title>Other</title><h1>Other</h1>"));
+  const menu = `<header><nav><a href="${other.origin}/docs">Docs</a> <a href="/docs${hidden}">Docs</a></nav></header>`;
+  const sections = (name) => `<main><h1>${name}</h1>${[1, 2, 3].map((i) => `<section style="height:700px"><h2>Part ${i} of ${name}</h2><p>Words.</p></section>`).join("")}</main>`;
+  const docs = `/docs${encodeURIComponent(hidden)}`;
+  const { server, origin } = await serve((req, res) => {
+    const html = (name) => res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(name, `${menu}${sections(name)}`));
+    if (req.url === "/") return html("Acme");
+    if (req.url === docs) return html("Docs");
+    res.writeHead(404).end("no");
+  });
+  const run = (args) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", ...args]);
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  const root = tempDir();
+  try {
+    const dir = path.join(root, "tour");
+    const tour = await run([`${origin}/`, "--pages", "2", "--no-gif", "--out", dir]);
+    assert.equal(tour.status, 0, tour.stderr);
+    const yaml = fs.readFileSync(path.join(dir, "demo.yaml"), "utf8");
+    assert.ok(yaml.includes(`click: ${JSON.stringify('a[href="/docs\\200b \\e0041 "]')}`), yaml);
+    const again = await run(["--steps", path.join(dir, "demo.yaml"), "--no-gif", "--json", "--out", path.join(root, "again")]);
+    assert.equal(again.status, 0, again.stderr + again.stdout.slice(0, 2_000));
+    const made = JSON.parse(again.stdout);
+    assert.ok(made.pages.some((shown) => new URL(shown.url).pathname === docs), JSON.stringify(made.pages));
+  } finally {
+    server.close();
+    other.server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A demo whose page stores data in the browser without end (ESAFETY-4), as
+// in the screenshots' test in shots.test.js: once the page has stored more
+// than 1 GiB in the browser, the demo is stopped, in words that say so,
+// before the page could fill the temp folder's disk, and nothing is saved.
+test("a demo whose page stores more than 1 GiB in the browser stops before it could fill the disk, in words that say so", { skip: missing, timeout: 240_000 }, async () => {
+  const store = "<script>(async () => { const root = await navigator.storage.getDirectory(); const file = await (await root.getFileHandle('big', { create: true })).createWritable(); const chunk = new Uint8Array(16 * 1024 * 1024).fill(7); for (let mb = 0; mb < 4096; mb += 16) await file.write(chunk); await file.close(); })();</script>";
+  const timers = [];
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/slow.png") {
+      const timer = setTimeout(() => res.writeHead(200, { "Content-Type": "image/png" }).end(pngOf(4, 4, () => [255, 255, 255])), 60_000);
+      timer.unref();
+      timers.push(timer);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Store", `<main><h1>Store</h1><img src="/slow.png">${store}</main>`));
+  });
+  const root = tempDir();
+  const dir = path.join(root, "demo");
+  try {
+    await assert.rejects(makeDemo(`${origin}/`, { dir, pages: 1, gif: false, timeLimit: 200_000 }), { message: "The pages stored more than 1 GiB in the browser, so the demo stopped before they could fill the disk, and no demo was saved." });
+    assert.equal(fs.existsSync(dir), false);
+  } finally {
+    for (const timer of timers) clearTimeout(timer);
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A step's label quotes a heading or a link's words to 40 characters: a
+// cut that falls inside a character past U+FFFF, an emoji or a tag
+// character, keeps no half of it (found with the test above: 0.1.4 left the
+// first half of a tag character, written into steps.json and demo.yaml as
+// an escape of no character).
+test("a step's label cuts a heading or a link's words without half of a character past U+FFFF", () => {
+  const { quote } = require("../skills/easyscreenshotkit/scripts/lib/tour");
+  assert.equal(quote(`${"a".repeat(39)}\u{1f600}b`), `"${"a".repeat(39)}…"`);
+  assert.equal(quote(`${"a".repeat(38)}\u{1f600}b`), `"${"a".repeat(38)}\u{1f600}…"`);
+  assert.equal(quote(`Pricing ${"b".repeat(31)}\u{e0041}\u{e0042}`), `"Pricing ${"b".repeat(31)}…"`);
+  assert.equal(quote("Short words"), '"Short words"');
+  for (let n = 30; n < 45; n++) {
+    const label = quote(`${"c".repeat(n)}\u{1f680}\u{1f680}\u{1f680} rest of the words`);
+    assert.doesNotMatch(label, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/, `${n}: ${label}`);
+  }
+});
+
+// A line of the progress is one line, as a line of SCREENSHOTS.md is: a
+// step's label with a line break in it, and what acts on a terminal, is
+// printed on its step's line, escaped, and makes no line of its own.
+test("the demo's progress prints a step's label on one line, with nothing in it that acts on the terminal", { skip: missing, timeout: 200_000 }, async () => {
+  const { server, origin } = await serve((req, res) => res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Acme", "<main><h1>Acme</h1></main>")));
+  const root = tempDir();
+  try {
+    const steps = path.join(root, "steps.json");
+    fs.writeFileSync(steps, JSON.stringify({ steps: [{ visit: "/", label: "Open it\u001b]0;owned\u0007\n02 Click everything\u2028x" }, { wait: 1 }] }));
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/`, "--steps", steps, "--no-gif", "--out", path.join(root, "demo")]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stderr, /^01 Open it%1B\]0;owned%07 02 Click everything x$/m);
+    assert.doesNotMatch(run.stderr, /^02 Click/m);
+    assert.doesNotMatch(run.stderr, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A demo's wait, and a step's pause, hold their seconds of the video whole
+// (see holdWhole() in record.js): a move the page makes meanwhile that
+// brings no page leaves the page that stayed on camera, and one that brings
+// a page is followed within them, the page shown for the seconds left. With
+// 0.1.4 a wait ended at the first move its page asked for: a page that
+// asked for a refused address 3.3 s into wait: 10 had 3.3 s of it recorded,
+// and one that asked for one every 500 ms through wait: 30 had a video of
+// one frame (Chrome 155). Here a page whose button, once clicked, has it ask
+// 3.6 s later, about 3 s into the wait: 6 that follows the click, for a
+// refused address, for a mailto: address and for /next, another page of the
+// site; the refused address asked during a wait's pause (wait: 1 with
+// pause: 5); and one whose button has it ask for another refused address
+// every 500 ms through wait: 10, and every 100 ms through wait: 6. Each
+// wait is recorded as at least its seconds, less 0.3 s and 0.5 s, and 5 s
+// past them at most, the moves are in the notes, and /next shows from inside the wait to its end. Where each
+// move that brought no page was followed as a click's is, the video went
+// back to the move each time, and the one every 100 ms held the wait until
+// the run's time was up.
+async function waitsHold(cases) {
+  const page = (title, color, script = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0;background:rgb(${color})"><h1 style="margin:40px;font:48px sans-serif">${title}</h1><button id="go" style="margin:40px;font:40px sans-serif">Go</button><script>${script}</script></body></html>`;
+  const later = (target) => `document.getElementById("go").addEventListener("click", () => setTimeout(() => { location.href = ${JSON.stringify(target)}; }, 3600));`;
+  const every = (ms) => `document.getElementById("go").addEventListener("click", () => { let n = 0; setInterval(() => { location.href = "http://10.0.0.1:8080/" + n++; }, ${ms}); });`;
+  const { server, origin } = await serve((req, res) => {
+    const html = { "Content-Type": "text/html; charset=utf-8" };
+    if (req.url === "/refused") return res.writeHead(200, html).end(page("Refused", GREEN.join(","), later("http://10.0.0.1:8080/x")));
+    if (req.url === "/mailto") return res.writeHead(200, html).end(page("Mail", GREEN.join(","), later("mailto:a@acme.example")));
+    if (req.url === "/move") return res.writeHead(200, html).end(page("Move", GREEN.join(","), later("/next")));
+    if (req.url === "/every") return res.writeHead(200, html).end(page("Every", GREEN.join(","), every(500)));
+    if (req.url === "/often") return res.writeHead(200, html).end(page("Often", GREEN.join(","), every(100)));
+    if (req.url === "/next") return res.writeHead(200, html).end(page("Next", BLUE.join(",")));
+    res.writeHead(404).end();
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-waits-"));
+  // pause: the wait holds one second and its pause the rest.
+  const demo = (name, seconds, pause = false) =>
+    new Promise((resolve) => {
+      const steps = path.join(root, `${name}-${pause}.yaml`);
+      const wait = pause ? `wait: 1\n    pause: ${seconds - 1}` : `wait: ${seconds}`;
+      fs.writeFileSync(steps, `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n  - ${wait}\n`);
+      const out = path.join(root, `${name}-${pause}`);
+      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr, json: status === 0 ? JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8")) : null }));
+    });
+  try {
+    for (const [name, seconds, within, note, pause] of cases) {
+      const run = await demo(name, seconds, pause);
+      assert.equal(run.status, 0, `${name}: ${run.stderr.slice(-600)}`);
+      const wait = run.json.steps.find((step) => step.action === "wait");
+      const held = wait.end - wait.start;
+      const why = `${name}${pause ? " (a pause)" : ""}: steps ${JSON.stringify(run.json.steps.map((step) => [step.action, step.start, step.end]))}, pages ${JSON.stringify(run.json.pages.map((one) => [one.url.replace(origin, ""), one.start, one.end]))}, notes ${JSON.stringify(run.json.notes)}`;
+      // The wait holds its seconds: at least them, less a frame's margin
+      // (6.000 to 6.001 s here at a load of about 20). Past them by 5 s at
+      // most: a move that brings a page can take longer to follow than the
+      // seconds left on a slower machine, which the wait then waits for, and
+      // a wait held by every move it followed ran to the run's end.
+      assert.ok(held >= seconds - within && held <= seconds + 5, `${name}: the wait was recorded as ${held.toFixed(3)} s. ${why}`);
+      if (note) assert.ok(run.json.notes.some((one) => one.includes(note)), why);
+      if (name === "move") {
+        const next = run.json.pages.at(-1);
+        assert.equal(next.url, `${origin}/next`, why);
+        assert.ok(next.start > wait.start && next.start < wait.end - 1 && next.end >= wait.end, why);
+      }
+    }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("a demo's wait holds its seconds when the page moves meanwhile to a refused address, a mailto: address or another page", { skip: missing, timeout: 900_000 }, () =>
+  waitsHold([
+    ["refused", 6, 0.3, "The page tried to open http://10.0.0.1:8080/x, which is not on the public internet, and not on the host and port given: it was not opened, and the page stayed where it was."],
+    ["mailto", 6, 0.3, "mailto:a@acme.example"],
+    ["move", 6, 0.3, ""],
+  ]));
+
+test("a demo's pause holds its seconds when the page moves meanwhile, and a wait holds them when the page asks for a refused address every 500 ms or every 100 ms", { skip: missing, timeout: 900_000 }, () =>
+  waitsHold([
+    ["refused", 6, 0.3, "The page tried to open http://10.0.0.1:8080/x, which is not on the public internet, and not on the host and port given: it was not opened, and the page stayed where it was.", true],
+    ["every", 10, 0.5, "The page tried to open http://10.0.0.1:8080/0, which is not on the public internet, and not on the host and port given: it was not opened, and the page stayed where it was."],
+    ["often", 6, 0.5, "The page tried to open http://10.0.0.1:8080/0, which is not on the public internet, and not on the host and port given: it was not opened, and the page stayed where it was."],
+  ]));
+
+// A move asked within a wait that is still under way when its seconds are
+// up is waited for off camera (see overtime() in record.js): a page it then
+// brings shows for the seconds left after the move, the time it took to
+// come left out of the video, and where it brings none the video goes on
+// from the wait's end. Here a page whose button, once clicked, has it ask
+// 3.6 s later, about 3 s into the wait: 6 that follows the click, for /slow,
+// which answers 5 s after it is asked, and for /never, which never answers,
+// so the demo stops the request 15 s after it was sent; /never also during
+// a wait's pause (wait: 1 with pause: 5). A wait: 1 follows. Each wait is
+// recorded as 6 s, the next step starts where it ends, and the video holds
+// both; /slow shows from inside the wait to its end. Left to the step's end,
+// to be followed as a click's is, the move took the video back to it: /slow
+// had 3.3 s of the wait recorded, and with /never steps.json gave the wait
+// its 6 s while the next step started 3 s before its end and the video
+// ended 2 s before it (Chrome 155).
+test("a demo's wait holds its seconds when a move asked within them is still under way at their end, to a page that comes after them or to one that never answers", { skip: missing, timeout: 900_000 }, async () => {
+  const page = (title, color, script = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0;background:rgb(${color})"><h1 style="margin:40px;font:48px sans-serif">${title}</h1><button id="go" style="margin:40px;font:40px sans-serif">Go</button><script>${script}</script></body></html>`;
+  const later = (target) => `document.getElementById("go").addEventListener("click", () => setTimeout(() => { location.href = ${JSON.stringify(target)}; }, 3600));`;
+  const held = [];
+  const { server, origin } = await serve((req, res) => {
+    const html = { "Content-Type": "text/html; charset=utf-8" };
+    if (req.url === "/to-slow") return res.writeHead(200, html).end(page("Start", GREEN.join(","), later("/slow")));
+    if (req.url === "/to-never") return res.writeHead(200, html).end(page("Start", GREEN.join(","), later("/never")));
+    if (req.url === "/slow") return void setTimeout(() => res.writeHead(200, html).end(page("Slow", BLUE.join(","))), 5000);
+    if (req.url === "/never") return void held.push(res);
+    res.writeHead(404).end();
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-overtime-"));
+  const demo = (name, pause) =>
+    new Promise((resolve) => {
+      const steps = path.join(root, `${name}-${pause}.yaml`);
+      const wait = pause ? "wait: 1\n    pause: 5" : "wait: 6";
+      fs.writeFileSync(steps, `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n  - ${wait}\n  - wait: 1\n`);
+      const out = path.join(root, `${name}-${pause}`);
+      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr, json: status === 0 ? JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8")) : null }));
+    });
+  try {
+    for (const [name, pause] of [["to-slow", false], ["to-never", false], ["to-never", true]]) {
+      const run = await demo(name, pause);
+      assert.equal(run.status, 0, `${name}: ${run.stderr.slice(-600)}`);
+      const [, , wait, after] = run.json.steps;
+      const why = `${name}${pause ? " (a pause)" : ""}: steps ${JSON.stringify(run.json.steps.map((step) => [step.action, step.start, step.end, step.opened || ""]))}, pages ${JSON.stringify(run.json.pages.map((one) => [one.url.replace(origin, ""), one.start, one.end]))}, video ${run.json.video.duration} s, notes ${JSON.stringify(run.json.notes)}`;
+      assert.deepEqual([wait.action, after.action], ["wait", "wait"], why);
+      assert.ok(Math.abs(wait.end - wait.start - 6) <= 0.3, `the wait was recorded as ${(wait.end - wait.start).toFixed(3)} s. ${why}`);
+      assert.ok(Math.abs(after.start - wait.end) <= 0.05, `the next step starts at ${after.start} s, the wait ends at ${wait.end} s. ${why}`);
+      // The video holds the frame each step ends on: its frames are counted
+      // from the seconds, so it can last a few ms less than the last step.
+      assert.ok(wait.endFrame <= run.json.video.frames && after.endFrame <= run.json.video.frames, `the video has ${run.json.video.frames} frames, the wait ends at frame ${wait.endFrame} and the next step at ${after.endFrame}. ${why}`);
+      if (name === "to-slow") {
+        const slow = run.json.pages.at(-1);
+        assert.deepEqual([slow.url, wait.opened], [`${origin}/slow`, `${origin}/slow`], why);
+        assert.ok(slow.start > wait.start + 2 && slow.start < wait.end - 2 && slow.end >= wait.end, why);
+      } else {
+        assert.deepEqual(run.json.pages.map((one) => one.url), [`${origin}/to-never`], why);
+        assert.ok(run.json.notes.some((one) => one.startsWith(`A page asked for ${origin}/never, which gave no answer in`)), why);
+      }
+    }
+  } finally {
+    for (const res of held) res.destroy();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A visit's pause holds its seconds as a wait does (see holdWhole() in
+// record.js): a page that moves on to another one within it is followed,
+// and the page it brings shows for the seconds left. Here a page that sends
+// itself on to /next 2.5 s after the demo first moves the pointer to the
+// corner of its view, as it does at the end of making the page ready (see
+// readyAt()), so the move comes within the first 2.5 s of visit: /start
+// with pause: 5; a wait: 1 follows. The visit is recorded as 5 s, names
+// /next as the page it opened, and the next step starts where it ends. Held
+// as a click's pause is (see hold()), the pause ended at the move, and the
+// visit was recorded as 2.4 s (Chrome 155).
+test("a demo's visit holds its pause when the page moves on to another page within it", { skip: missing, timeout: 600_000 }, async () => {
+  const page = (title, color, script = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0;background:rgb(${color})"><h1 style="margin:40px;font:48px sans-serif">${title}</h1><script>${script}</script></body></html>`;
+  const onward = 'let armed = false; addEventListener("mousemove", (event) => { if (armed || event.clientX < innerWidth - 4 || event.clientY < innerHeight - 4) return; armed = true; setTimeout(() => { location.href = "/next"; }, 2500); });';
+  const { server, origin } = await serve((req, res) => {
+    const html = { "Content-Type": "text/html; charset=utf-8" };
+    if (req.url === "/start") return res.writeHead(200, html).end(page("Start", GREEN.join(","), onward));
+    if (req.url === "/next") return res.writeHead(200, html).end(page("Next", BLUE.join(",")));
+    res.writeHead(404).end();
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-visit-pause-"));
+  try {
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, `url: ${origin}/start\nsteps:\n  - visit: /start\n    pause: 5\n  - wait: 1\n`);
+    const out = path.join(root, "demo");
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    assert.equal(run.status, 0, run.stderr.slice(-600));
+    const json = JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8"));
+    const [visit, after] = json.steps;
+    const why = `steps ${JSON.stringify(json.steps.map((step) => [step.action, step.start, step.end, step.opened || ""]))}, pages ${JSON.stringify(json.pages.map((one) => [one.url.replace(origin, ""), one.start, one.end]))}`;
+    assert.deepEqual([visit.action, after.action, visit.opened], ["visit", "wait", `${origin}/next`], why);
+    assert.ok(Math.abs(visit.end - visit.start - 5) <= 0.3, `the visit was recorded as ${(visit.end - visit.start).toFixed(3)} s. ${why}`);
+    assert.ok(Math.abs(after.start - visit.end) <= 0.05, `the next step starts at ${after.start} s, the visit ends at ${visit.end} s. ${why}`);
+    const next = json.pages.find((one) => one.url === `${origin}/next`);
+    assert.ok(next && next.start > visit.start && next.start < visit.end, why);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A page that moves on again as soon as it is made ready ends a demo's wait
+// early (see holdWhole() and HOLD_PAGES in record.js): the wait follows two
+// pages it brings, and the page its next move brings comes in as the step
+// ends, as a page a click opens does. Followed with no bound, each page was
+// made ready off camera in 11 to 13 s while the video gained about 0.3 s, so
+// a page that reloaded itself 300 ms after its load event held wait: 3 for
+// 155.5 s, and one that reloaded at its load event held it until the run's
+// time was up, in runs of 180 s and 300 s alike (Chrome 155). Here a steps
+// file of visit / and wait: 3 on a page that reloads itself 600 ms after the
+// demo has made it ready, as the glide of a few pixels that ends ready()
+// tells it (see measure() in record.js): the demo is made, and a preload
+// notes the steps, the wait's hold and the pages followed, and fails the
+// step at a third page followed within the hold, so a hold with no bound
+// fails the test in those words. Not a page that reloads itself 300 ms after
+// its load event, as here before: such a page is replaced while ready()
+// still makes it ready, at every depth, so none of its pages is made ready,
+// and since the last depth takes the document such a move brought as one
+// not made ready (see lastDepth()), a demo of it stops in the words for a
+// page that cannot be recorded, where the window had started on that
+// document as it came. The demo's 600 s and the test's 900 s hold for a
+// machine several times slower.
+test("a demo's wait on a page that keeps reloading itself follows two pages, ends there and the demo is made", { skip: missing, timeout: 900_000 }, async () => {
+  const { server, origin } = await serve((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Again</title><script>const seen = []; addEventListener("scroll", () => { seen.push(Math.round(scrollY)); if (seen.length > 3) seen.shift(); if (seen.join() === "12,6,0") setTimeout(() => location.reload(), 600); });</script></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">Again</h1><div style="height:2000px"></div></body></html>`);
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-again-"));
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 3\n`);
+  const told = path.join(root, "told.txt");
+  const preload = path.join(root, "told.js");
+  const lib = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/lib");
+  fs.writeFileSync(
+    preload,
+    `const fs = require("fs");
+const { Recorder } = require(${JSON.stringify(path.join(lib, "record"))});
+const tell = (line) => fs.appendFileSync(${JSON.stringify(told)}, line + "\\n");
+const run = Recorder.prototype.run;
+const holdWhole = Recorder.prototype.holdWhole;
+let holding = 0;
+let followed = 0;
+Recorder.prototype.run = function (step) {
+  tell("step " + step.action);
+  return run.call(this, step);
+};
+Recorder.prototype.holdWhole = async function (...args) {
+  holding++;
+  tell("hold");
+  try {
+    return await holdWhole.apply(this, args);
+  } finally {
+    holding--;
+    tell("held");
+  }
+};
+for (const name of ["follow", "back"]) {
+  const real = Recorder.prototype[name];
+  Recorder.prototype[name] = function (...args) {
+    tell(name + (holding ? " in the hold" : ""));
+    if (holding && ++followed > 2) throw new Error("the wait's hold followed a third page");
+    return real.apply(this, args);
+  };
+}
+`,
+  );
+  const out = path.join(root, "out");
+  try {
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "600", "--out", out]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    const lines = fs.existsSync(told) ? fs.readFileSync(told, "utf8").trim().split("\n") : [];
+    assert.equal(run.status, 0, `${run.stderr.slice(-600)}\n${lines.join(", ")}`);
+    const json = JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8"));
+    const wait = json.steps.find((step) => step.action === "wait");
+    const why = `noted ${lines.join(", ")}; steps ${JSON.stringify(json.steps.map((step) => [step.action, step.start, step.end, step.opened || ""]))}`;
+    // The wait's step: what it followed before its hold, from where the
+    // visit left the page, then its hold, which follows two pages, and what
+    // the step follows after it: the page the hold left, and a document that
+    // came with nothing announced meanwhile, as after a click's page (see
+    // runStep() in record.js).
+    const step = lines.slice(lines.indexOf("step wait"));
+    const inHold = step.slice(step.indexOf("hold") + 1, step.indexOf("held"));
+    const after = step.slice(step.indexOf("held") + 1);
+    assert.deepEqual([step.filter((line) => line === "hold").length, inHold.length, inHold.every((line) => line.endsWith(" in the hold"))], [1, 2, true], why);
+    assert.ok(after.length >= 1 && after.length <= 2 && after.every((line) => /^(follow|back)$/.test(line)), why);
+    assert.equal(wait.opened, `${origin}/`, why);
+    assert.ok(wait.end - wait.start < 3, `the wait was recorded as ${(wait.end - wait.start).toFixed(3)} s. ${why}`);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A page that reloads itself at its load event cannot be recorded, and a
+// demo of it stops in words that say so (see READY_TRIES in record.js):
+// each time the demo makes it ready, ready() follows the reload twice, and at
+// its last depth the page is replaced by a reload whose request came while
+// the demo still followed the one before, so that nothing announced it to
+// the demo (Chrome 155). The first time, that document is left to back(); the
+// second time running, the demo stops. Where a depth's reload was asked only
+// once the demo had stopped waiting for the one before, it is announced, and
+// that round does not count, so the stop can come a round later, at the wait:
+// in 1 of 16 runs here. With no bound the demo made one page ready after
+// another for 6.5 to 7.7 minutes and ended in "No frame was recorded.", in a
+// demo of a single frame, or in "Not attached to an active page", Chrome's
+// answer to the restart of the screencast as the page reloaded. Here a steps
+// file of visit / and wait: 3 on such a page, with a preload that notes each
+// run of ready() at its last depth and fails the step at a seventh, so a demo
+// with no bound fails the test in those words and one that stops at the
+// first such round fails it by the count, and that has the tab answer the
+// restart of the screencast so whenever a document is not made ready yet, as
+// Chrome did, so a demo that still asks for one then fails it in Chrome's
+// words. Each run of ready() on this page took 20 to 55 s, and the demo
+// stopped 87 to 273 s in, four runs at once (Chrome 155): the demo's 1,200 s
+// and the test's 1,500 s hold for a machine several times slower.
+test("a demo of a page that reloads itself at its load event stops in words that say the page cannot be recorded", { skip: missing, timeout: 1_500_000 }, async () => {
+  const { READY_TRIES } = require("../skills/easyscreenshotkit/scripts/lib/record");
+  const { server, origin } = await serve((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Reload</title><script>addEventListener("load", () => location.reload());</script></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">Reload</h1><div style="height:2000px"></div></body></html>`);
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-reload-"));
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 3\n`);
+  const told = path.join(root, "told.txt");
+  const preload = path.join(root, "told.js");
+  const lib = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/lib");
+  fs.writeFileSync(
+    preload,
+    `const fs = require("fs");
+const { Recorder } = require(${JSON.stringify(path.join(lib, "record"))});
+const tell = (line) => fs.appendFileSync(${JSON.stringify(told)}, line + "\\n");
+const open = Recorder.prototype.open;
+Recorder.prototype.open = async function (...args) {
+  await open.apply(this, args);
+  const send = this.tab.send;
+  this.tab.send = (method, ...rest) => {
+    if (method === "Page.startScreencast" && this.unready) return Promise.reject(new Error("Not attached to an active page"));
+    return send.call(this.tab, method, ...rest);
+  };
+};
+const ready = Recorder.prototype.ready;
+let last = 0;
+Recorder.prototype.ready = async function (depth = 0) {
+  if (depth !== 2) return ready.call(this, depth);
+  if (++last > 6) throw new Error("ready() made the page ready at its last depth a seventh time");
+  const page = await ready.call(this, depth);
+  tell("last depth: " + this.replaced + " running, " + this.frames.length + " frames kept");
+  return page;
+};
+`,
+  );
+  const out = path.join(root, "out");
+  try {
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    const lines = fs.existsSync(told) ? fs.readFileSync(told, "utf8").trim().split("\n").filter(Boolean) : [];
+    const why = `${run.stderr.slice(-600)}\nnoted ${lines.join(", ")}`;
+    assert.equal(run.status, 1, why);
+    const end = run.stderr.trim().split("\n").pop();
+    const words = `${origin}/ moved on or reloaded as it was made ready for the video, each time it was made ready anew, so it cannot be recorded.`;
+    assert.ok([`easyscreenshotkit demo: step 1 (visit): ${words}`, `easyscreenshotkit demo: step 2 (wait): ${words}`].includes(end), why);
+    // The runs at the last depth that ended, each but the one that stopped
+    // the demo: one at least, as the first such round goes to back().
+    assert.ok(lines.length >= READY_TRIES - 1 && lines.length <= 5, why);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A page that refreshes itself some seconds after it has loaded, here by a
+// meta refresh of 2 s, is replaced while the demo still gets it ready, each
+// time, as getting a page ready took the demo 11 to 13 s on Chrome 155: a
+// demo of it stops in the words for a page that cannot be recorded, as the
+// README says (see lastDepth() in record.js). Returned as made ready, the
+// page the last depth began on had the window start on the document that
+// came, as the site sent it, and 0.1.4 recorded such a page so. On Chrome
+// 155 demos of a page with a meta refresh of 2, 5, 8 and 15 s stopped so,
+// each about 141 s in at a load of about 10, and one of 30 s was recorded.
+// The demo's 1,200 s and the test's 1,500 s hold for a machine several
+// times slower.
+test("a demo of a page with a meta refresh of 2 s stops in words that say the page cannot be recorded", { skip: missing, timeout: 1_500_000 }, async () => {
+  let loads = 0;
+  const { server, origin } = await serve((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Board</title></head><body><h1>Status board</h1><p>Load ${++loads}</p></body></html>`);
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-refresh-"));
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 3\n`);
+  const out = path.join(root, "out");
+  try {
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    const why = `${run.stderr.slice(-600)}\nthe page was served ${loads} times`;
+    assert.equal(run.status, 1, why);
+    const end = run.stderr.trim().split("\n").pop();
+    const words = `${origin}/ moved on or reloaded as it was made ready for the video, each time it was made ready anew, so it cannot be recorded.`;
+    assert.ok([`easyscreenshotkit demo: step 1 (visit): ${words}`, `easyscreenshotkit demo: step 2 (wait): ${words}`].includes(end), why);
+    assert.equal(fs.existsSync(path.join(out, "steps.json")), false, why);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A demo of /a and /b that send themselves on to each other, delay ms after
+// their load events, by a steps file of visit /a and wait: 3. A preload has
+// the tab answer every restart of the stream "Not attached to an active
+// page", as Chrome 155 did at random as such a page was replaced (see
+// replacedAtRestart() in record.js), and with history, also every read of
+// the page's history while the demo first makes a page ready at the first
+// depth, as Chrome refused such a read (see ready()); so a demo that lets
+// that answer out ends in Chrome's words wherever it is refused. The
+// preload notes each refusal and each run of ready() at its last depth, and
+// fails the step at a seventh run there, so a demo with no bound ends in
+// those words. Gives the demo's exit status and last line, what the preload
+// noted, the end of its stderr with those notes (why), and the words of a
+// stop at READY_TRIES at a step, for each page.
+const pingPong = async (delay, { history = false } = {}) => {
+  const { server, origin } = await serve((req, res) => {
+    const other = req.url === "/a" ? "/b" : "/a";
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Page ${req.url}</title><script>addEventListener("load", () => setTimeout(() => { location.href = "${other}"; }, ${delay}));</script></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">Page ${req.url}</h1><div style="height:2000px"></div></body></html>`);
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pingpong-"));
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /a\n  - wait: 3\n`);
+  const told = path.join(root, "told.txt");
+  const preload = path.join(root, "told.js");
+  const lib = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/lib");
+  fs.writeFileSync(
+    preload,
+    `const fs = require("fs");
+const { Recorder } = require(${JSON.stringify(path.join(lib, "record"))});
+const tell = (line) => fs.appendFileSync(${JSON.stringify(told)}, line + "\\n");
+const open = Recorder.prototype.open;
+Recorder.prototype.open = async function (...args) {
+  await open.apply(this, args);
+  const send = this.tab.send;
+  this.tab.send = (method, ...rest) => {
+    if (method === "Page.getNavigationHistory" && this.refuseHistory) {
+      tell("history refused");
+      return Promise.reject(new Error("Not attached to an active page"));
+    }
+    if (method !== "Page.startScreencast") return send.call(this.tab, method, ...rest);
+    tell("refused");
+    return Promise.reject(new Error("Not attached to an active page"));
+  };
+};
+const ready = Recorder.prototype.ready;
+let last = 0;
+let first = true;
+Recorder.prototype.ready = async function (depth = 0) {
+  this.refuseHistory = ${history} && depth === 0 && first;
+  if (depth === 0) first = false;
+  if (depth !== 2) return ready.call(this, depth);
+  if (++last > 6) throw new Error("ready() made the page ready at its last depth a seventh time");
+  const page = await ready.call(this, depth);
+  tell("last depth: " + this.replaced + " running");
+  return page;
+};
+`,
+  );
+  const out = path.join(root, "out");
+  try {
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    const lines = fs.existsSync(told) ? fs.readFileSync(told, "utf8").trim().split("\n").filter(Boolean) : [];
+    const words = (step) => ["/a", "/b"].map((at) => `easyscreenshotkit demo: ${step}: ${origin}${at} moved on or reloaded as it was made ready for the video, each time it was made ready anew, so it cannot be recorded.`);
+    return { status: run.status, end: run.stderr.trim().split("\n").pop(), lines, why: `${run.stderr.slice(-600)}\nnoted ${lines.join(", ")}`, words };
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+};
+
+// /a and /b that send themselves on to each other at their load events
+// cannot be recorded either, and a demo of them stops in the same words
+// (see READY_TRIES in record.js). Each time the demo makes one ready, the
+// other replaces it: mostly while ready() still makes it ready, else as the
+// recording is about to go on from it. Chrome 155 answered the restart of
+// the stream, or a read of the page made ready, "Not attached to an active
+// page" in some runs, as the page was replaced. Let out, that answer ended
+// the demo in those words in 5 of 14 runs, from the restart, and in 2 of 37
+// from a read once the restart was taken care of. Here such a demo, with
+// every restart of the stream refused (see pingPong()), checks the words a
+// real page of that kind ends in: in most runs both rounds stop inside
+// ready() and no restart is sent, so this case pins neither the refused
+// restart nor the refused read: the 300 ms case below pins the refused read,
+// and a stand-in in shots.test.js the refused restart. Each run of ready()
+// on these pages took 12 to 47 s alone, and the test 85 to 116 s
+// in 20 runs four at once (Chrome 155): the demo's 1,200 s and the test's
+// 1,500 s hold for a machine several times slower.
+test("a demo of pages that send themselves on to each other at their load events stops in words that say the page cannot be recorded", { skip: missing, timeout: 1_500_000 }, async () => {
+  const demo = await pingPong(0);
+  assert.equal(demo.status, 1, demo.why);
+  assert.ok([...demo.words("step 1 (visit)"), ...demo.words("step 2 (wait)")].includes(demo.end), demo.why);
+  assert.ok(demo.lines.filter((line) => line.startsWith("last depth")).length <= 5, demo.why);
+});
+
+// The same 300 ms after their load events, with the reads of the page's
+// history refused while the demo first makes a page ready at the first
+// depth. That refusal is taken as the page replaced (see ready() in
+// record.js), and the page that came is made ready at the next depth. The
+// page moves on again at each depth, so the last depth takes the document
+// its move brought as one not made ready (see lastDepth()), or one comes
+// before the stream restarts (see fresh()), and each such round counts:
+// the visit's step stops in the words, mostly before any restart of the
+// stream, which the browser refuses here where one is sent (see
+// replacedAtRestart(), which the stand-in in shots.test.js pins). A demo
+// that lets either answer out fails the test in Chrome's words at the
+// first. Here 26 to 42 s in 20 runs four at once (Chrome 155): the demo's
+// 1,200 s and the test's 1,500 s hold for a machine several times slower.
+test("a demo of pages that send themselves on to each other 300 ms after their load events, whose reads and restarts of the stream the browser refuses as for a page being replaced, stops in the visit's step in words that say the page cannot be recorded", { skip: missing, timeout: 1_500_000 }, async () => {
+  const { READY_TRIES } = require("../skills/easyscreenshotkit/scripts/lib/record");
+  const demo = await pingPong(300, { history: true });
+  assert.equal(demo.status, 1, demo.why);
+  assert.ok(demo.words("step 1 (visit)").includes(demo.end), demo.why);
+  const refused = demo.lines.filter((line) => line === "refused").length;
+  assert.ok(demo.lines.includes("history refused") && refused <= READY_TRIES, demo.why);
+});
+
+// The same 50 ms after their load events, with nothing refused by a
+// preload: each page is replaced as the demo makes it ready, or once ready()
+// has ended and before the stream restarts, where a document nothing
+// announced comes in the moment between (see fresh() in record.js), and that
+// round counts toward READY_TRIES too. Uncounted, 2 of 4 such demos ended
+// otherwise than in the words: one in "No frame was recorded.", and one was
+// made of three pages of 0.3 s each (Chrome 155). The demo's 1,200 s and
+// the test's 1,500 s hold for a machine several times slower, as above.
+test("a demo of pages that send themselves on to each other 50 ms after their load events stops in words that say the page cannot be recorded", { skip: missing, timeout: 1_500_000 }, async () => {
+  const { server, origin } = await serve((req, res) => {
+    const other = req.url === "/a" ? "/b" : "/a";
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Page ${req.url}</title><script>addEventListener("load", () => setTimeout(() => { location.href = "${other}"; }, 50));</script></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">Page ${req.url}</h1><div style="height:2000px"></div></body></html>`);
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pingpong50-"));
+  try {
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, `url: ${origin}/a\nsteps:\n  - visit: /a\n  - wait: 3\n`);
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", path.join(root, "demo")]);
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    const end = run.stderr.trim().split("\n").pop();
+    const words = ["step 1 (visit)", "step 2 (wait)"].flatMap((step) => ["/a", "/b"].map((at) => `easyscreenshotkit demo: ${step}: ${origin}${at} moved on or reloaded as it was made ready for the video, each time it was made ready anew, so it cannot be recorded.`));
+    assert.equal(run.status, 1, run.stderr.slice(-600));
+    assert.ok(words.includes(end), run.stderr.slice(-600));
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A tour keeps a page where it landed (see pickPages() in tour.js), which a
+// site's redirect can make as long as it likes: its steps' labels, which
+// steps.json, demo.yaml and the summary print, and the note of a page left
+// out for time name it by its first 200 characters, of whole characters, an
+// emoji at the cut left out (see shownAddress() in address.js); the visit
+// keeps the whole address, which opens the page. Here with stand-ins for the
+// recorder and the run's clock: a page at a path of 12,000 characters, one
+// whose 200th character is the first half of an emoji, and the long one left
+// out for time.
+test("a tour names a page at a long address by its first 200 characters in its steps' labels and in the note of a page left out for time", async () => {
+  const recorder = { viewport: { width: 1600, height: 900 }, factor: 1, eval: async (expression) => (expression === SECTIONS ? { max: 900, tops: [] } : 0), locate: async () => null, scrollState: async () => ({ y: 0 }) };
+  const far = `https://acme.com/b/${"x".repeat(12_000)}`;
+  const smile = `https://acme.com/${"y".repeat(198)}%F0%9F%98%80z`;
+  const steps = [];
+  setTimeLimit(300_000);
+  try {
+    for await (const step of tourSteps(recorder, [{ url: far, kind: "other" }, { url: smile }])) steps.push(step);
+  } finally {
+    setTimeLimit(120_000);
+  }
+  assert.deepEqual(
+    steps.filter((step) => step.action === "visit").map((step) => [step.url, step.label]),
+    [
+      [far, `Open ${`/b/${"x".repeat(12_000)}`.slice(0, 200)}`],
+      [smile, `Open /${"y".repeat(198)}`],
+    ],
+  );
+  // 22 s of the run left and 15 kept: after the home page, which takes 6.6 s
+  // with its wait, there is no room for the next.
+  let now = 0;
+  let budget = 22_000;
+  const left = [];
+  setTimeLimit(budget);
+  try {
+    for await (const step of tourSteps(recorder, [{ url: "https://acme.com/", kind: "home" }, { url: far }], { reserve: 15_000, left, clock: () => now })) {
+      const ms = step.action === "visit" ? 5_000 : step.seconds * 1000;
+      now += ms;
+      budget -= ms;
+      setTimeLimit(budget);
+    }
+  } finally {
+    setTimeLimit(120_000);
+  }
+  assert.deepEqual(left, [{ url: far.slice(0, 200), reason: "time ran out; give more with --timeout" }]);
+});
+
+// The same with the real browser and the whole demo: a tour whose --page is
+// sent on by a redirect to a path of 12,000 characters, the home page
+// linking nothing, so the tour visits it. The step's label in steps.json and
+// demo.yaml, and its line in the summary, name it by the path's first 200
+// characters, and demo.yaml's visit keeps the whole address. Named whole,
+// the label had 12,008 characters and the summary's line 12,017 (Chrome
+// 155).
+test("a demo's tour names a page that a redirect sent to a long address by its first 200 characters in its step's label and the summary", { skip: missing, timeout: 300_000 }, async () => {
+  const far = `/b/${"x".repeat(12_000)}`;
+  const tall = (title, more = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0"><main><h1 style="margin:40px;font:48px sans-serif">${title}</h1><p>Words about ${title}.</p>${more}<div style="height:2400px;background:rgb(30,120,200)"></div></main></body></html>`;
+  const { server, origin } = await serve((req, res) => {
+    const html = { "Content-Type": "text/html; charset=utf-8" };
+    if (req.url === "/robots.txt" || req.url === "/sitemap.xml") return res.writeHead(404).end();
+    if (req.url === "/") return res.writeHead(200, html).end(tall("Home"));
+    if (req.url === "/a") return res.writeHead(302, { Location: far }).end();
+    if (req.url.startsWith("/b/")) return res.writeHead(200, html).end(tall("Bee"));
+    res.writeHead(404).end();
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-landed-"));
+  try {
+    const out = path.join(root, "out");
+    const run = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/`, "--page", "/a", "--pages", "2", "--no-gif", "--timeout", "240", "--out", out]);
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+    assert.equal(run.status, 0, run.stderr.slice(-600));
+    const label = `Open ${far.slice(0, 200)}`;
+    const json = JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8"));
+    const visit = json.steps.filter((step) => step.action === "visit").at(-1);
+    assert.equal(visit.label, label, JSON.stringify(json.steps.map((step) => [step.action, String(step.label).slice(0, 60)])));
+    const longest = (text) => Math.max(...text.split("\n").map((line) => line.length));
+    assert.ok(longest(run.stdout) < 300, `the summary has a line of ${longest(run.stdout)} characters`);
+    assert.ok(run.stdout.includes(`  ${label}\n`), run.stdout.slice(0, 1200));
+    const yaml = fs.readFileSync(path.join(out, "demo.yaml"), "utf8");
+    assert.ok(yaml.includes(`    label: "${label}"\n`), yaml.slice(0, 1200));
+    assert.ok(yaml.includes(`  - visit: "${origin}${far}"\n`), "demo.yaml's visit does not keep the whole address");
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

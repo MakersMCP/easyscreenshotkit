@@ -27,8 +27,8 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { pngSize } = require("./png");
-const { oneLine } = require("./pick");
-const { guardFor, getChecked, otherPort, NOT_PUBLIC, NOT_WEB, UNRESOLVED } = require("./address");
+const { oneLine, mdText, quotedWords } = require("./pick");
+const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
 const version = require("./version");
 
 const MIN_SIDE = 320;
@@ -112,16 +112,40 @@ const span = (list) => {
 };
 const numbers = (list) => `${list.length === 1 ? "screenshot" : "screenshots"} ${span(list)}`;
 
+// What a manifest says of a screenshot (its sizes, type, label and
+// form_factor) and the manifest's name, cut to MANIFEST_WORDS characters
+// where the check keeps them, so what it shows of them (a problem, a tip, a
+// column of the report) and what it writes (SCREENSHOTS.md, manifest.json,
+// what --json prints) holds no more. A manifest is read up to MAX_BYTES:
+// a form_factor of 2,000,000 characters went whole into SCREENSHOTS.md and
+// manifest.json, 2 MB each, and twice into the report of --pwa-check, whose
+// verdict, after the lines that quote it, then came 2,000,192 bytes in, past
+// the 48,000 characters makersmcp keeps of the report from its start (see
+// describeCheck()). The lines of 8 screenshots, cut so, stay well within
+// them. A src is kept whole, as it is read as an address, and is cut where
+// it is shown. The check names an address so too, the manifest's, its
+// page's, a screenshot's src in a sentence and a host that was not found,
+// and the cut is the one the kit names every address by (see
+// shownAddress() in address.js), with ... after what it cut; 0.1.4 named a
+// src there by its first 57 characters. The report's table cuts a src to
+// fit its column (see describeCheck()).
+const MANIFEST_WORDS = ADDRESS_SHOWN;
+function cutManifest(text) {
+  const whole = String(text == null ? "" : text);
+  const cut = shownAddress(whole);
+  return cut.length < whole.length ? `${cut}...` : cut;
+}
+
 // One entry of the list. image: {format, width, height} as read from its
 // file, {error} when it could not be read, {unread} when the check's rule
 // for the addresses it reads did not read it, with why (see
 // checkManifest), undefined when it was not looked at.
 function readEntry(raw, i, image) {
   const entry = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const text = (key) => (typeof entry[key] === "string" ? entry[key].trim() : "");
+  const text = (key) => (typeof entry[key] === "string" ? cutManifest(entry[key].trim()) : "");
   return {
     n: i + 1,
-    src: text("src"),
+    src: typeof entry.src === "string" ? entry.src.trim() : "",
     sizes: text("sizes"),
     type: text("type"),
     label: text("label"),
@@ -139,7 +163,7 @@ function readEntry(raw, i, image) {
 // Why Chrome can show a screenshot nowhere, or "".
 function unusable(shot) {
   if (!shot.src) return "no src";
-  if (shot.error) return `could not be loaded (${shot.error})`;
+  if (shot.error) return `could not be loaded (${mdText(shot.error)})`;
   if (!shot.image) return "";
   const { format, width, height } = shot.image;
   if (!format) return "not an image";
@@ -169,7 +193,7 @@ function sizeProblem(shot) {
   const first = shot.sizes.split(/\s+/)[0];
   if (/^any$/i.test(first)) return `sizes starts with "any"; give the size in pixels, ${image ? dims(image) : "WIDTHxHEIGHT"}`;
   const m = /^(\d+)[xX](\d+)$/.exec(first);
-  if (!m) return `sizes "${shot.sizes}" is not WIDTHxHEIGHT`;
+  if (!m) return `sizes ${quotedWords(shot.sizes)} is not WIDTHxHEIGHT`;
   if (image && (Number(m[1]) !== image.width || Number(m[2]) !== image.height)) {
     const to = scaledTo(image, Math.max(Number(m[1]), Number(m[2])));
     return `sizes says ${m[1]}x${m[2]} and the file is ${dims(image)}${to ? `, so Chrome shows a copy scaled down to ${to}` : ""}`;
@@ -185,7 +209,13 @@ function sizeProblem(shot) {
 // manifest file names, is one it cannot say Chrome shows or not: unchecked
 // says so, and a side with no screenshot shown and one not read is not
 // said to get the plain install dialog. It was, and the check failed a
-// manifest whose screenshots Chrome shows.
+// manifest whose screenshots Chrome shows. The manifest's words in these
+// texts are written as SCREENSHOTS.md writes what a site gave, as the texts
+// go into it: a type, sizes and a form_factor in quotes (see quotedWords()
+// in pick.js), and a src and the reasons that name its addresses with their
+// backslashes and backticks escaped (see mdText()). A type stood unquoted,
+// under the file's line that says what a manifest says stands in quotes,
+// and a manifest can give one of 200 characters that reads as the kit's.
 function checkScreenshots(list, images = [], options = {}) {
   const problems = [];
   const tips = [];
@@ -208,11 +238,11 @@ function checkScreenshots(list, images = [], options = {}) {
     if (!shot.src) continue;
     if (!shot.type) shot.tips.push(`no type; add "${MIME[format] || "image/png"}"`);
     else if (MIME[format] && shot.type.toLowerCase() !== MIME[format] && !(format === "jpeg" && /^image\/jpg$/i.test(shot.type))) {
-      shot.tips.push(`type says ${shot.type} and the file is ${NAMES[format]}`);
+      shot.tips.push(`type says ${quotedWords(shot.type)} and the file is ${NAMES[format]}`);
     }
     if (!shot.label) shot.tips.push("no label, the text screen readers read out");
     if (shot.formFactor && !/^(wide|narrow)$/i.test(shot.formFactor)) {
-      shot.tips.push(`form_factor "${shot.formFactor}" is neither "wide" nor "narrow", which Chrome takes as none: phones only`);
+      shot.tips.push(`form_factor ${quotedWords(shot.formFactor)} is neither "wide" nor "narrow", which Chrome takes as none: phones only`);
     }
   }
   const shown = { desktop: [], phone: [] };
@@ -268,7 +298,7 @@ function checkScreenshots(list, images = [], options = {}) {
     const texts = new Map();
     for (const shot of shots) for (const text of of(shot)) texts.set(text, [...(texts.get(text) || []), shot]);
     return [...texts].map(([text, list]) => {
-      const one = list.length === 1 && list[0].src ? ` (${list[0].src.length > 60 ? `${list[0].src.slice(0, 57)}...` : list[0].src})` : "";
+      const one = list.length === 1 && list[0].src ? ` (${mdText(cutManifest(list[0].src))})` : "";
       const name = numbers(list.map((shot) => shot.n));
       return `${name.charAt(0).toUpperCase()}${name.slice(1)}${one}: ${worded(text, list.length > 1)}.`;
     });
@@ -278,7 +308,7 @@ function checkScreenshots(list, images = [], options = {}) {
   const they = (why, many) => (many ? why.replace(/^it is /, "they are ").replace(/^it leads to /, "they lead to ") : why);
   problems.push(...grouped((shot) => shot.problems, (text, many) => text.replace(/^(could not be loaded \()(.*)\)$/s, (all, head, why) => `${head}${they(why, many)})`)));
   tips.push(...grouped((shot) => shot.tips));
-  unchecked.push(...grouped((shot) => (shot.unread ? [shot.unread] : []), (why, many) => `not read, as ${they(why, many)}: the check cannot say whether Chrome shows ${many ? "them" : "it"}`));
+  unchecked.push(...grouped((shot) => (shot.unread ? [mdText(shot.unread)] : []), (why, many) => `not read, as ${they(why, many)}: the check cannot say whether Chrome shows ${many ? "them" : "it"}`));
   if ("description" in options) {
     const text = typeof options.description === "string" ? options.description.trim() : "";
     if (!text) tips.push(`There is no description. Chrome shows it above the screenshots, about ${DESCRIPTION_SHOWN} characters of it.`);
@@ -366,7 +396,7 @@ function reasonOf(err) {
   if (err && (err.name === "TimeoutError" || err.name === "AbortError")) return `no answer in ${FETCH_MS / 1000} s`;
   if (err && err.refused) return err.refused;
   const cause = (err && err.cause) || err;
-  if (cause && cause.code === "ENOTFOUND") return `${cause.hostname || "the host"} was not found`;
+  if (cause && cause.code === "ENOTFOUND") return `${cause.hostname ? cutManifest(String(cause.hostname)) : "the host"} was not found`;
   if (err && err.code === "ENOENT") return `there is no file ${err.path}`;
   if (cause && cause.code) return cause.code;
   return (err && err.message) || String(err);
@@ -470,20 +500,50 @@ function parseJson(text, where) {
   try {
     return JSON.parse(String(text).replace(/^\uFEFF/, ""));
   } catch {
-    throw new Error(`${where} is not JSON, so it is not a web app manifest`);
+    throw new Error(`${where} is not JSON, so it is not a web app manifest.`);
   }
 }
 
-// The manifest a page links with <link rel="manifest">, as an address.
+// The <link> tags of a page's HTML: each <link, in any case, that no
+// letter, digit or _ goes on from, up to the next >, found with indexOf; the
+// scan ends at the first that does not close. A pattern, /<link\b[^>]*>/gi,
+// read on to the end of the page again from each <link that no > followed:
+// 96,000 bytes of "<link " held the run's only thread 1.2 s, the time grew
+// with the square of the page's length, and the check reads 30 MB of it.
+function linkTags(html) {
+  const text = String(html);
+  const lower = (at) => {
+    const code = text.charCodeAt(at);
+    return code >= 65 && code <= 90 ? code + 32 : code;
+  };
+  const word = (code) => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+  const tags = [];
+  for (let at = text.indexOf("<"); at !== -1; at = text.indexOf("<", at + 1)) {
+    if (lower(at + 1) !== 108 || lower(at + 2) !== 105 || lower(at + 3) !== 110 || lower(at + 4) !== 107 || word(text.charCodeAt(at + 5))) continue;
+    const close = text.indexOf(">", at + 5);
+    if (close === -1) break;
+    tags.push(text.slice(at, close + 1));
+    at = close;
+  }
+  return tags;
+}
+
+// The manifest a page links with <link rel="manifest">, as an address, or
+// "" where the first such link's address does not parse, as Chrome then
+// has no manifest for the page, or names a host that fits in no name DNS
+// can resolve (see address.js hostFits()): DNS carries no such name, and
+// new URL() can take seconds to read one: 3.3 s for a host of one label of
+// 100,000 CJK ideographs, in a page of 300 KB.
 function manifestLink(html, base) {
   const attr = (tag, name) => {
     const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
     return m ? (m[1] ?? m[2] ?? m[3] ?? "").replace(/&amp;/g, "&").trim() : "";
   };
-  for (const [tag] of String(html).matchAll(/<link\b[^>]*>/gi)) {
+  for (const tag of linkTags(html)) {
     if (!attr(tag, "rel").toLowerCase().split(/\s+/).includes("manifest")) continue;
     const href = attr(tag, "href");
     if (!href) continue;
+    if (!hostFits(href)) return "";
     try {
       return new URL(href, base).href;
     } catch {
@@ -499,22 +559,53 @@ function manifestLink(html, base) {
 // it is given are the check's own, and the words name it then, as the
 // report does for a screenshot there (see checkManifest()), where the
 // check stopped with the reason alone; "" for any other refusal, and for a
-// redirect from there to another port.
+// redirect from there to another port. The address is read only for a
+// refusal: one that failed before it was read, as one whose host fits in no
+// name DNS can resolve does (see address.js getChecked()), can take
+// new URL() long to read. It is offered as one to give the check, so it is
+// named whole, and only where it holds MANIFEST_WORDS characters at most, as
+// the check's words name a manifest's address by its first MANIFEST_WORDS
+// (see cutManifest()), which would be no address to give: a longer one, as
+// a page's link of up to LONG_LINK characters can be, is offered as the one
+// the page links, unnamed.
 function readsAt(err, url) {
+  if (!err || !err.refused) return "";
   let at;
   try {
     at = new URL(url);
   } catch {
     return "";
   }
-  if (!err || !err.refused || err.at !== at.href || err.why !== otherPort(at.port, true)) return "";
-  return ` To have it read, give the check the manifest's own address, ${at.href}: the host and port of the address it is given are the check's own.`;
+  if (err.at !== at.href || err.why !== otherPort(at.port, true)) return "";
+  const own = at.href.length <= MANIFEST_WORDS ? at.href : "the one its page links";
+  return ` To have it read, give the check the manifest's own address, ${own}: the host and port of the address it is given are the check's own.`;
 }
 
-// target: {file} or {url}. A web address may be the manifest itself or a
-// page that links it. guard: the rule for the addresses the check reads.
-// timeLimit: how long a manifest given as a named pipe may take to end, in
-// ms (see readGiven()).
+// A reason as the end of the check's last words: with a full stop where it
+// has none, and a hint after it (see readsAt()). Without it, a check that
+// could not read its manifest ended its last line with no full stop where
+// no hint came, where a run that refuses an address ends with one.
+const ended = (reason) => `${reason}${/[.!?]$/.test(String(reason)) ? "" : "."}`;
+
+// target: {file} or {url}, and site where the url is a link a site gave (a
+// run with --pwa gives the link of the site's home page, see checkSite() in
+// shots.js). A web address may be the manifest itself or a page that links
+// it. guard: the rule for the addresses the check reads. timeLimit: how long
+// a manifest given as a named pipe may take to end, in ms (see readGiven()).
+// Where an error names an address a site gave, or one a redirect led to (the
+// page's or the manifest's, the page's link to the manifest, and the link a
+// run gives), it shows their first MANIFEST_WORDS characters, as the report
+// does (see describeCheck()), so the reason comes within the
+// 48,000 characters makersmcp keeps of it: named whole, an address that
+// redirected to one of 15,000 characters that is not JSON gave --pwa-check a
+// last line of 15,090 characters, and a run's link with a query of
+// 8,000 characters that answered 404 a line of the summary of 8,107. The
+// address given to --pwa-check, and a file's path, are the user's own: an
+// error that could not read them names them whole, as a run names the address
+// given where it refuses it before any browser starts (see refusedError() in
+// address.js). readsAt()'s hint offers the manifest's own address to give
+// the check where it holds MANIFEST_WORDS characters at most, which is then
+// whole and cut alike.
 async function loadManifest(target, guard, timeLimit) {
   if (target.file) {
     let text;
@@ -522,7 +613,7 @@ async function loadManifest(target, guard, timeLimit) {
       text = (await readGiven(target.file, timeLimit)).toString("utf8");
     } catch (err) {
       const why = err.code === "ENOENT" ? "there is no such file" : err.code === "EISDIR" || err.kind === "a folder" ? "it is a folder; give the manifest's file in it" : reasonOf(err);
-      throw new Error(`Could not read ${target.file}: ${why}`);
+      throw new Error(`Could not read ${target.file}: ${ended(why)}`);
     }
     return { where: target.file, base: { dir: path.dirname(path.resolve(target.file)) }, json: parseJson(text, target.file) };
   }
@@ -531,20 +622,20 @@ async function loadManifest(target, guard, timeLimit) {
     got = await get(target.url, "application/manifest+json, application/json;q=0.9, text/html;q=0.8, */*;q=0.5", guard);
   } catch (err) {
     const hint = readsAt(err, target.url);
-    throw new Error(`Could not read ${target.url}: ${reasonOf(err)}${hint ? `.${hint}` : ""}`);
+    throw new Error(`Could not read ${target.site ? cutManifest(target.url) : target.url}: ${ended(reasonOf(err))}${hint}`);
   }
   const text = got.body.toString("utf8").replace(/^\uFEFF/, "");
-  if (/^\s*\{/.test(text) || (!/html/i.test(got.type) && !/^\s*</.test(text))) return { where: got.url, base: { url: got.url }, json: parseJson(text, got.url) };
+  if (/^\s*\{/.test(text) || (!/html/i.test(got.type) && !/^\s*</.test(text))) return { where: got.url, base: { url: got.url }, json: parseJson(text, cutManifest(got.url)) };
   const href = manifestLink(text, got.url);
-  if (!href) throw new Error(`${got.url} links no web app manifest (no <link rel="manifest"> in its HTML). Give the manifest's own address or file.`);
+  if (!href) throw new Error(`${cutManifest(got.url)} links no web app manifest (no <link rel="manifest"> in its HTML). Give the manifest's own address or file.`);
   let manifest;
   try {
     manifest = await get(href, "application/manifest+json, application/json;q=0.9, */*;q=0.5", guard);
   } catch (err) {
     const hint = readsAt(err, href);
-    throw new Error(`Could not read ${href}, the manifest ${got.url} links: ${reasonOf(err)}${hint ? `.${hint}` : ""}`);
+    throw new Error(`Could not read ${cutManifest(href)}, the manifest ${cutManifest(got.url)} links: ${ended(reasonOf(err))}${hint}`);
   }
-  return { where: manifest.url, page: got.url, base: { url: manifest.url }, json: parseJson(manifest.body.toString("utf8"), manifest.url) };
+  return { where: manifest.url, page: got.url, base: { url: manifest.url }, json: parseJson(manifest.body.toString("utf8"), cutManifest(manifest.url)) };
 }
 
 // A screenshot's src written as a data: address, whose picture it holds.
@@ -558,13 +649,20 @@ const fromWeb = (src, base) => Boolean(base.url || /^https?:\/\//i.test(src));
 
 // A screenshot's file, from the web or next to a manifest file. Next to a
 // file, a src that starts with "/" is taken from the manifest's folder: a
-// manifest usually sits at the site's root.
+// manifest usually sits at the site's root. A src whose host fits in no
+// name DNS can resolve (see address.js hostFits()) is not read, before
+// new URL() reads it. One that is no web address, as a file: address in a
+// manifest from the web, is said to be so with no address: the check's line
+// names the screenshot already, by its first characters, where the reason
+// named it whole too, in a line of 90,139 characters for
+// file:///a/<10,000 ideographs>.png.
 async function loadImage(src, base, guard) {
   const data = DATA.exec(src);
   if (data) return imageInfo(data[2] ? Buffer.from(data[3], "base64") : Buffer.from(decodeURIComponent(data[3]), "utf8"));
   if (fromWeb(src, base)) {
+    if (!hostFits(src)) throw new Error("its host is longer than DNS allows");
     const url = new URL(src, base.url).href;
-    if (!/^https?:/i.test(url)) throw new Error(`${url} is not a web address`);
+    if (!/^https?:/i.test(url)) throw new Error("it is not a web address");
     return imageInfo((await get(url, "image/png,image/jpeg;q=0.9,image/*;q=0.8,*/*;q=0.5", guard)).body);
   }
   let name = src.split(/[?#]/)[0];
@@ -649,17 +747,28 @@ async function checkManifest(target, { guard: given = null, timeLimit = 300_000 
     }
     if (elsewhere.size) report.unchecked.push(`To have a screenshot on ${[...elsewhere].join(" or ")} read, give the check the manifest's own address on its host and port: the host and port of the address it is given are the check's own.`);
   }
+  // The verdict first, as --json prints it: the manifest's address and the
+  // page's come whole, and a page's link to its manifest can be as long as
+  // the page, which the check reads up to 30 MB of. With them first, a link
+  // of 100,000 characters put "ok" 100,109 characters into what --json
+  // printed, past the 48,000 makersmcp keeps of it from its start.
   return {
+    ok: report.ok,
     manifest: found.where,
     page: found.page || "",
-    name: String(json.name || json.short_name || ""),
+    name: cutManifest(String(json.name || json.short_name || "")),
     ...report,
   };
 }
 
-// A check as text, for people.
+// A check as text, for people. The manifest's address and the page's are
+// shown as far as their first MANIFEST_WORDS characters, as a manifest's
+// words are (see cutManifest()): a page that linked its manifest at an
+// address of 100,000 characters had the check's first line hold it whole,
+// and its verdict came 100,236 characters in, past the 48,000 makersmcp
+// keeps of the report from its start.
 function describeCheck(report) {
-  const lines = [`Checked ${report.manifest}${report.page ? `, the manifest of ${report.page}` : ""}`, ""];
+  const lines = [`Checked ${cutManifest(String(report.manifest))}${report.page ? `, the manifest of ${cutManifest(String(report.page))}` : ""}`, ""];
   // A side with none shown and one not read: the check cannot say.
   const unreadOn = (desktop) => report.screenshots.filter((shot) => shot.unread && isWide(shot) === desktop && shot.n <= LOOKED_AT).map((shot) => shot.n);
   const dialog = (shown, desktop) => (shown.length ? `the richer install dialog, with ${numbers(shown)}` : unreadOn(desktop).length ? `not known: the check did not read ${numbers(unreadOn(desktop))}` : "the plain install dialog");
@@ -710,4 +819,6 @@ module.exports = {
   manifestLink,
   checkManifest,
   describeCheck,
+  cutManifest,
+  reasonOf,
 };

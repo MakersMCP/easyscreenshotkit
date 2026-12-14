@@ -222,3 +222,174 @@ test("each frame of the video: the right recorded frame, the crossfade at a cut,
   assert.equal(fade.url, "acme.com/pricing");
   assert.equal(stateAt(take, regions, layout, 7.5).prev, null);
 });
+
+// Two cuts less than a crossfade apart, as record.js writes them for a page
+// that the tab's history takes away 0.31 s after it came in (see
+// startLive() there): /a, then /b at 1.603 s, then /a again at 1.912 s, each
+// cut a crossfade of 0.4 s. The share of /b in what each frame of the video
+// draws (the frame shown at alpha over the one it fades from) rises and then
+// falls; it never falls to nothing and rises again.
+test("a cut that comes before the crossfade of the one before it has ended fades from the page between them, which never goes away and comes back", () => {
+  const take = {
+    ...sample(),
+    duration: 3,
+    shownAt: null,
+    moves: [],
+    clicks: [],
+    keys: [],
+    scrolls: [],
+    cuts: [{ t: 1.603, fade: 0.4 }, { t: 1.912, fade: 0.4 }],
+    urls: [{ t: 0, url: "https://acme.com/a" }, { t: 1.603, url: "https://acme.com/b" }, { t: 1.912, url: "https://acme.com/a" }],
+    frames: [
+      { v: 0, file: "/f/a1.jpg", cut: false },
+      { v: 1.5, file: "/f/a2.jpg", cut: false },
+      { v: 1.603, file: "/f/b.jpg", cut: true },
+      { v: 1.912, file: "/f/a3.jpg", cut: true },
+      { v: 2.5, file: "/f/a4.jpg", cut: false },
+    ],
+  };
+  const layout = layoutOf({ frame: true, viewport });
+  const regions = planCamera(take, { zoom: 1.5 });
+  const shareOfB = (state) => (state.cur.src === "file:///f/b.jpg" ? state.alpha : 0) + (state.prev && state.prev.src === "file:///f/b.jpg" ? 1 - state.alpha : 0);
+  const drawn = (frames) => {
+    const shares = [];
+    for (let k = 45; k <= 75; k++) shares.push(Math.round(shareOfB(stateAt({ ...take, frames }, regions, layout, k / 30)) * 1000) / 1000);
+    return shares;
+  };
+  const shares = drawn(take.frames);
+  const peak = shares.indexOf(Math.max(...shares));
+  const rises = shares.slice(0, peak + 1).every((share, i, all) => i === 0 || share >= all[i - 1]);
+  const falls = shares.slice(peak).every((share, i, all) => i === 0 || share <= all[i - 1]);
+  assert.ok(rises && falls && shares[peak] > 0.95 && shares[0] === 0 && shares.at(-1) === 0, `the share of /b frame by frame from 1.5 s: ${shares.join(" ")}`);
+  // Inside both crossfades: /a again over /b, and not over /a.
+  const both = stateAt(take, regions, layout, 1.95);
+  assert.deepEqual([both.prev && both.prev.src, both.cur.src], ["file:///f/b.jpg", "file:///f/a3.jpg"]);
+  assert.ok(both.alpha > 0 && both.alpha < 0.05, String(both.alpha));
+  // A cut whose own frame the video does not keep has no crossfade: the one
+  // before it goes on where it still runs, and none is drawn where it alone
+  // would run.
+  const kept = take.frames.map((frame) => (frame.file === "/f/a3.jpg" ? { ...frame, cut: false } : frame));
+  const still = stateAt({ ...take, frames: kept }, regions, layout, 1.95);
+  assert.deepEqual([still.prev && still.prev.src, still.cur.src], ["file:///f/a2.jpg", "file:///f/a3.jpg"]);
+  assert.equal(stateAt({ ...take, frames: kept }, regions, layout, 2.1).prev, null);
+  assert.equal(stateAt({ ...take, frames: take.frames.filter((frame) => frame.file !== "/f/a3.jpg") }, regions, layout, 2.1).prev, null);
+});
+
+// A cut with a short crossfade a moment after one with a long one, as
+// record.js writes them for a page a click brought in whose key handler at
+// once asks for a file or an address the run does not open (see follow()
+// there): /a, then /b at 1 s with a crossfade of 0.4 s, then /b again at
+// 1.03 s with one of 0.15 s. The long one, which ends last, is drawn the
+// whole time: the share of /a, the page before both, in each frame only
+// falls, as with the first cut alone. Where two crossfades end together,
+// the later one is drawn.
+test("a short crossfade that comes and ends within a longer one leaves the longer one drawn, so the page before both only fades out", () => {
+  const take = {
+    ...sample(),
+    duration: 3,
+    shownAt: null,
+    moves: [],
+    clicks: [],
+    keys: [],
+    scrolls: [],
+    cuts: [{ t: 1, fade: 0.4 }, { t: 1.03, fade: 0.15 }],
+    urls: [{ t: 0, url: "https://acme.com/a" }, { t: 1, url: "https://acme.com/b" }],
+    frames: [
+      { v: 0, file: "/f/a1.jpg", cut: false },
+      { v: 0.9, file: "/f/a2.jpg", cut: false },
+      { v: 1, file: "/f/b1.jpg", cut: true },
+      { v: 1.03, file: "/f/b2.jpg", cut: true },
+      { v: 2.5, file: "/f/b3.jpg", cut: false },
+    ],
+  };
+  const layout = layoutOf({ frame: true, viewport });
+  const regions = planCamera(take, { zoom: 1.5 });
+  const isA = (src) => /^file:\/\/\/f\/a\d\.jpg$/.test(src);
+  const shareOfA = (state) => (isA(state.cur.src) ? state.alpha : 0) + (state.prev && isA(state.prev.src) ? 1 - state.alpha : 0);
+  const drawn = (cuts) => {
+    const shares = [];
+    for (let k = 27; k <= 48; k++) shares.push(Math.round(shareOfA(stateAt({ ...take, cuts }, regions, layout, k / 30)) * 1000) / 1000);
+    return shares;
+  };
+  const shares = drawn(take.cuts);
+  const falls = shares.every((share, i) => i === 0 || share <= shares[i - 1]);
+  assert.ok(falls && shares[0] === 1 && shares.at(-1) === 0, `the share of /a frame by frame from 0.9 s: ${shares.join(" ")}`);
+  assert.deepEqual(shares, drawn([take.cuts[0]]));
+  // Inside both: /b's second frame over /a, as the long one draws it.
+  const both = stateAt(take, regions, layout, 1.1);
+  assert.deepEqual([both.prev && both.prev.src, both.cur.src], ["file:///f/a2.jpg", "file:///f/b2.jpg"]);
+  // Two that end together, the second's end summed a little below the
+  // first's (1.55 + 0.15 and 1.3 + 0.4): the later one is drawn.
+  const tie = {
+    ...take,
+    cuts: [{ t: 1.3, fade: 0.4 }, { t: 1.55, fade: 0.15 }],
+    urls: [{ t: 0, url: "https://acme.com/a" }, { t: 1.3, url: "https://acme.com/b" }],
+    frames: [
+      { v: 0, file: "/f/a1.jpg", cut: false },
+      { v: 1.2, file: "/f/a2.jpg", cut: false },
+      { v: 1.3, file: "/f/b1.jpg", cut: true },
+      { v: 1.55, file: "/f/b2.jpg", cut: true },
+      { v: 2.5, file: "/f/b3.jpg", cut: false },
+    ],
+  };
+  assert.ok(1.55 + 0.15 < 1.3 + 0.4);
+  const late = stateAt(tie, planCamera(tie, { zoom: 1.5 }), layout, 1.6);
+  assert.deepEqual([late.prev && late.prev.src, late.cur.src], ["file:///f/b1.jpg", "file:///f/b2.jpg"]);
+});
+
+// A cut's time as record.js sums it, from milliseconds (startV + ms / 1000
+// + NAV_HOLD there), can come out a little above the time of the first frame
+// of the video that shows the cut's own frame (see frameAt()): 1.592 + 0.008
+// + 0.3 is above 57 / 30. That frame starts the crossfade, with the page
+// before drawn whole. With one cut the new page did not show whole for that
+// frame before its crossfade began, and with two, as R1 makes them in
+// shots.test.js (/b at 1.592 s, /a again at that sum), the page between
+// was not left out of that frame.
+test("a crossfade starts at the first frame of the video that shows its cut's own frame, also where the cut's time is summed a little above that frame's", () => {
+  const cutAt = 1.592 + 0.008 + 0.3;
+  assert.ok(57 / 30 < cutAt && cutAt - 57 / 30 < 1e-6, String(cutAt));
+  const base = { ...sample(), duration: 3, shownAt: null, moves: [], clicks: [], keys: [], scrolls: [] };
+  const layout = layoutOf({ frame: true, viewport });
+  const isB = (src) => /^file:\/\/\/f\/b\d?\.jpg$/.test(src);
+  const shareOfB = (state) => (isB(state.cur.src) ? state.alpha : 0) + (state.prev && isB(state.prev.src) ? 1 - state.alpha : 0);
+  const sharesOf = (take, k0, k1) => {
+    const regions = planCamera(take, { zoom: 1.5 });
+    const shares = [];
+    for (let k = k0; k <= k1; k++) shares.push(Math.round(shareOfB(stateAt(take, regions, layout, k / 30)) * 1000) / 1000);
+    return shares;
+  };
+  const one = {
+    ...base,
+    cuts: [{ t: cutAt, fade: 0.4 }],
+    urls: [{ t: 0, url: "https://acme.com/a" }, { t: cutAt, url: "https://acme.com/b" }],
+    frames: [
+      { v: 0, file: "/f/a1.jpg", cut: false },
+      { v: 1.5, file: "/f/a2.jpg", cut: false },
+      { v: cutAt, file: "/f/b1.jpg", cut: true },
+      { v: 2.5, file: "/f/b2.jpg", cut: false },
+    ],
+  };
+  const start = stateAt(one, planCamera(one, { zoom: 1.5 }), layout, 57 / 30);
+  assert.deepEqual([start.prev && start.prev.src, start.cur.src, start.alpha], ["file:///f/a2.jpg", "file:///f/b1.jpg", 0]);
+  const rising = sharesOf(one, 50, 75);
+  assert.ok(rising.every((share, i) => i === 0 || share >= rising[i - 1]) && rising[0] === 0 && rising.at(-1) === 1, `the share of /b frame by frame from ${Math.round((50 / 30) * 1000) / 1000} s: ${rising.join(" ")}`);
+  const two = {
+    ...base,
+    cuts: [{ t: 1.592, fade: 0.4 }, { t: cutAt, fade: 0.4 }],
+    urls: [{ t: 0, url: "https://acme.com/a" }, { t: 1.592, url: "https://acme.com/b" }, { t: cutAt, url: "https://acme.com/a" }],
+    frames: [
+      { v: 0, file: "/f/a1.jpg", cut: false },
+      { v: 1.5, file: "/f/a2.jpg", cut: false },
+      { v: 1.592, file: "/f/b.jpg", cut: true },
+      { v: cutAt, file: "/f/a3.jpg", cut: true },
+      { v: 2.5, file: "/f/a4.jpg", cut: false },
+    ],
+  };
+  const between = stateAt(two, planCamera(two, { zoom: 1.5 }), layout, 57 / 30);
+  assert.deepEqual([between.prev && between.prev.src, between.cur.src, between.alpha], ["file:///f/b.jpg", "file:///f/a3.jpg", 0]);
+  const shares = sharesOf(two, 45, 75);
+  const peak = shares.indexOf(Math.max(...shares));
+  const rises = shares.slice(0, peak + 1).every((share, i, all) => i === 0 || share >= all[i - 1]);
+  const falls = shares.slice(peak).every((share, i, all) => i === 0 || share <= all[i - 1]);
+  assert.ok(rises && falls && shares[peak] > 0.95 && shares[0] === 0 && shares.at(-1) === 0, `the share of /b frame by frame from 1.5 s: ${shares.join(" ")}`);
+});

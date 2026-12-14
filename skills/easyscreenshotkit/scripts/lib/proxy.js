@@ -1,20 +1,25 @@
 "use strict";
 
 // The run's own proxy, the browser's one way to the network. The browser is
-// started with --proxy-server naming it, on 127.0.0.1, and with
-// --proxy-bypass-list=<-loopback>, so its requests for this machine's own
-// addresses come here too (see start() in chrome.js). It takes two kinds of
+// started with --proxy-server naming it, on 127.0.0.1, and with a
+// --proxy-bypass-list that begins with <-loopback>, so its requests for this
+// machine's own addresses come here too. The one host that list names, the
+// one Chrome's updater reports to, does not come here: its requests go to
+// the browser's own lookup, which finds no name, and end there, so nothing
+// is sent to it (see start() in chrome.js). It takes two kinds of
 // request: a plain http one, its address written whole (GET http://host/x),
 // and a CONNECT tunnel to a host and port, which carries https, wss and ws.
 // Each is judged by the run's rule (see guardFor() in address.js): the
-// address is opened only when the rule opens it, the host is looked up once,
-// by the run's own lookup, and the connection goes to an address that lookup
-// gave and the rule judged, never to a second answer of the DNS. Anything
+// address is opened only when the rule opens it, the host is looked up by
+// the run's own lookup, which keeps the answers of the last RECORDS_MOST
+// names it was asked (see addressesOf() in address.js), and the connection
+// goes to an address that lookup gave and the rule judged, never to an
+// answer of the DNS the rule did not judge. Anything
 // else is not passed on, and recorded with the address and the reason: a
 // tunnel is answered 403, and a plain http request, or one whose site could
 // not be reached, gets no answer at all, its connection closed, as the
 // browser's own connection to a site that is down fails. What the proxy did
-// not pass on is told by those records (see refusalOf() and unreached),
+// not pass on is told by those records (see refusalOf() and unreachedOf()),
 // never by what it sends: an answer of its own to a plain http request is
 // one a page can read, headers and all, so a mark in it that told the run
 // the proxy wrote it, a secret one included, was a mark a site could learn
@@ -39,7 +44,7 @@
 const net = require("net");
 const http = require("http");
 const crypto = require("crypto");
-const { NOT_WEB } = require("./address");
+const { NOT_WEB, RECORDS_MOST, ADDRESS_SHOWN, shownAddress } = require("./address");
 
 // How a connection to an address is made: to `host`, an IP address the
 // rule judged, on `port`. A test stands a server of its own on 127.0.0.1
@@ -71,6 +76,9 @@ const HOP = new Set(["connection", "proxy-connection", "keep-alive", "proxy-auth
 // Marks a connection of the browser's that carried a site's answer, which
 // the browser was told to close (see closing()).
 const CARRIED = Symbol("carried");
+// Marks a connection of the browser's with the key of what its first line
+// asks for (see askedBy() and headOverOf()).
+const ASKED = Symbol("asked");
 
 // The words Chrome gives a document whose connection failed, by the code
 // the system gave the proxy, and the reason Fetch.failRequest gives it so
@@ -93,6 +101,41 @@ function authorityOf(url) {
   return `${url.hostname}:${port}`;
 }
 
+// The way the browser asks the proxy for an address: a plain http request
+// ("http") for an http one, and a tunnel ("tunnel") for any other, as
+// https, wss and ws go.
+const kindOf = (url) => (/^http:/i.test(String(url)) ? "http" : "tunnel");
+
+// What the proxy keeps of a host and port it did not pass on is kept by
+// keyOf(), a digest of the way the browser asked for them and of them, 44
+// characters however long they are, and never by the host itself: a host
+// can be as long as a request's head allows (see HEADERS_MAX), and the
+// proxy kept each host it refused whole, twice, for the whole run, and the
+// run's lookup once more (see addressesOf() in address.js), so 800 requests
+// to hosts of 120,000 characters that the rule refused left 276 MB in the
+// run's heap, where they now leave 0.8 MB (Node.js 22.22).
+const keyOf = (kind, authority) => crypto.createHash("sha256").update(`${kind} ${authority}`).digest("base64");
+
+// A host and port longer than AUTHORITY_MOST characters is more than a name
+// DNS can resolve and a port take, but not always one the run's rule
+// refuses: the rule reads a name without the dots that can end it (see
+// lookupKey() in address.js), so localhost with 300 dots after it is
+// judged, and connected to, as localhost. The watch of a page's own files
+// keeps only the key of such a host and port while a request for it is out
+// (see whereOf() in page.js), and the proxy's views of its records for a
+// reader leave such a host out (see refused and unreached in startProxy()).
+const AUTHORITY_MOST = 300;
+
+// The most records of what it did not pass on that the proxy keeps (see
+// startProxy()), and the most hosts and ports each of its views for a
+// reader holds, is RECORDS_MOST of address.js: past it the oldest goes, and
+// the proxy counts it.
+
+// The most of the scheme, host and port of an address that the notes show
+// (see siteOf()): what they print of it, as the kit's words name an address
+// (see shownAddress() in address.js).
+const SHOWN_MOST = ADDRESS_SHOWN;
+
 // The path and query of a plain http request as the browser wrote them,
 // after the host of its address (raw) whose URL is url: the URL parser's
 // own form of them drops a ? with nothing after it, so a page's
@@ -114,6 +157,100 @@ function authorityOfUrl(raw) {
   } catch {
     return "";
   }
+}
+
+// The key the proxy keeps what it did not pass on of the host and port of
+// an address by, the way the browser asks for that address (see keyOf()),
+// or "" for what no URL parser takes.
+function keyOfUrl(raw) {
+  const at = authorityOfUrl(raw);
+  return at ? keyOf(kindOf(raw), at) : "";
+}
+
+// What the proxy reads of a request's target, the address on its first
+// line, to tell which request a head it refused for its length was (see
+// headOverOf()): its first TARGET_READ characters. The browser writes there
+// the whole address of a plain http request, without its user part and its
+// fragment, and the host and port of a tunnel, and either can make the head
+// pass HEADERS_MAX by itself. They are kept by the digest of the way and of
+// those characters (see keyOf()), never as they are. FIRST_READ: the bytes read
+// of a connection's first line for it, the method before the target
+// included.
+const TARGET_READ = 4_096;
+const FIRST_READ = TARGET_READ + 32;
+const targetKey = (kind, target) => keyOf(kind, String(target).slice(0, TARGET_READ));
+
+// The key of the target the browser writes on the first line of its request
+// to the proxy for an address (raw) (see TARGET_READ): the address without
+// its user part and its fragment for an http one, and its host and port for
+// a tunnel; "" for one no URL parser takes. Asked for
+// http://user:pw@127.0.0.1:<port>/, Chrome 155 wrote http://127.0.0.1:<port>/
+// there, while its own events name the address with the user part: with
+// the user part left in, a page asked for so whose site's cookies passed
+// HEADERS_MAX was not told as too long. The address is the browser's own
+// form (see openOnce() in chrome.js), whose user part ends at an @ before
+// any / ? or #.
+function targetKeyOfUrl(raw) {
+  const text = String(raw);
+  if (kindOf(text) === "http") {
+    const hash = text.indexOf("#");
+    return targetKey("http", (hash < 0 ? text : text.slice(0, hash)).replace(/^(http:\/\/)[^/?#]*@/i, "$1"));
+  }
+  const authority = authorityOfUrl(text);
+  return authority ? targetKey("tunnel", authority) : "";
+}
+
+// The key of the target on the first line in the first bytes of a
+// connection (see TARGET_READ): the host and port of a CONNECT, the way a
+// tunnel is asked for, or the address of any other request; "" for bytes
+// with no target in them.
+function askedBy(bytes) {
+  const text = bytes.toString("latin1");
+  const space = text.indexOf(" ");
+  if (space < 1) return "";
+  const rest = text.slice(space + 1);
+  const end = rest.search(/[ \r\n]/);
+  return targetKey(text.slice(0, space) === "CONNECT" ? "tunnel" : "http", end < 0 ? rest : rest.slice(0, end));
+}
+
+// The most times the proxy keeps, for one target (see TARGET_READ), of the
+// requests of the browser's that it took, their heads within HEADERS_MAX
+// (see takenOf()): more than the requests one navigation sends for one
+// address, as Chrome 155 ended a page that led back to itself at every
+// answer with net::ERR_TOO_MANY_REDIRECTS after its 20th request.
+const TAKEN_MOST = 32;
+
+// What a note of a request the proxy did not pass on takes of its address
+// (see watchProxy() in chrome.js), or null for what no URL parser takes:
+// key, by which the proxy keeps its record of the host and port (see
+// keyOf()); place, a digest of the host and port alone, whichever way the
+// browser asked for them, as a page is told of a host and port once; and
+// shown, the scheme, host and port as an address of their own, cut to
+// SHOWN_MOST characters by shownAddress() of address.js, a copy of its own,
+// as a part cut from a string keeps the whole string in V8. Only the part
+// up to the path is read, found by one scan, so a long path or query costs
+// nothing more: read whole, 2,000
+// addresses of 100,000 characters took 248 to 288 ms of the thread. null
+// too for an address with no host, as data: and blob: are written, which
+// the proxy is never asked for.
+function siteOf(raw) {
+  const text = String(raw);
+  const colon = text.indexOf(":");
+  if (colon < 1 || colon > 30 || !text.startsWith("//", colon + 1)) return null;
+  let end = colon + 3;
+  for (; end < text.length; end++) {
+    const code = text.charCodeAt(end);
+    if (code === 0x2f || code === 0x3f || code === 0x23 || code === 0x5c) break;
+  }
+  let url;
+  try {
+    url = new URL(end < text.length ? `${text.slice(0, end)}/` : text);
+  } catch {
+    return null;
+  }
+  const at = authorityOf(url);
+  const shown = `${url.protocol}//${url.host}`;
+  return { key: keyOf(kindOf(raw), at), place: keyOf("", at), shown: shownAddress(shown) };
 }
 
 // The addresses a lookup that the rule gave hands back for a host: those it
@@ -369,13 +506,20 @@ function closing() {
 // Starts the proxy. ruleOf(): the run's rule at the moment a request comes
 // (see guardFor()), or null for a browser that opens no address of the web.
 // Resolves to { port, refused, unreached, probe, saw(kind), refusalOf(),
-// reachable(), close() }: refused, by host and port, why the proxy refused
-// one the last time it was asked for, as said after "it is", and
-// refusalOf(url) the same for the way the browser asks for url; unreached,
-// by host and port, the code of the last connection to it that could not
-// be made, or that was lost before the site answered; a host and port the
-// proxy connects to is taken out of both, as a run can give its browser
-// another rule (see launch() in chrome.js). probe: a host no lookup
+// refusalOfKey(), unreachedOf(), unreachedOfKey(), kept(), headOverOf(),
+// takenOf(), reachable(), close() }: refusalOf(url), why the proxy refused
+// the host and port of url the last time it was asked for them the way the
+// browser asks for url, as said after "it is", and refusalOfKey(key) the
+// same by the key of that way and of them (see keyOf()); unreachedOf(url)
+// and unreachedOfKey(key), the code of the last connection to them, asked
+// for so, that could not be made, or that was lost before the site
+// answered; "" for none. A host and
+// port the proxy connects to is taken out of both, as a run can give its
+// browser another rule (see launch() in chrome.js). refused and unreached,
+// views of the same for a reader of the proxy, as the tests: by host and
+// port, whichever way they were asked for, for those of at most
+// AUTHORITY_MOST characters. kept(): how many records the proxy holds, and
+// how many it let go past RECORDS_MOST. probe: a host no lookup
 // answers, and loopback, an address of this machine, the proxy's own with
 // a path of its own, which the proxy answers itself, with saw(kind) saying
 // whether a plain http request ("http") and a tunnel ("connect") for the
@@ -383,13 +527,52 @@ function closing() {
 // or one sent past it, straight to its port ("direct") (see proxySaid() in
 // chrome.js). reachable(): resolves to "" once a connection of this process
 // to the proxy is taken, else to the system's code for why not.
+// headOverOf(url, since): whether the proxy refused the browser's request
+// for url since since, in ms of the real time, as its head passed
+// HEADERS_MAX, as an http address of more than about 128,000 characters
+// makes it, its host written twice in it, a tunnel asked for so long a
+// host, or a site's cookies past it: the proxy answers such a request 400
+// with nothing in it, which Chrome 155 tells as
+// net::ERR_HTTP_RESPONSE_CODE_FAILURE for a page and as
+// net::ERR_TUNNEL_CONNECTION_FAILED for the tunnel (see openOnce() in
+// chrome.js). The request is told by the first TARGET_READ characters of
+// what its first line asks for (see targetKeyOfUrl()), so one for another
+// address, as a page's script sends, is not url's: told by the time alone,
+// a site's own empty 500 and a tunnel the proxy could not make were said to
+// be too long while a page in the same browser kept sending fetches of
+// 300,000 characters (Chrome 155). takenOf(url, since): how many requests
+// of the browser's for url, told the same way, the proxy took since since,
+// their heads within HEADERS_MAX; Infinity for TAKEN_MOST or more, and
+// where it let go a target that had a request taken since since, as that
+// request may have been url's, which comes only once more than
+// RECORDS_MOST targets were taken since since. A try that sent more
+// requests for url than the proxy took sent the one it refused; where it
+// took as many, the one refused was another's (see openOnce() in
+// chrome.js): a page's script that kept sending fetches of the address the
+// kit opened next, with a header of 300,000 bytes, had that address's own
+// empty 500 said to be too long (Chrome 155).
 async function startProxy(ruleOf) {
+  // What the proxy did not pass on the last time a host and port was asked
+  // for in a way, by the key of that way and of them (see keyOf()): { why }
+  // for one the rule refused, and { code } for one it could not connect to,
+  // or whose connection was lost before the site answered. RECORDS_MOST at
+  // most, the oldest let go first, and counted (dropped); one asked for
+  // again counts as new.
+  const records = new Map();
+  let dropped = 0;
+  // Its views for a reader (refused and unreached, see above): by host and
+  // port, for those of AUTHORITY_MOST characters at most, RECORDS_MOST of
+  // each at most, the oldest let go first.
   const refused = new Map();
   const unreached = new Map();
-  // Why the proxy refused a host and port the last time it was asked for,
-  // by the way it was asked: a plain http request ("http") or a tunnel
-  // ("tunnel"), which carries https, wss and ws (see refusalOf()).
-  const refusals = new Map();
+  const remember = (map, key, value) => {
+    map.delete(key);
+    map.set(key, value);
+    if (map.size <= RECORDS_MOST) return;
+    map.delete(map.keys().next().value);
+    if (map === records) dropped++;
+  };
+  const recorded = (key) => (key && records.get(key)) || {};
   const seen = new Set();
   const probe = `${crypto.randomBytes(12).toString("hex")}.easyscreenshotkit.invalid`;
   const looped = `/${crypto.randomBytes(12).toString("hex")}`;
@@ -398,6 +581,35 @@ async function startProxy(ruleOf) {
   // closed, after which it dials nothing more.
   const dials = new Set();
   let closed = false;
+  // The requests of the browser's that the proxy refused as their heads
+  // passed HEADERS_MAX (see headOverOf()): when each was last refused, by
+  // the key of its target (see TARGET_READ), RECORDS_MOST at most, the
+  // oldest let go first.
+  const headOvers = new Map();
+  // The requests of the browser's that the proxy took, their heads within
+  // HEADERS_MAX (see takenOf()): when it took each of the last TAKEN_MOST
+  // for a target, by the key of the target, RECORDS_MOST targets at most,
+  // the one taken longest ago let go first; and the latest of the times it
+  // let go (takenGone), as a target whose times all came before a time
+  // counts none since it, whatever target it was. With the time it let a
+  // target go kept instead, once the proxy kept RECORDS_MOST targets, one
+  // new target taken during a try was enough for a head the proxy refused
+  // to lose its words.
+  const taken = new Map();
+  let takenGone = -Infinity;
+  const took = (socket) => {
+    const key = socket[ASKED];
+    if (!key) return;
+    const times = taken.get(key) || [];
+    times.push(Date.now());
+    if (times.length > TAKEN_MOST) times.shift();
+    taken.delete(key);
+    taken.set(key, times);
+    if (taken.size <= RECORDS_MOST) return;
+    const [gone, goneTimes] = taken.entries().next().value;
+    taken.delete(gone);
+    takenGone = Math.max(takenGone, goneTimes[goneTimes.length - 1]);
+  };
   const keep = (socket) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
@@ -406,18 +618,20 @@ async function startProxy(ruleOf) {
     return socket;
   };
   const refuse = (authority, why, kind) => {
-    refused.set(authority, why);
-    refusals.set(`${kind} ${authority}`, why);
+    remember(records, keyOf(kind, authority), { why });
+    if (authority.length > AUTHORITY_MOST) return;
+    remember(refused, authority, why);
     unreached.delete(authority);
   };
   const unreach = (authority, code, kind) => {
-    unreached.set(authority, code);
+    remember(records, keyOf(kind, authority), { code });
+    if (authority.length > AUTHORITY_MOST) return;
+    remember(unreached, authority, code);
     refused.delete(authority);
-    refusals.delete(`${kind} ${authority}`);
   };
   const reached = (authority, kind) => {
+    records.delete(keyOf(kind, authority));
     refused.delete(authority);
-    refusals.delete(`${kind} ${authority}`);
     unreached.delete(authority);
   };
   // What the rule says of an address: { why } for one it refuses, else {
@@ -446,6 +660,7 @@ async function startProxy(ruleOf) {
     // browser was told to close (see closing()): it is ended, and the
     // browser sends the request again on a new connection.
     if (req.socket[CARRIED]) return void req.socket.destroy();
+    took(req.socket);
     // The loopback probe sent past the proxy: straight to its port, with the
     // address's path alone.
     if (req.url === looped) {
@@ -469,7 +684,7 @@ async function startProxy(ruleOf) {
     };
     // No answer at all, for a request the proxy does not pass on: the
     // browser's request fails as one to a site that closed its connection,
-    // and the proxy's records say why (see refusalOf() and unreached). A
+    // and the proxy's records say why (see refusalOf() and unreachedOf()). A
     // connection of the browser's to the proxy carries one request (see
     // answer() and closing()), so the browser sends none of them again on
     // another.
@@ -575,6 +790,7 @@ async function startProxy(ruleOf) {
   });
   // A tunnel, to a host and port written as CONNECT asks for them.
   server.on("connect", (req, client, head) => {
+    took(client);
     const end = (status, text) => client.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n${text ? `${text}\r\n` : ""}\r\n`);
     const parts = /^(\[[0-9A-Fa-f:.]+\]|[^\s:/?#@[\]\\]+):(\d{1,5})$/.exec(String(req.url || ""));
     let url = null;
@@ -623,12 +839,38 @@ async function startProxy(ruleOf) {
   server.on("upgrade", (req, socket) => {
     socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
   });
+  // A head past HEADERS_MAX is kept by the target the connection's first
+  // line names (see the listener below), unless the connection carried a
+  // site's answer: the browser sends a request it sent on such a connection
+  // again on a new one, where that line is its own.
   server.on("clientError", (err, socket) => {
+    if (err && err.code === "HPE_HEADER_OVERFLOW" && socket[ASKED] && !socket[CARRIED]) remember(headOvers, socket[ASKED], Date.now());
     if (socket.writable && !socket[CARRIED]) socket.end("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     else socket.destroy();
   });
   // Each connection of the browser's, a tunnel's too, is kept till it ends.
   server.on("connection", keep);
+  // The first line of each connection of the browser's, as far as its
+  // target matters (see FIRST_READ), read before the server's own parser
+  // reads it and kept on the connection as the key of what it asks for (see
+  // askedBy()): a head the proxy refuses for its length reaches none of its
+  // handlers, and Node.js gives the error only the part of the head that
+  // came last (err.rawPacket: 9 to 39 KB from the middle of the target or of
+  // a header, in a probe on Node.js 22.22). The browser sends one request on
+  // a connection to the proxy (see answer(), drop() and CARRIED), so that
+  // line is the request's own.
+  server.on("connection", (socket) => {
+    let held = Buffer.alloc(0);
+    const take = (chunk) => {
+      held = Buffer.concat([held, chunk.subarray(0, FIRST_READ - held.length)]);
+      const end = held.indexOf(10);
+      if (end < 0 && held.length < FIRST_READ) return;
+      socket.removeListener("data", take);
+      socket[ASKED] = askedBy(end < 0 ? held : held.subarray(0, end));
+      held = null;
+    };
+    socket.prependListener("data", take);
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -648,13 +890,16 @@ async function startProxy(ruleOf) {
     probe,
     loopback: `http://127.0.0.1:${port}${looped}`,
     saw: (kind) => seen.has(kind),
-    // Why the proxy refused the host and port of `url` the last time it
-    // was asked for it the way the browser asks for such an address: a
-    // plain request for an http one and a tunnel for any other; "" when it
-    // did not, or has connected there since.
-    refusalOf(url) {
-      const at = authorityOfUrl(url);
-      return (at && refusals.get(`${/^http:/i.test(String(url)) ? "http" : "tunnel"} ${at}`)) || "";
+    refusalOf: (url) => recorded(keyOfUrl(url)).why || "",
+    refusalOfKey: (key) => recorded(key).why || "",
+    unreachedOf: (url) => recorded(keyOfUrl(url)).code || "",
+    unreachedOfKey: (key) => recorded(key).code || "",
+    kept: () => ({ records: records.size, dropped }),
+    headOverOf: (url, since) => (headOvers.get(targetKeyOfUrl(url)) || 0) >= since,
+    takenOf(url, since) {
+      if (takenGone >= since) return Infinity;
+      const count = (taken.get(targetKeyOfUrl(url)) || []).filter((at) => at >= since).length;
+      return count < TAKEN_MOST ? count : Infinity;
     },
     reachable() {
       return new Promise((resolve) => {
@@ -688,4 +933,4 @@ async function startProxy(ruleOf) {
   };
 }
 
-module.exports = { startProxy, dialer, closing, authorityOf, authorityOfUrl, wordsFor, NO_RULE };
+module.exports = { startProxy, dialer, closing, authorityOf, authorityOfUrl, kindOf, keyOf, keyOfUrl, siteOf, AUTHORITY_MOST, RECORDS_MOST, SHOWN_MOST, HEADERS_MAX, TAKEN_MOST, wordsFor, NO_RULE };

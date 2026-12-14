@@ -25,4 +25,23 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TURN = 1000;
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
-module.exports = { setTimeLimit, timeLeft, sleep, turn, TURN };
+// A pass whose steps can each take long, as a link judged by thousands of
+// rules of robots.txt, also gives the event loop a turn once it has held it
+// SLICE_MS since the last turn: turned every TURN links alone, a pass over
+// 1,000 links judged by 35,641 rules each held it 3.6 s. pacer() keeps the
+// time of the last turn: due() says whether SLICE_MS have gone by since,
+// and rest() takes a turn. It reads a clock that only goes forward
+// (performance.now()), so the system's clock set back holds no turn off.
+const SLICE_MS = 20;
+function pacer() {
+  let since = performance.now();
+  return {
+    due: () => performance.now() - since >= SLICE_MS,
+    rest: async () => {
+      await turn();
+      since = performance.now();
+    },
+  };
+}
+
+module.exports = { setTimeLimit, timeLeft, sleep, turn, TURN, SLICE_MS, pacer };

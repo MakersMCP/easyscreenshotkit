@@ -3,8 +3,9 @@
 
 // The run looks names up with the system's lookup, on libuv's threads, at
 // most half of them at once (see lib/address.js addressesOf()), and its
-// proxy looks up the name of every request the browser makes: a name whose
-// DNS gives no answer holds a thread for as long as the system waits, 10 s
+// proxy looks up the name of every request the browser makes but one for
+// update.googleapis.com, which ends inside the browser: a name whose DNS
+// gives no answer holds a thread for as long as the system waits, 10 s
 // with glibc's own settings, and the 4 threads Node starts with looked up
 // two names at once. 32 threads look up 16. Set before any of them starts;
 // a number the caller set is kept.
@@ -12,9 +13,9 @@ if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = "32";
 
 const fs = require("fs");
 const { takeShots, normalizeUrl, schemeHint } = require("./lib/shots");
-const { pathOf, readable, printable } = require("./lib/pick");
+const { pathOf, readable, printable, oneLine, printed, jsonText } = require("./lib/pick");
 const { hideRefusal } = require("./lib/steps");
-const { stopOnSignals } = require("./lib/outdir");
+const { stopOnSignals, endWith } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { refusalsProblem, stopLookups, throughNoProxy } = require("./lib/address");
 const version = require("./lib/version");
@@ -110,16 +111,21 @@ the address you mean alone, as a line in its hosts file does.
 A page that moves on to one before it has loaded is refused as a redirect
 there is. --pwa and --pwa-check read a manifest and its screenshots by the
 same rule, and from a manifest file no screenshot at such an address or on
-another port than 80 and 443. The
-browser reaches the network only through a proxy the run starts for it on
-127.0.0.1, which holds every request it makes to the same rule, a page's
-pictures, styles, scripts and data included, and connects to the address
-the run's own lookup gave a host's name, asked once: on a site you run on
-your machine, what a page takes from another port of it is not fetched,
-and the page's notes say so. A user who may not connect to 127.0.0.1, and
-a browser that sends its requests past the proxy as the run checks it, or
-that on Linux runs without the run's switches that keep it to the proxy
-or with its own after them, stop the run before it opens the site.
+another port than 80 and 443. Nothing on update.googleapis.com, where
+Chrome's own reports go, is opened: the browser sends that host past the
+proxy, and its own lookup finds no name for it. The browser reaches the
+network only through a proxy the run starts for it on 127.0.0.1, which holds
+every other request it makes to the same rule, a page's pictures, styles,
+scripts and data included, as its own DNS over HTTPS is off, or, where a
+Chrome policy turns it on, ends inside the browser, and connects to an
+address the run's own lookup gave a host's name and the rule judged. The run
+keeps the answers of the last 10,000 names it looked up, and one asked again
+past them is judged by the answer it then gets. On a site you run on your
+machine, what a page takes from another port of it is not fetched, and the
+page's notes say so. A user who may not connect to
+127.0.0.1, and a browser that sends its requests past the proxy as the run
+checks it, or that on Linux runs without the run's switches that keep it to
+the proxy or with its own after them, stop the run before it opens the site.
 
 MAKERSMCP_REFUSE_ADDRESSES, a comma list of IP addresses and CIDR ranges,
 names addresses the machine refuses besides, as a service that runs the
@@ -254,11 +260,10 @@ async function pwaCheck(options) {
   } catch (caught) {
     const err = target && target.url ? schemeHint(caught, options.pwaCheck, target.url) : caught;
     const message = throughNoProxy(err.message);
-    if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: message }) + "\n");
-    process.stderr.write(`easyscreenshotkit: ${printable(message)}\n`);
-    process.exit(1);
+    // Ended once the last words are taken (see endWith() in outdir.js).
+    return endWith(1, [...(options.json ? [[process.stdout, jsonText({ ok: false, error: message }) + "\n"]] : []), [process.stderr, printed(`easyscreenshotkit: ${printable(message)}\n`)]]);
   }
-  process.stdout.write(options.json ? JSON.stringify(report, null, 2) + "\n" : printable(describeCheck(report)) + "\n");
+  process.stdout.write(options.json ? jsonText(report, 2) + "\n" : printed(printable(describeCheck(report))) + "\n");
   process.exitCode = report.ok ? 0 : 1;
 }
 
@@ -306,7 +311,9 @@ function summary({ dir, manifest }) {
   if (left.length) lines.push(`  Skipped ${left.join("; ")}${manifest.skipped.length > 6 ? ` and ${manifest.skipped.length - 6} more` : ""}`);
   for (const note of manifest.notes) lines.push(`  Note    ${note}`);
   lines.push("", `Read ${dir}/SCREENSHOTS.md for the details.`);
-  return lines.join("\n");
+  // Each line one line, whatever a page or a manifest wrote in it, as in
+  // SCREENSHOTS.md (see pick.js shown()).
+  return lines.map(oneLine).join("\n");
 }
 
 async function main() {
@@ -315,7 +322,7 @@ async function main() {
   try {
     options = parse(process.argv.slice(2));
   } catch (err) {
-    process.stderr.write(`easyscreenshotkit: ${err.message}\n\n${USAGE}\n`);
+    process.stderr.write(printed(`easyscreenshotkit: ${err.message}\n\n${USAGE}\n`));
     process.exit(2);
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
@@ -324,8 +331,8 @@ async function main() {
   // argument is, before any work.
   const unread = refusalsProblem();
   if (unread) {
-    if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: unread }) + "\n");
-    process.stderr.write(`easyscreenshotkit: ${printable(unread)}\n`);
+    if (options.json) process.stdout.write(jsonText({ ok: false, error: unread }) + "\n");
+    process.stderr.write(printed(`easyscreenshotkit: ${printable(unread)}\n`));
     process.exit(2);
   }
   if (options.pwaCheck) return pwaCheck(options);
@@ -343,16 +350,18 @@ async function main() {
       clean: options.clean,
       pwa: options.pwa,
       timeLimit: options.timeout * 1000,
-      log: options.json ? () => {} : (line) => process.stderr.write(`${printable(line)}\n`),
+      // A line of the progress is one line, whatever a page wrote in it.
+      log: options.json ? () => {} : (line) => process.stderr.write(`${printed(printable(oneLine(line)))}\n`),
     });
     // The run is over: a name still waiting for its lookup is not asked.
     stopLookups();
-    process.stdout.write(options.json ? JSON.stringify(result.manifest, null, 2) + "\n" : printable(summary(result)) + "\n");
+    process.stdout.write(options.json ? jsonText(result.manifest, 2) + "\n" : printed(printable(summary(result))) + "\n");
   } catch (err) {
-    const message = throughNoProxy(err.message);
-    if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: message }) + "\n");
-    process.stderr.write(`easyscreenshotkit: ${printable(message)}\n`);
-    process.exit(1);
+    // The address given, for the words that name it, or its home page, by
+    // their first 200 characters (see throughNoProxy() in address.js).
+    const message = throughNoProxy(err.message, options.url);
+    // Ended once the last words are taken (see endWith() in outdir.js).
+    endWith(1, [...(options.json ? [[process.stdout, jsonText({ ok: false, error: message }) + "\n"]] : []), [process.stderr, printed(`easyscreenshotkit: ${printable(message)}\n`)]]);
   }
 }
 

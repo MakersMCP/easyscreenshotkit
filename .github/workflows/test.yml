@@ -33,7 +33,9 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
           echo "core_pattern: $(cat /proc/sys/kernel/core_pattern), ulimit -c: $(ulimit -c)"
           if grep -q '^|' /proc/sys/kernel/core_pattern; then sudo sysctl -w kernel.core_pattern=core; fi
-      # The demo tests encode with ffmpeg; without it they are skipped.
+      # The demo tests encode with ffmpeg. Elsewhere a test that needs it or
+      # the browser is skipped where the machine lacks it; on CI the test
+      # file fails instead (see missingOnCi() in test/helpers.js).
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
       - run: npm test

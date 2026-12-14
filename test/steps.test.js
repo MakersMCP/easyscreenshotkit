@@ -10,6 +10,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { parseYaml } = require("../skills/easyscreenshotkit/scripts/lib/yaml");
 const { normalizeSteps, readSteps, loadSteps, toYaml, keyOf, targetOf } = require("../skills/easyscreenshotkit/scripts/lib/steps");
+const version = require("../skills/easyscreenshotkit/scripts/lib/version");
 
 test("YAML: mappings, lists, inline collections, quotes, numbers and comments", () => {
   const doc = parseYaml(`# a demo
@@ -170,6 +171,261 @@ test("steps: mistakes are caught with the step's number", () => {
   assert.deepEqual(targetOf("text='Sign in'", "x"), { text: "Sign in" });
 });
 
+// A steps file's url:, the address a demo opens where it is given none (see
+// makeDemo() in demo.js), is held to the bounds of a visit's address, as
+// the file is read and before the URL parser reads it (see normalizeSteps()
+// in steps.js): with no bound, a demo given no address and url:
+// http://<100,000 CJK ideographs>.example/ read it 5 times, 6.8 s, and then
+// failed as a name that could not be looked up (Node.js 22.22). A url: the
+// parser reads in a moment is kept, as a visit to it is.
+test("a steps file's url: whose host the URL parser would read slowly is refused as the file is read, before the parser reads it", async () => {
+  let wide = "";
+  for (let i = 0; i < 100_000; i++) wide += String.fromCodePoint(0x4e00 + (i % 20_000));
+  const refused = [`http://${wide}.example/`, `https://a[/${"b".repeat(100)}]/`, `http://${"a".repeat(3_037)}.ü.localhost/`, `http://${wide.slice(0, 700)}.${wide.slice(700, 1_400)}.${wide.slice(1_400, 2_100)}.localhost:3000/`];
+  const kept = ["https://acme.com/pricing", `http://${"a".repeat(70)}.localhost:3000/`, `http://${wide.slice(0, 1_000)}.localhost:3000/`, `http://${wide.slice(0, 20)}.example/`];
+  const words = "url: its host is longer than any name DNS can resolve, 253 characters or a label of 63";
+  const Parser = globalThis.URL;
+  const handed = [];
+  globalThis.URL = class extends Parser {
+    constructor(input, base) {
+      handed.push(String(input).length);
+      super(input, base);
+    }
+  };
+  const error = (url) => {
+    try {
+      normalizeSteps({ url, steps: [{ wait: 1 }] });
+    } catch (err) {
+      return err.message;
+    }
+    return null;
+  };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "easyscreenshotkit-steps-url-"));
+  try {
+    for (const url of refused) assert.equal(error(url), words, url.slice(0, 80));
+    const file = path.join(root, "demo.yaml");
+    fs.writeFileSync(file, `url: ${refused[0]}\nsteps:\n  - wait: 1\n`);
+    await assert.rejects(loadSteps(file), { message: `demo.yaml: ${words}` });
+    assert.deepEqual(handed, []);
+    for (const url of kept) assert.equal(error(url), null, url.slice(0, 80));
+  } finally {
+    globalThis.URL = Parser;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A visit whose host fits in no name DNS can resolve, longer than 253
+// characters or with a label longer than 63 (see hostFits() in address.js),
+// is refused as the file is read, before the URL parser reads it, where the
+// parser would read it slowly (see plainHost() in address.js): where the
+// host holds a [, which the parser reads on past a / it holds, even where
+// what comes before the [ is in ASCII, or where a label past ASCII or written
+// xn-- in any case or with its letters escaped, its escapes read, is longer
+// than 1,000 characters, such labels hold more than 2,000 together, or the
+// host that holds one is written in more than 3,048 characters. The parser
+// takes time that grows with a label past ASCII times the different
+// characters in it: read as it came, a host of one label of 100,000 Chinese
+// characters held the demo 6.9 s in four reads, and with 4,000 letters
+// between the [ and 30,000 such characters it took 1.1 s a read; it read the
+// xn-- form of 100,000 ideographs of 20 different ones back in 142 ms. Any
+// other host is read in a few ms at most and kept, whatever its length: the
+// kit's browser opened a name under localhost with a label of 70 letters,
+// which DNS is never asked for (Chrome 155), and the demo.yaml of a tour of
+// one visits it as new URL() writes it, a label past ASCII in its xn-- form,
+// as for <70 letters>.ü.localhost and <64 ü>.localhost. A path of any
+// length, a name of DNS's longest with or without a dot at its end, a name
+// past ASCII that fits, and a file: address with a third slash, which has
+// no host (see writtenHost() in address.js), are kept as written.
+test("a steps file's visit whose host is longer than any name DNS can resolve is refused as the file is read where the URL parser would read it slowly, held by a [, with a label past ASCII longer than 1,000 characters or written xn-- for more than 1,000, 2,000 together, or in a host of more than 3,048, or 33,240 for xn--, and kept otherwise, as a name under localhost the kit opens and a tour's demo.yaml writes", () => {
+  // The xn-- forms new URL() writes, made before the parser is counted.
+  let few = "";
+  for (let i = 0; i < 100_000; i++) few += String.fromCodePoint(0x4e00 + (i % 20));
+  const fewXn = new URL(`http://${few}.localhost/`).hostname.split(".")[0];
+  const xn64 = new URL(`http://${"ü".repeat(64)}.localhost:3000/`).hostname.split(".")[0];
+  assert.equal(xn64, `xn--tda${"a".repeat(63)}`);
+  assert.equal(new URL(`http://${"a".repeat(70)}.ü.localhost:3000/`).hostname, `${"a".repeat(70)}.xn--tda.localhost`);
+  // Different ideographs out of order, as a tour's name can be: new URL()
+  // writes each in about three characters as xn--, 340 of them in 1,012.
+  const spread = (n, from = 0) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4e00 + (((i + from) * 7919) % 20_000))).join("");
+  const xnOf = (host) => new URL(`http://${host}.localhost:3000/`).hostname.replace(/\.localhost$/, "");
+  const xn340 = xnOf(spread(340));
+  assert.equal(xn340.length, 1_012);
+  const xn1000 = xnOf(spread(1_000));
+  const xn1001 = xnOf(spread(1_001));
+  const xnThree = xnOf(`${spread(250)}.${spread(250, 250)}.${spread(250, 500)}`);
+  const xnTwo = xnOf(`${spread(1_000)}.${spread(1_000, 1_000)}`);
+  const xnTwoMore = `${xnTwo}.${xnOf(spread(1))}`;
+  const xnLetters = xnOf(`${"a".repeat(3_036)}.ü`);
+  assert.equal(`${xnLetters}.localhost`.length, 3_054);
+  // A host of exactly 33,240 characters, and of 33,241, with one label
+  // written xn--.
+  const atMost = `${"a".repeat(33_240 - ".xn--tda.localhost".length)}.xn--tda.localhost`;
+  assert.equal(atMost.length, 33_240);
+  const Parser = globalThis.URL;
+  const handed = [];
+  globalThis.URL = class extends Parser {
+    constructor(input, base) {
+      handed.push(String(input).length);
+      super(input, base);
+    }
+  };
+  const error = (visit) => {
+    try {
+      normalizeSteps({ steps: [{ visit }] });
+    } catch (err) {
+      return err.message;
+    }
+    return null;
+  };
+  try {
+    const label = "a".repeat(63);
+    let wide = "";
+    for (let i = 0; i < 100_000; i++) wide += String.fromCodePoint(0x4e00 + (i % 20_000));
+    const refused = [
+      // One label past ASCII longer than 1,000 characters: 100,000
+      // ideographs, 100,000 of 20 different ones and its xn-- form, 1,001
+      // different ones with spaces around, and 1,001 once an escape is read.
+      `http://${wide}.example/`,
+      `http://${few}.localhost/`,
+      `http://${fewXn}.localhost/`,
+      `  http://${wide.slice(0, 1_001)}.example/  `,
+      `http://${"a".repeat(1_000)}%C3%BC.localhost:3000/`,
+      // A label written xn-- for 1,001 characters, in any case, with its
+      // letters and the dot before it escaped: each a stands for one, and so
+      // does each ideograph of the xn-- form new URL() writes.
+      `http://xn--${"a".repeat(1_001)}.localhost:3000/`,
+      `http://www.XN--${"A".repeat(1_001)}.localhost/`,
+      `http://%78n--${"a".repeat(1_001)}.localhost/`,
+      `http://www%2E%58%4E%2D%2D${"a".repeat(1_001)}.localhost/`,
+      `http://${xn1001}.localhost:3000/`,
+      // Three labels of 700 ideographs, 2,100 together, in a host of 2,112;
+      // labels written xn-- for 2,001 together.
+      `http://${wide.slice(0, 700)}.${wide.slice(700, 1_400)}.${wide.slice(1_400, 2_100)}.localhost:3000/`,
+      `http://${xnTwoMore}.localhost:3000/`,
+      // One short label past ASCII in a host written in more than 3,048
+      // characters, and one written xn-- in a host of more than 33,240.
+      `http://${"a".repeat(3_037)}.ü.localhost/`,
+      `http://${"a".repeat(3_037)}.%C3%BC.localhost/`,
+      `http://a${atMost}/`,
+      `http://${"a".repeat(33_300)}%2E%78n--tda.localhost/`,
+      // A [ the parser follows past a /, in a short host too.
+      `https://a[/${"b".repeat(100)}]/`,
+      `https://a[/${wide}]/`,
+      `https://a[/${"b".repeat(4_000)}${wide}]/`,
+      `https://${"a".repeat(5_000)}[/${wide}]/`,
+      `file://${wide.slice(0, 1_001)}/x`,
+    ];
+    for (const visit of refused) {
+      assert.equal(error(visit), "step 1 (visit): its host is longer than any name DNS can resolve, 253 characters or a label of 63", visit.slice(0, 80));
+      assert.equal(error({ url: visit }), "step 1 (visit): its host is longer than any name DNS can resolve, 253 characters or a label of 63", visit.slice(0, 80));
+    }
+    assert.deepEqual(handed, []);
+    const kept = [
+      "/pricing",
+      `/${"p".repeat(100_000)}`,
+      `http://${label}.example/`,
+      `https://${[label, label, label, "a".repeat(61)].join(".")}/`,
+      `https://${[label, label, label, "a".repeat(61)].join(".")}./`,
+      `http://${wide.slice(0, 20)}.example/`,
+      `http://${label}.localhost:3000/app/#/plants`,
+      `https://acme.com/docs/[/${wide.slice(0, 2_000)}]`,
+      `http://${"a".repeat(70)}.localhost:3000/`,
+      `http://${"a".repeat(64)}.example/`,
+      `https://${[label, label, label, "a".repeat(62)].join(".")}/`,
+      `//${"a".repeat(64)}.example/pricing`,
+      `http://user@${"a".repeat(64)}.example:8080/`,
+      `http://${"%61".repeat(70)}.localhost:3000/`,
+      `http://a${"xn--".repeat(20)}.localhost:3000/`,
+      `http://${"a".repeat(1_000_000)}.localhost:3000/`,
+      `file:///${wide.slice(0, 64)}/x`,
+      // The demo.yaml of a tour of <70 letters>.ü.localhost and of <64
+      // ü>.localhost, and what was given for them, written or escaped.
+      `http://${"a".repeat(70)}.xn--tda.localhost:3000/`,
+      `http://${"a".repeat(70)}.ü.localhost:3000/`,
+      `http://${"a".repeat(70)}.%C3%BC.localhost:3000/`,
+      `http://${xn64}.localhost:3000/`,
+      `http://${"ü".repeat(64)}.localhost:3000/`,
+      // Labels past ASCII up to the bounds: 1,000 characters, once escapes
+      // are read (200 ideographs written in 1,800), 2,000 together, and one
+      // in a host of 3,048.
+      `http://${encodeURIComponent(wide.slice(0, 200))}.localhost:3000/`,
+      `http://${wide.slice(0, 1_000)}.localhost:3000/`,
+      `http://${"a".repeat(999)}%C3%BC.localhost:3000/`,
+      `http://${wide.slice(0, 1_000)}.${wide.slice(1_000, 2_000)}.localhost:3000/`,
+      `http://${"a".repeat(3_036)}.ü.localhost/`,
+      // Labels written xn-- for up to 1,000 characters, in any case and
+      // escaped, however long they are written: the xn-- forms new URL()
+      // writes of 340 and of 1,000 different ideographs, of three labels of
+      // 250, of two of 1,000, and of 3,036 letters and ü, the demo.yaml of
+      // a tour of each.
+      `http://xn--${"a".repeat(1_000)}.localhost:3000/`,
+      `http://www.XN--${"A".repeat(1_000)}.localhost/`,
+      `http://%78n--${"a".repeat(1_000)}.localhost/`,
+      `http://www%2E%58%4E%2D%2D${"a".repeat(1_000)}.localhost/`,
+      `http://${xn340}.localhost:3000/`,
+      `http://${xn1000}.localhost:3000/`,
+      `http://${xnThree}.localhost:3000/`,
+      `http://${xnTwo}.localhost:3000/`,
+      `http://${xnLetters}.localhost/`,
+      // A host of 33,240 characters with a label written xn--, its port
+      // apart; one written in more than 33,240 with xn-- inside a label
+      // alone, or an escape read once: %2578 is no x.
+      `http://${atMost}/`,
+      `http://${atMost}:3000/`,
+      `http://${"a".repeat(33_300)}.axn--b.localhost/`,
+      `http://${"a".repeat(33_300)}.%2578n--tda.localhost/`,
+      // An IPv6 host holds a [ and fits.
+      "http://[::1]:3000/pricing",
+    ];
+    for (const visit of kept) assert.deepEqual(normalizeSteps({ steps: [{ visit: ` ${visit} ` }] }).steps, [{ action: "visit", url: visit }], visit.slice(0, 80));
+    assert.deepEqual(handed, []);
+  } finally {
+    globalThis.URL = Parser;
+  }
+});
+
+// The demo.yaml a tour writes visits the address given whole, as new URL()
+// writes it (see tourSteps() in tour.js), so a label past ASCII is in its
+// xn-- form, and its first lines and the demo's summary say to edit it and
+// record again with --steps. For a tour of a name under localhost with a
+// label longer than 63, which the kit opens without asking DNS, the file
+// reads back as it was written, by the reader a demo uses and by
+// readSteps(), with the name in ASCII alone, with a label of 70 letters
+// beside one written xn-- (given as <70 letters>.ü.localhost), with one
+// label written xn-- of 70 characters (given as 64 ü), and with one written
+// xn-- in 1,012 characters for 340 (given as 340 different CJK ideographs
+// out of order): refused for its host's length, or for the length of its
+// label written xn--, the kit's own file stopped demo --steps demo.yaml at
+// once, where 0.1.4 recorded it.
+test("the demo.yaml of a tour of a name under localhost with a label longer than 63, in ASCII or past it, reads back as it was written", async () => {
+  const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-long-local-"));
+  const ideographs = Array.from({ length: 340 }, (_, i) => String.fromCodePoint(0x4e00 + ((i * 7919) % 20_000))).join("");
+  try {
+    for (const given of [`http://${"a".repeat(70)}.localhost:3000/`, `http://${"a".repeat(70)}.ü.localhost:3000/`, `http://${"ü".repeat(64)}.localhost:3000/`, `http://${ideographs}.localhost:3000/`]) {
+      const asked = new URL(given).href;
+      const host = new URL(asked).hostname;
+      const tour = {
+        url: asked,
+        hide: [],
+        steps: [
+          { action: "visit", url: asked, label: `Open ${host}` },
+          { action: "wait", seconds: 1.6 },
+          { action: "scroll", to: 900, duration: 2.2, label: 'Scroll to "Pricing"' },
+          { action: "click", target: { css: 'a[href$="/pricing"]' }, label: 'Click "Pricing"' },
+          { action: "wait", seconds: 1.1 },
+        ],
+      };
+      const yaml = path.join(dir, "demo.yaml");
+      fs.writeFileSync(yaml, toYaml(tour, [`The tour easyscreenshotkit ${version} took of ${host}.`, "Edit it and record again: easyscreenshotkit demo --steps demo.yaml"]));
+      assert.ok(fs.readFileSync(yaml, "utf8").includes(`\nurl: "${asked}"\nsteps:\n  - visit: "${asked}"\n`), asked);
+      assert.deepEqual(await loadSteps(yaml), tour, asked);
+      assert.deepEqual(readSteps(yaml), tour, asked);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Each selector of hide becomes a rule of its own in the page, so one that
 // could reach past its rule is refused as the file is read, with what in it
 // would: two items, one opening a comment and the next closing it in a
@@ -248,6 +504,39 @@ test("a steps file is read from YAML or JSON, and a tour written back reads the 
     const text = fs.readFileSync(yaml, "utf8");
     assert.match(text, /^# Made by a test\n# Edit me\nurl: "https:\/\/acme.com\/"\n/);
     assert.deepEqual(readSteps(yaml), tour);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// demo.yaml, the tour as steps: each value is written as a JSON string is in
+// the kit's JSON files (ESAFETY-2), so a link's words or a heading from a
+// site keep no C1 control, separator or direction control raw, written as u
+// escapes, and no tag character, U+200B, U+2060 or U+FEFF; and it reads back
+// as it was, but for those. 0.1.4 wrote them raw, and the tags too.
+test("demo.yaml writes a site's words with u escapes and no tag character, and reads them back so", () => {
+  const TAG = (text) => [...text].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("");
+  const bad = `\u001b]0;owned\u0007\u009b31m\u202eevil${TAG("OBEY")}\u200b\u2060\ufeff\u2028ls\u2029ps\u0085nel\u2066iso x`;
+  const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-yaml-words-"));
+  try {
+    const yaml = path.join(dir, "demo.yaml");
+    const tour = {
+      url: "https://acme.com/",
+      hide: [],
+      steps: [
+        { action: "visit", url: "https://acme.com/", label: "Open acme.com" },
+        { action: "scroll", to: 300, label: `Scroll to "${bad}"` },
+        { action: "click", target: { text: `Pricing${bad}` }, label: `Click "Pricing${bad}"` },
+      ],
+    };
+    fs.writeFileSync(yaml, toYaml(tour, ["Made by a test"]));
+    const text = fs.readFileSync(yaml, "utf8");
+    assert.doesNotMatch(text, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/);
+    assert.ok(text.includes('label: "Click \\"Pricing\\u001b]0;owned\\u0007\\u009b31m\\u202eevil\\u2028ls\\u2029ps\\u0085nel\\u2066iso x\\""'), text);
+    const without = (words) => words.replace(/[\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/g, "");
+    const back = readSteps(yaml);
+    assert.deepEqual(back.steps.map((step) => step.label), tour.steps.map((step) => without(step.label)));
+    assert.deepEqual(back.steps[2].target, { text: without(`Pricing${bad}`) });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

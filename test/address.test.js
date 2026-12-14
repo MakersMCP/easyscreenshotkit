@@ -14,9 +14,11 @@ const http = require("node:http");
 const https = require("node:https");
 const { EventEmitter } = require("node:events");
 const test = require("node:test");
-const { guardFor, getChecked, notPublicIp, hostRefusals, refusalsProblem, unresolvedError, refusedError, throughNoProxy, UNRESOLVED } = require("../skills/easyscreenshotkit/scripts/lib/address");
+const { domainToASCII } = require("node:url");
+const { guardFor, getChecked, hostFits, plainHost, notPublicIp, hostRefusals, refusalsProblem, unresolvedError, refusedError, throughNoProxy, keptOut, noEnd, UNRESOLVED, KEPT_OUT } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { alternateFor } = require("../skills/easyscreenshotkit/scripts/lib/pick");
 const CASES = require("./address-cases.json");
+const { urlsRead, onTestClock } = require("./helpers");
 
 const NOT_PUBLIC = "not on the public internet";
 const NOT_GIVEN = "not on the public internet, and not on the host and port given";
@@ -55,6 +57,406 @@ async function withSetting(value, body) {
     else process.env[SETTING] = saved;
   }
 }
+
+// The dots at the end of a host are taken off by a loop (see noEnd() in
+// address.js): /\.+$/ starts over at each dot of a run, new URL() takes a
+// host of 40,000 dots between two letters, and the pattern held the run's
+// only thread 1.2 s on it, the time growing with the square of the run; a
+// sitemap index can name such a host, which the rule then reads. Judged by
+// the CPU time of the call in a process of its own, ended after 30 s: no
+// count of steps can stand for it, as a pattern's steps are V8's own. The
+// loop took at most 1 ms here (5 runs at a load of about 20), so the bound
+// of 200 ms holds on a machine a hundred times slower, and the pattern,
+// which took 1.2 s for 40,000 dots, fails it on any.
+test("the dots at the end of a host are taken off in a moment, however long a run of dots before it", { timeout: 60_000 }, () => {
+  assert.equal(noEnd("a..b...", "."), "a..b");
+  assert.equal(noEnd("...", "."), "");
+  assert.equal(keptOut(new URL("https://update.googleapis.com.../x")), true);
+  assert.equal(keptOut(new URL("https://update.googleapis.com.x/")), false);
+  const timed = [
+    "const { keptOut } = require(process.argv[1]);",
+    "const cpu = () => { const used = process.threadCpuUsage ? process.threadCpuUsage() : process.cpuUsage(); return (used.user + used.system) / 1000; };",
+    'const url = new URL("http://a" + ".".repeat(300000) + "b/");',
+    "const before = cpu();",
+    "const kept = keptOut(url);",
+    "process.stdout.write(JSON.stringify({ length: url.hostname.length, kept, ms: cpu() - before }));",
+  ].join("\n");
+  const child = spawnSync(process.execPath, ["-e", timed, require.resolve("../skills/easyscreenshotkit/scripts/lib/address")], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+  assert.equal(child.signal, null, "keptOut() gave no answer within 30 s for a host of 300,000 dots between two letters");
+  assert.equal(child.status, 0, child.stderr);
+  const told = JSON.parse(child.stdout);
+  assert.deepEqual([told.length, told.kept], [300_002, false]);
+  assert.ok(told.ms < 200, `keptOut() took ${told.ms} ms of CPU time`);
+});
+
+// An address a site wrote is held to DNS's bounds before new URL() reads it
+// (see hostFits() in address.js): new URL() turns a host label past ASCII
+// into its ASCII form in time that grows with the label's length times the
+// number of different characters in it, 102 ms for 8,000 CJK ideographs and
+// 6.7 s for 200,000, the same for a host it then refuses, and a sitemap index
+// of one such address kept a run given --timeout 30 going 93 s. A host of
+// more than 253 characters, or with a label of more than 63, is no name DNS
+// can resolve, and a name written past ASCII is longer still as xn--, so one
+// that fits is read: a label of 20 ideographs as it is written, with the
+// escapes encodeURI() writes, or parted by an ideographic full stop. The host
+// is the one new URL() reads, found the way it finds it: drawn hosts in drawn
+// wrappings (schemes in any case, any slashes, a user part, a port, a path,
+// tabs, escapes, spaces and control characters around the address) each name
+// the host new URL() gives, and each fits as that host's own count says. The
+// kit trims a link and a sitemap's address with String.prototype.trim()
+// before new URL() reads it (see pick.js linkUrl() and pageUrl()), so what
+// trim() takes off in front, a no-break space, U+FEFF, U+3000, U+2028 and
+// the rest, is left out too: a sitemap's <loc>&#160;https://...</loc> at a
+// host of one label of 8,000 CJK ideographs fitted, as no host was found
+// after the no-break space, and new URL() then read that host in 105 ms in
+// rankLinks() and again in routeLinks(). Every character trim() takes off is
+// found by trim() itself, and the drawn addresses are read trimmed so too.
+test("an address's host is held to DNS's bounds as new URL() finds it, before new URL() reads it", { timeout: 60_000 }, () => {
+  const ideographs = (n, k = 0) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4e00 + (((i + k * 13) * 7919) % 20992))).join("");
+  const twenty = ideographs(20);
+  const forty = ideographs(40);
+  const labels = (...lengths) => lengths.map((n, i) => String.fromCharCode(97 + i).repeat(n)).join(".");
+  assert.equal(labels(63, 63, 63, 61).length, 253);
+  const fits = [
+    "https://acme.com/pricing",
+    `https://${twenty}.jp/`,
+    encodeURI(`https://${twenty}.jp/`),
+    `https://${forty}\u3002${forty}\uff0e${forty}\uff61jp/`,
+    `https://${"a".repeat(63)}.com/`,
+    `https://${labels(63, 63, 63, 61)}/`,
+    `https://${labels(63, 63, 63, 61)}./`,
+    `https://${"a.".repeat(127)}/`,
+    `https://${"%61".repeat(63)}.com/`,
+    `https://${"a".repeat(32)}\t\n${"a".repeat(31)}.com/`,
+    `https://${"u".repeat(300)}:${"p".repeat(300)}@acme.com:8443/`,
+    `https://[${"0:".repeat(7)}1]:8443/`,
+    `https://acme.com/${ideographs(8_000)}`,
+    `https://acme.com?${ideographs(8_000)}`,
+    `/${ideographs(8_000)}`,
+    `${ideographs(8_000)}/x`,
+    `mailto:${ideographs(8_000)}@acme.com`,
+    `foo://${ideographs(8_000)}/`,
+    // A file: address has a host only after exactly two slashes or
+    // backslashes; with fewer or more, new URL() reads none, and what
+    // follows is a path it reads in a moment.
+    `file:///${ideographs(8_000)}/x`,
+    `FILE:////${ideographs(8_000)}`,
+    `file://\\${ideographs(8_000)}/x`,
+    `file:/\t//${ideographs(8_000)}/x`,
+    `file:/${ideographs(8_000)}/x`,
+    `file:${ideographs(8_000)}/x`,
+    "",
+    "\u00a0https://acme.com/pricing",
+    `\ufeff\u3000https://${twenty}.jp/`,
+    `\u2028//${twenty}.jp/x`,
+  ];
+  const passedOver = [
+    `https://${"a".repeat(64)}.com/`,
+    `https://${labels(63, 63, 63, 62)}/`,
+    `https://${ideographs(64)}.jp/`,
+    `https://${forty}${forty}.jp/`,
+    `https://${ideographs(8_000)}.com/p`,
+    `https://${ideographs(8_000)} x.com/p`,
+    `HTTPS://${ideographs(8_000)}/`,
+    `https:${ideographs(8_000)}`,
+    `https:\\\\${ideographs(8_000)}\\x`,
+    `//${ideographs(8_000)}/x`,
+    `\\/${ideographs(8_000)}/x`,
+    ` \u0001https://u:p@${ideographs(8_000)}:8443/x?q#f `,
+    `ws://${ideographs(8_000)}/`,
+    `ftp://${ideographs(8_000)}/`,
+    `file://${ideographs(8_000)}/x`,
+    `file://${ideographs(8_000)}@acme.com/x`,
+    `file:\\\\${ideographs(8_000)}/x`,
+    `FILE:/\\${ideographs(8_000)}/x`,
+    `https://${"%61".repeat(64)}.com/`,
+    `https://${"a.".repeat(126)}aa/`,
+    `https://[a:${"b".repeat(70)}]/`,
+    `\u00a0https://${ideographs(8_000)}.com/p`,
+    `\ufeffhttps://${ideographs(8_000)}.com/p`,
+    `\u3000https://${ideographs(8_000)}.com/p`,
+    `\u2028https://${ideographs(8_000)}.com/p`,
+    `\u00a0//${ideographs(8_000)}/x`,
+    ` \u00a0\t\ufeff\u0001https://${ideographs(64)}.jp/`,
+    // A /, \ or ? that a [ holds is read as a part of the host, up to the
+    // next ], or to a # or the end with none: https://a[/ then 100,000
+    // ideographs then ]/ took new URL() 3.2 s before it refused it, where
+    // the host was found as a[ and fit.
+    `https://a[/${ideographs(8_000)}]/`,
+    `https://a[?${ideographs(8_000)}]/`,
+    `https://a[\\${ideographs(8_000)}]/`,
+    `https://a[/${ideographs(8_000)}`,
+    `https://a[/${ideographs(8_000)}#f`,
+    `https://a[/${ideographs(8_000)}@b]/`,
+    `https://u@a[/${ideographs(8_000)}]:8443/x`,
+    `https://a[/x]b[/${ideographs(8_000)}]/`,
+    `//a[/${ideographs(8_000)}]/x`,
+    `ws://a[ /${ideographs(8_000)}]/`,
+  ];
+  // The parser parts a user part at the last @ before the first /, \, ? or #,
+  // and a # ends the host whatever a [ holds: these fit, and new URL() reads
+  // them in a moment.
+  fits.push(`https://${ideographs(8_000)}@a[/b]/`, `https://a[#${ideographs(8_000)}]/`, `https://acme.com/[/${ideographs(8_000)}]`, `https://acme.com?[/${ideographs(8_000)}]`, "https://[::1]:8443/[/x]");
+  // A host a [ holds that runs to the end of the address loses the C0
+  // controls and spaces at that end, as new URL() trims them: this is the
+  // host [::1] to the parser, where counted with them it was one label of
+  // 77 characters.
+  fits.push(`https://[${"0:".repeat(7)}1]${"\u0001".repeat(60)}`);
+  for (const raw of fits) assert.equal(hostFits(raw), true, raw.slice(0, 80));
+  for (const raw of passedOver) assert.equal(hostFits(raw), false, raw.slice(0, 80));
+  // Every character String.prototype.trim() takes off, as trim() itself
+  // finds them, in front of a host that does not fit and of one that does.
+  const trimmed = [];
+  for (let code = 0; code <= 0xffff; code++) if (String.fromCharCode(code).trim() === "") trimmed.push(String.fromCharCode(code));
+  assert.ok(trimmed.length >= 25 && trimmed.includes("\u00a0") && trimmed.includes("\ufeff"), `${trimmed.length} characters`);
+  for (const blank of trimmed) {
+    const code = blank.charCodeAt(0).toString(16);
+    assert.equal(hostFits(`${blank}https://${ideographs(8_000)}.com/p`), false, `U+${code} in front of a host of 8,000 ideographs`);
+    assert.equal(hostFits(`${blank}https://${ideographs(64)}.jp/`), false, `U+${code} in front of a label of 64 ideographs`);
+    assert.equal(hostFits(`${blank}https://${twenty}.jp/`), true, `U+${code} in front of a label of 20 ideographs`);
+    assert.equal(new URL(`${blank}https://${twenty}.jp/`.trim()).hostname, domainToASCII(`${twenty}.jp`), `U+${code}`);
+  }
+  // Drawn hosts, each made of labels of letters, digits, hyphens, letters
+  // past ASCII and a character past U+FFFF, parted by the four dots, long
+  // ones in ASCII so that new URL() reads them in a moment.
+  let state = 2463534242;
+  const random = () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) / 4294967296;
+  };
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  const chars = ["a", "z", "0", "9", "-", "例", "え", "ü", "é", "ß", "Ω", "\u{20000}"];
+  const escaped = (text) => [...Buffer.from(text, "utf8")].map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
+  let read = 0;
+  let over = 0;
+  for (let i = 0; i < 5_000; i++) {
+    const long = random() < 0.3;
+    const parts = Array.from({ length: 1 + Math.floor(random() * 4) }, () => `a${Array.from({ length: long ? 50 + Math.floor(random() * 30) : Math.floor(random() * 12) }, () => pick(chars)).join("")}a`);
+    let host = parts.map((part, k) => (k ? pick([".", "\u3002", "\uff0e", "\uff61"]) : "") + part).join("") + (random() < 0.2 ? "." : "");
+    if (long) host = host.replace(/[^\x00-\x7f\u3002\uff0e\uff61]/gu, "q");
+    const written = random() < 0.3 ? escaped(host) : random() < 0.2 ? host.replace(/^(.)/u, "$1\t") : host;
+    const raw = `${pick(["", " ", "\u0001", "\u00a0", "\ufeff", "\u3000", "\u2028", " \u00a0\u0001"])}${pick(["https://", "http://", "HTTPS://", "https:", "https:\\\\", "https:/\\", "http:///", "ws://", "ftp://"])}${pick(["", "u@", "u:p@", "x@y@"])}${written}${pick(["", ":8080"])}${pick(["", "/", "/p?q#f", "?x", "#f", "\\x"])}${pick(["", "  "])}`;
+    const parsed = new URL(raw.trim());
+    assert.equal(parsed.hostname, domainToASCII(host.replace(/[\u3002\uff0e\uff61]/g, ".")), JSON.stringify(raw));
+    const count = [...host].length - (/[.\u3002\uff0e\uff61]$/u.test(host) ? 1 : 0);
+    const own = count <= 253 && host.split(/[.\u3002\uff0e\uff61]/u).every((label) => [...label].length <= 63);
+    assert.equal(hostFits(raw), own, JSON.stringify(raw));
+    if (own) read++;
+    else over++;
+  }
+  assert.ok(read > 1_000 && over > 1_000, `${read} drawn hosts fit and ${over} did not`);
+  // Linear in the address: a host of 900,000 ideographs, and hosts of
+  // 5,000,000 characters of short labels, of escapes and of [, in a process
+  // of its own ended after 30 s. A host longer than any that fits is passed
+  // over without its escapes read and its labels counted: read so, the three
+  // of 5,000,000 characters took 527 ms. The bound holds the least of three
+  // tries, as the cost test of the watch of a page's own files does: here a
+  // try of the five takes 27 to 46 ms, the first up to 98 ms as it first
+  // reads the long strings, and the least of the three was at most 43 ms in
+  // 60 runs, half of them at a load of 30 to 42; the one try there was took
+  // 160 and 234 ms in two whole suites, each in the suite's first two
+  // seconds, where the ten test files start at once: time the busy machine
+  // added, not hostFits()'s own work.
+  const timed = [
+    "const { hostFits } = require(process.argv[1]);",
+    "const cpu = () => { const used = process.threadCpuUsage ? process.threadCpuUsage() : process.cpuUsage(); return (used.user + used.system) / 1000; };",
+    "const ideographs = Array.from({ length: 900000 }, (_, i) => String.fromCodePoint(0x4e00 + ((i * 7919) % 20992))).join('');",
+    "const rows = ['https://' + ideographs + '.com/sitemap.xml', 'https://' + 'a.'.repeat(2500000) + 'com/', 'https://' + '%61'.repeat(1600000) + '/', 'https://' + '['.repeat(5000000) + '/', 'https://acme.com/' + 'a'.repeat(5000000)];",
+    "hostFits('https://acme.com/');",
+    "const said = [];",
+    "const tries = [];",
+    "for (let i = 0; i < 3; i++) {",
+    "  const before = cpu();",
+    "  said.push(rows.map(hostFits));",
+    "  tries.push(cpu() - before);",
+    "}",
+    "process.stdout.write(JSON.stringify({ said, tries }));",
+  ].join("\n");
+  const child = spawnSync(process.execPath, ["-e", timed, require.resolve("../skills/easyscreenshotkit/scripts/lib/address")], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+  assert.equal(child.signal, null, "hostFits() gave no answer within 30 s");
+  assert.equal(child.status, 0, child.stderr);
+  const told = JSON.parse(child.stdout);
+  for (const said of told.said) assert.deepEqual(said, [false, false, false, false, true]);
+  assert.equal(told.tries.length, 3);
+  assert.ok(Math.min(...told.tries) < 150, `hostFits() took ${told.tries.map((ms) => ms.toFixed(1)).join(", ")} ms of CPU time in three tries`);
+});
+
+// A host new URL() reads in a moment is plain (see plainHost() in
+// address.js): it holds no [, which the parser follows past a / it holds,
+// where writtenHost() follows it no further than LONG_WRITTEN characters;
+// its escapes read, each label past ASCII holds at most 1,000 characters,
+// each label written xn-- in any letter case stands for at most 1,000, and
+// such labels come to at most 2,000 together; and the host is written in
+// at most 3,048 characters where it holds a label past ASCII, 33,240 where
+// it holds one written xn--. A label in ASCII alone counts only toward
+// those last bounds, so a host in ASCII alone is plain whatever its length.
+// A steps file's visit whose host does not fit is refused only where its
+// host is not plain either (see normalizeStep() in steps.js), as the kit
+// opens a name under localhost with a label longer than 63, and a tour's
+// demo.yaml writes a label past ASCII as xn--, which new URL() writes in
+// about three characters for each different ideograph. An escape is read
+// once, as the parser reads it, so %2578 is no x. Each short form is tried
+// again after 3,100 letters, in a host written in more than 3,048
+// characters, where it makes the host plain only if it holds no label past
+// ASCII, and after 33,300, where it makes it plain only if it holds no
+// label past ASCII or written xn--. An address with no host of its own is
+// plain. Linear in the address: rows of 2,000,000 characters, of short
+// labels, of escapes, of labels that start with an escaped x, n and hyphen,
+// of letters with a [ at their end and of letters with an escaped ü at
+// their end, and a row of 33,010 whose one label written xn-- is 33,000
+// letters long, in a process of its own; the bound holds the least of three
+// tries, as the test above does, which was 38 to 39 ms in ten runs at a
+// load of 2.1.
+test("a host new URL() reads in a moment is plain: no [, no label past ASCII longer than 1,000 characters or written xn-- for more than 1,000, its escapes read, 2,000 together, and none past ASCII in a host written in more than 3,048 or written xn-- in one of more than 33,240", { timeout: 60_000 }, () => {
+  let wide = "";
+  for (let i = 0; i < 2_100; i++) wide += String.fromCodePoint(0x4e00 + i);
+  // Characters, not the code units of a string: 1,000 ideographs of the
+  // supplementary planes are written in 2,000.
+  let astral = "";
+  for (let i = 0; i < 1_001; i++) astral += String.fromCodePoint(0x20000 + i);
+  // A label written xn-- counts the characters it stands for, as new URL()
+  // reads it back, however many it is written in: the xn-- forms new URL()
+  // writes of different ideographs out of order take about three a
+  // character, and those of 340 took 1,012. Before its last hyphen it
+  // stands for each character, hyphens too; a label that is no Punycode, as
+  // one with a _, a number of 2^31 or more, a number its end cuts, or a
+  // number that takes a character past 2^31 - 1, counts by its length.
+  const spread = (n, from = 0) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4e00 + (((i + from) * 7919) % 20_000))).join("");
+  const xnOf = (host) => new URL(`http://${host}.localhost/`).hostname.replace(/\.localhost$/, "");
+  const xn1000 = xnOf(spread(1_000));
+  assert.ok(xn1000.length > 2_900, xn1000.length);
+  const atMost = `${"a".repeat(33_240 - ".xn--tda.localhost".length)}.xn--tda.localhost`;
+  const plain = [
+    `http://${"a".repeat(70)}.localhost:3000/`,
+    `http://${"a".repeat(1_000_000)}.localhost:3000/`,
+    "/pricing",
+    "mailto:ada@acme.com",
+    "HTTP://ACME.COM:8080/",
+    `http://${"%61".repeat(70)}.localhost/`,
+    "https://acme.com/xn--path?q=xn--#xn--",
+    `http://xn--tda@${"a".repeat(3_100)}.localhost/`,
+    `http://${wide.slice(0, 1_000)}.localhost/`,
+    `http://${astral.slice(0, 2_000)}.localhost/`,
+    `http://${"a".repeat(999)}%C3%BC.localhost/`,
+    `http://${encodeURIComponent(wide.slice(0, 200))}.localhost/`,
+    `http://xn--${"a".repeat(996)}.localhost/`,
+    `http://%78n--${"a".repeat(996)}.localhost/`,
+    `http://%2578n--${"a".repeat(997)}.localhost/`,
+    ...[".", "。", "．", "｡"].map((stop) => `http://${wide.slice(0, 1_000)}${stop}${wide.slice(1_000, 2_000)}.localhost/`),
+    `http://${"a".repeat(3_036)}.ü.localhost/`,
+    // Labels written xn-- for 1,000 characters in seven spellings, the xn--
+    // forms new URL() writes of names kept as written, 500 letters and
+    // hyphens before the last hyphen with 500 ideographs after it, labels
+    // that are no Punycode written in 1,000, and 2,000 labels for one
+    // character each.
+    `http://xn--${"a".repeat(1_000)}.localhost/`,
+    `http://XN--${"A".repeat(1_000)}.localhost/`,
+    `http://Xn--${"a".repeat(1_000)}.localhost/`,
+    `http://%78n--${"a".repeat(1_000)}.localhost/`,
+    `http://%58%4E%2D%2D${"a".repeat(1_000)}.localhost/`,
+    `http://www%2Exn--${"a".repeat(1_000)}.localhost/`,
+    `http://u@xn--${"a".repeat(1_000)}.localhost/`,
+    `http://${xnOf(spread(340))}.localhost/`,
+    `http://${xn1000}.localhost/`,
+    `http://${xnOf(`${spread(250)}.${spread(250, 250)}.${spread(250, 500)}`)}.localhost/`,
+    `http://${xnOf(`${spread(1_000)}.${spread(1_000, 1_000)}`)}.localhost/`,
+    `http://${xnOf(`${"a".repeat(3_036)}.ü`)}.localhost/`,
+    `http://${xnOf(`${"a-".repeat(250)}${spread(500)}`)}.localhost/`,
+    `http://xn--${"_".repeat(996)}.localhost/`,
+    `http://xn--${"9".repeat(996)}.localhost/`,
+    `http://xn--${"a".repeat(995)}9.localhost/`,
+    // Written in 1,001, for 990: its first number, 2^31 - 129, takes the
+    // first character to 2^31 - 1.
+    `http://xn--8016146o${"a".repeat(989)}.localhost/`,
+    `http://${Array(2_000).fill("xn--tda").join(".")}.localhost/`,
+    // A host of 33,240 characters with a label written xn--, with its port
+    // and a user part.
+    `http://${atMost}/`,
+    `http://u@${atMost}:3000/`,
+  ];
+  const notPlain = [
+    "https://a[/b]/",
+    "http://[::1]:3000/",
+    `http://${wide.slice(0, 1_001)}.localhost/`,
+    `http://${astral}.localhost/`,
+    `http://${"a".repeat(1_000)}%C3%BC.localhost/`,
+    `http://xn--${"a".repeat(1_001)}.localhost/`,
+    `http://XN--${"A".repeat(1_001)}.localhost/`,
+    `http://Xn--${"a".repeat(1_001)}.localhost/`,
+    `http://%78n--${"a".repeat(1_001)}.localhost/`,
+    `http://%58%4E%2D%2D${"a".repeat(1_001)}.localhost/`,
+    `http://www%2Exn--${"a".repeat(1_001)}.localhost/`,
+    `http://u@xn--${"a".repeat(1_001)}.localhost/`,
+    `http://${xnOf(spread(1_001))}.localhost/`,
+    `http://${xnOf(`${"a-".repeat(250)}${spread(501)}`)}.localhost/`,
+    `http://xn--${"_".repeat(997)}.localhost/`,
+    `http://xn--${"9".repeat(997)}.localhost/`,
+    `http://xn--${"a".repeat(996)}9.localhost/`,
+    // No Punycode, so counted by its length, 1,001: its first number, 2^31
+    // - 128, takes the first character past 2^31 - 1.
+    `http://xn--9016146o${"a".repeat(989)}.localhost/`,
+    `http://${wide.slice(0, 700)}.${wide.slice(700, 1_400)}.${wide.slice(1_400, 2_100)}.localhost/`,
+    `http://${xn1000}.${xnOf(spread(1_000, 1_000))}.xn--tda.localhost/`,
+    `http://${Array(2_001).fill("xn--tda").join(".")}.localhost/`,
+    `http://${"a".repeat(3_037)}.ü.localhost/`,
+    `http://a${atMost}/`,
+    `http://u@a${atMost}:3000/`,
+  ];
+  for (const raw of plain) assert.equal(plainHost(raw), true, raw.slice(0, 80));
+  for (const raw of notPlain) assert.equal(plainHost(raw), false, raw.slice(0, 80));
+  // Short forms: plain in a short host; in one of more than 3,048
+  // characters only where they hold no label past ASCII; in one of more
+  // than 33,240 only where they hold no label past ASCII or written xn--.
+  const forms = [
+    ["ü", false, false],
+    ["%C3%BC", false, false],
+    ["%ff", false, false],
+    ["a。b", false, false],
+    ["xn--tda", true, false],
+    ["XN--TDA", true, false],
+    ["Xn--tda", true, false],
+    ["%78n--tda", true, false],
+    ["%58%4E%2D%2Dtda", true, false],
+    ["www%2Exn--tda", true, false],
+    ["axn--b", true, true],
+    ["a-b--c.xn-", true, true],
+    ["%2578n--tda", true, true],
+    ["%61%62", true, true],
+  ];
+  for (const [form, long, longer] of forms) {
+    assert.equal(plainHost(`http://${form}.localhost/`), true, form);
+    assert.equal(plainHost(`http://u@${form}.localhost:3000/`), true, form);
+    assert.equal(plainHost(`http://${"a".repeat(3_100)}.${form}.localhost/`), long, `3,100 letters and ${form}`);
+    assert.equal(plainHost(`http://u@${"a".repeat(3_100)}.${form}.localhost:3000/`), long, `a user part, 3,100 letters and ${form}`);
+    assert.equal(plainHost(`http://${"a".repeat(33_300)}.${form}.localhost/`), longer, `33,300 letters and ${form}`);
+    assert.equal(plainHost(`http://u@${"a".repeat(33_300)}.${form}.localhost:3000/`), longer, `a user part, 33,300 letters and ${form}`);
+  }
+  // An IPv6 host holds a [ and fits, so a steps file's visit to one is kept.
+  assert.equal(hostFits("http://[::1]:3000/"), true);
+  const timed = [
+    "const { plainHost } = require(process.argv[1]);",
+    "const cpu = () => { const used = process.threadCpuUsage ? process.threadCpuUsage() : process.cpuUsage(); return (used.user + used.system) / 1000; };",
+    "const rows = ['https://' + 'a.'.repeat(1000000) + 'com/', 'https://' + '%61'.repeat(700000) + '/', 'https://' + '%2Ex%6E%2D'.repeat(200000) + '/', 'https://' + 'a'.repeat(2000000) + '[/', 'https://' + 'a'.repeat(2000000) + '.%C3%BC/', 'https://%78n--' + 'a'.repeat(33000) + '.com/'];",
+    "plainHost('https://acme.com/');",
+    "const said = [];",
+    "const tries = [];",
+    "for (let i = 0; i < 3; i++) {",
+    "  const before = cpu();",
+    "  said.push(rows.map(plainHost));",
+    "  tries.push(cpu() - before);",
+    "}",
+    "process.stdout.write(JSON.stringify({ said, tries }));",
+  ].join("\n");
+  const child = spawnSync(process.execPath, ["-e", timed, require.resolve("../skills/easyscreenshotkit/scripts/lib/address")], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+  assert.equal(child.signal, null, "plainHost() gave no answer within 30 s");
+  assert.equal(child.status, 0, child.stderr);
+  const told = JSON.parse(child.stdout);
+  for (const said of told.said) assert.deepEqual(said, [true, true, true, false, false, false]);
+  assert.equal(told.tries.length, 3);
+  assert.ok(Math.min(...told.tries) < 150, `plainHost() took ${told.tries.map((ms) => ms.toFixed(1)).join(", ")} ms of CPU time in three tries`);
+});
 
 test("an address on this machine, a private network or a range kept aside is not on the public internet, in any form it is written in", () => {
   for (const ip of ["127.0.0.1", "127.8.9.10", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "fe80::1", "fd12::1", "[::1]", "fe80::1%eth0"]) {
@@ -208,7 +610,7 @@ test("an address this machine's network interfaces hold, a public one included, 
       const proxySaved = process.env.HTTPS_PROXY;
       process.env.HTTPS_PROXY = "http://127.0.0.1:9";
       try {
-        assert.equal(throughNoProxy("Could not open http://81.2.69.160:8080/: net::ERR_CONNECTION_REFUSED"), "Could not open http://81.2.69.160:8080/: net::ERR_CONNECTION_REFUSED");
+        assert.equal(throughNoProxy("Could not open http://81.2.69.160:8080/: net::ERR_CONNECTION_REFUSED."), "Could not open http://81.2.69.160:8080/: net::ERR_CONNECTION_REFUSED.");
       } finally {
         if (proxySaved === undefined) delete process.env.HTTPS_PROXY;
         else process.env.HTTPS_PROXY = proxySaved;
@@ -1048,7 +1450,7 @@ test("a name given that answers both on the public internet and off it, or at th
         const answer = await lookup(guard, `http://${hostname}/secret`);
         assert.deepEqual({ code: answer.code, refused: answer.refused }, { code: "ENOTPUBLIC", refused: `it is ${why}` }, given);
         // --pwa-check of it reads nothing.
-        await assert.rejects(checkManifest({ url: given }), { message: `Could not read ${given}: it is ${why}` });
+        await assert.rejects(checkManifest({ url: given }), { message: `Could not read ${given}: it is ${why}.` });
       }
       // Away from the address given, such a name is refused in the same
       // words, not as one off the public internet, which it is not alone,
@@ -1284,11 +1686,12 @@ test("a file the kit reads itself is not read on another port than 80 and 443 aw
     }
   }));
 
-// A name is looked up once, and a request the kit makes itself goes to an
-// address of that answer: a DNS server of the site's that answers a public
-// address first and this machine's next cannot send the request here after
-// the name was judged. Here the lookup is mocked so: the request has to go
-// to the first answer, with no second lookup.
+// A name is looked up once while the run keeps its answer (the last
+// RECORDS_MOST names, see addressesOf()), and a request the kit makes itself
+// goes to an address of that answer: a DNS server of the site's that answers
+// a public address first and this machine's next cannot send the request
+// here after the name was judged. Here the lookup is mocked so: the request
+// has to go to the first answer, with no second lookup.
 test("a request the kit makes itself goes to the address the name was judged by, not to a later answer of the DNS", async () => {
   const lookup = dns.lookup;
   const asked = [];
@@ -1452,7 +1855,7 @@ test("the lookup a request of the kit's connects with hands back no address the 
 // answer. With one dot taken off, dots.example.. was a name of its own, the
 // DNS was asked again, and its spelling judged and reached by that second
 // answer, which a site's DNS server can give as 127.0.0.1.
-test("a host written with dots at its end is looked up once, however many", async () => {
+test("a host written with dots at its end is looked up once while the run keeps its answer, however many dots", async () => {
   const asked = [];
   const lookup = dns.lookup;
   dns.lookup = (host, options, callback) => {
@@ -1622,8 +2025,12 @@ test("a name that answers in the range a proxy in fake-ip mode gives is refused 
 // is refused, and stays refused for the run: it counted as public, was
 // kept so, and was left to the browser's own lookup, which the same DNS
 // server could answer with this machine. The address given on such a host
-// tells the run why, so it can stop before any work.
-test("a name that cannot be looked up here is refused for the run, and the address given on such a host says why", { timeout: 60_000 }, async () => {
+// tells the run why, so it can stop before any work. The name with no
+// answer is timed on the test's own clock (see helpers.js onTestClock()):
+// refused when its 10 s are up, and at once, with no time gone, when asked
+// again.
+test("a name that cannot be looked up here is refused for the run, and the address given on such a host says why", { timeout: 60_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const lookup = dns.lookup;
   const asked = [];
   dns.lookup = (host, options, callback) => {
@@ -1639,12 +2046,10 @@ test("a name that cannot be looked up here is refused for the run, and the addre
     assert.equal(await guard.refuses("https://nowhere.example/"), UNRESOLVED);
     assert.equal(await guard.refuses("https://nowhere.example:8443/x"), UNRESOLVED);
     assert.equal(await guard.refuses("https://flaky.example/"), UNRESOLVED);
-    let started = Date.now();
-    assert.equal(await guard.refuses("https://slow.example/"), UNRESOLVED);
-    assert.ok(Date.now() - started >= 9_000, `${Date.now() - started} ms`);
-    started = Date.now();
-    assert.equal(await guard.refuses("https://slow.example:8443/"), UNRESOLVED);
-    assert.ok(Date.now() - started < 1_000, `${Date.now() - started} ms`);
+    const slow = await onTestClock(t, guard.refuses("https://slow.example/"), { step: 100 });
+    assert.deepEqual([slow.value, slow.ms], [UNRESOLVED, 10_000], `${slow.ms} ms: ${slow.err}`);
+    const again = await onTestClock(t, guard.refuses("https://slow.example:8443/"));
+    assert.deepEqual([again.value, again.ms], [UNRESOLVED, 0], `${again.ms} ms: ${again.err}`);
     assert.deepEqual(asked.filter((host) => host !== "public.example"), ["nowhere.example", "flaky.example", "slow.example"]);
     // From a site on this machine too.
     assert.equal(await (await guardFor("http://localhost:3000/")).refuses("http://nowhere.example/"), UNRESOLVED);
@@ -1655,6 +2060,52 @@ test("a name that cannot be looked up here is refused for the run, and the addre
     assert.equal(unresolvedError("https://nowhere.example/app/", await guardFor("https://nowhere.example/app/")).message, `Could not open https://nowhere.example/app/: it is ${UNRESOLVED} (no such name).`);
     // A file the kit would read there is not read either.
     await assert.rejects(getChecked("https://nowhere.example/sitemap.xml", { guard }), { refused: `it is ${UNRESOLVED}` });
+  } finally {
+    dns.lookup = lookup;
+  }
+});
+
+// The host Chrome's updater reports to: the run's browser sends it past its
+// proxy, where every request for it ends inside the browser (see
+// UPDATER_HOST in address.js), so the kit opens nothing there and says so.
+// The address given on it is refused before any work, a page's request
+// there on any port too, and a file the kit would read there is not read,
+// the host written in capitals or with dots at its end as well, which the
+// browser sends to its proxy as another host: here the DNS answers every
+// name with a public address, and none of those spellings is asked of it. A
+// name under that host, or one that ends in it, is another host.
+test("the kit opens nothing on the host Chrome's updater reports to, on any port, in capitals or with dots at its end, refuses the address given there before any work, and asks the DNS nothing for it", async () => {
+  const lookup = dns.lookup;
+  const asked = [];
+  dns.lookup = (host, options, callback) => {
+    if (typeof options === "function") [options, callback] = [{}, options];
+    asked.push(host);
+    process.nextTick(callback, null, [{ address: "93.184.215.14", family: 4 }]);
+  };
+  try {
+    const given = ["https://update.googleapis.com/", "http://update.googleapis.com/service/update2/json", "https://UPDATE.GoogleAPIs.com:8443/x", "https://update.googleapis.com./", "http://update.googleapis.com..:8080/", "https://update%2Egoogleapis.com/"];
+    // A machine that names addresses it refuses besides, as the hosted
+    // service does, has an address given looked up to judge it by them: one
+    // on this host is not looked up there either.
+    for (const setting of [undefined, "10.0.0.0/8"]) {
+      await withSetting(setting, async () => {
+        for (const url of given) {
+          const guard = await guardFor(url);
+          assert.equal(guard.refused, KEPT_OUT, `${url} (${setting})`);
+          assert.equal(guard.unresolved, "", `${url} (${setting})`);
+          assert.equal(refusedError(url, guard).message, `Could not open ${url}: it is on a host easyscreenshotkit opens nothing on, as Chrome's own reports go there.`, url);
+        }
+      });
+      assert.deepEqual(asked.filter((host) => /^update\.googleapis\.com\.*$/i.test(host)), [], `looked up with the setting ${setting}`);
+    }
+    for (const start of ["https://public.example/", "http://localhost:3000/"]) {
+      const guard = await guardFor(start);
+      for (const url of [...given, "https://update.googleapis.com:443/x", "http://update.googleapis.com:80/x", "https://update.googleapis.com:9443/x", "https://user:word@update.googleapis.com/"]) assert.equal(await guard.refuses(url), KEPT_OUT, `${url} from ${start}`);
+      await assert.rejects(getChecked("https://update.googleapis.com/sitemap.xml", { guard }), { refused: `it is ${KEPT_OUT}` });
+    }
+    assert.deepEqual(asked.filter((host) => /^update\.googleapis\.com\.*$/i.test(host)), []);
+    const guard = await guardFor("https://public.example/");
+    for (const url of ["https://a.update.googleapis.com/", "https://update.googleapis.com.example/", "https://xupdate.googleapis.com/", "https://googleapis.com/"]) assert.equal(await guard.refuses(url), "", url);
   } finally {
     dns.lookup = lookup;
   }
@@ -2050,6 +2501,34 @@ test("a page's version in another language is taken only at a web address", () =
   assert.deepEqual(alternateFor([...alternates, { lang: "tr", href: "https://acme.com/tr/" }], "tr"), { lang: "tr", href: "https://acme.com/tr/" });
 });
 
+// Nor at an address of more than 8,192 characters, or whose host fits in no
+// name DNS can resolve (see alternateFor() in pick.js and hostFits()): the
+// browser hands such an address over as it is written, new URL() can take
+// seconds to read it, and DNS carries no such name. A name past ASCII that
+// fits is taken. Nor does the kit's own GET read such an address (see
+// getChecked()), which fails as one that does not parse, with no refusal
+// for the notes and before new URL() reads it. Judged by the addresses of
+// more than 8,000 characters new URL() is asked to read (see helpers.js
+// urlsRead()): none.
+test("a page's version in another language, and a file the kit reads, are not taken at a host that fits in no name DNS can resolve", async () => {
+  const ideographs = (n) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4e00 + ((i * 7919) % 20992))).join("");
+  const far = [
+    { lang: "de", href: `https://${ideographs(8_000)}.com/de/` },
+    { lang: "de", href: `https://acme.com/${"a".repeat(8_176)}` },
+  ];
+  const long = (input, base) => input.length > 8_000 || base.length > 8_000;
+  assert.equal(far[1].href.length, 8_193);
+  assert.equal(alternateFor(far, "de"), null);
+  const near = { lang: "de-DE", href: `https://${ideographs(20)}.de/` };
+  assert.deepEqual(alternateFor([...far, near], "de"), near);
+  const guard = await guardFor("https://acme.com/");
+  const checked = await urlsRead(() => getChecked(`https://${ideographs(8_000)}.com/sitemap.xml`, { guard }).then(() => null, (err) => err), long);
+  const failed = checked.result;
+  assert.equal(failed && failed.message, "its host is longer than DNS allows");
+  assert.equal(failed.refused, undefined);
+  assert.deepEqual(checked.read, [], "getChecked() had new URL() read an address at a host of 8,000 ideographs");
+});
+
 // A name waits its turn for the system's lookup, which runs on libuv's
 // threads, at most half of them at once, and its 10 s are counted from when
 // its own lookup starts: two names whose DNS gives no answer for 12 s held
@@ -2060,9 +2539,27 @@ test("a page's version in another language is taken only at a web address", () =
 // once: the run's process lived on until the system had been asked each of
 // them, in turn, and had given up on them. In a process of its own, with
 // UV_THREADPOOL_SIZE at 4, as Node starts, and the system's lookup stood in
-// for, slow for the names that start with slow.
+// for, slow for the names that start with slow. On a clock of the test's own
+// there (node:test's mock timers, moved 100 ms at each turn of the event
+// loop while the process waits), so the 12 s of the slow names and the 10 s
+// of a lookup take no time, and the names still waiting fail with no time
+// gone.
 test("a name waits its turn for a lookup, its time counted from when its lookup starts, and none still waiting is asked once the run is over", { timeout: 60_000 }, () => {
   const script = `
+const { mock } = require("node:test");
+mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+const turn = () => new Promise((done) => setImmediate(done));
+const onClock = async (promise) => {
+  let end = null;
+  promise.then((value) => (end = { value }), (err) => (end = { err }));
+  for (let i = 0; !end && i < 2_000; i++) {
+    await turn();
+    if (!end) mock.timers.tick(100);
+  }
+  if (!end) throw new Error("still waiting 200 s in on the test's clock");
+  if (end.err) throw end.err;
+  return end.value;
+};
 const dns = require("dns");
 const asked = [];
 dns.lookup = (host, options, callback) => {
@@ -2071,14 +2568,14 @@ dns.lookup = (host, options, callback) => {
 };
 const { guardFor, stopLookups } = require(${JSON.stringify(require.resolve("../skills/easyscreenshotkit/scripts/lib/address"))});
 (async () => {
-  const guard = await guardFor("");
-  const said = await Promise.all(["slow1.example", "slow2.example", "fast.example"].map((host) => guard.refuses("http://" + host + "/")));
+  const guard = await onClock(guardFor(""));
+  const said = await onClock(Promise.all(["slow1.example", "slow2.example", "fast.example"].map((host) => guard.refuses("http://" + host + "/"))));
   const waits = ["slow3.example", "slow4.example", "after1.example", "after2.example"].map((host) => guard.refuses("http://" + host + "/"));
-  await new Promise((done) => setTimeout(done, 200));
+  await onClock(new Promise((done) => setTimeout(done, 200)));
   const before = asked.slice();
   stopLookups();
   const started = Date.now();
-  const after = await Promise.all(waits.slice(2));
+  const after = await onClock(Promise.all(waits.slice(2)));
   process.stdout.write(JSON.stringify({ said, after, ms: Date.now() - started, before, asked }));
   process.exit(0);
 })();
@@ -2088,7 +2585,7 @@ const { guardFor, stopLookups } = require(${JSON.stringify(require.resolve("../s
   const { said, after, ms, before, asked } = JSON.parse(run.stdout);
   assert.deepEqual(said, [UNRESOLVED, UNRESOLVED, ""]);
   assert.deepEqual(after, [UNRESOLVED, UNRESOLVED]);
-  assert.ok(ms < 1_000, `the names still waiting took ${ms} ms`);
+  assert.equal(ms, 0, `the names still waiting took ${ms} ms of the test's clock`);
   assert.deepEqual(before, ["slow1.example", "slow2.example", "fast.example", "slow3.example", "slow4.example"]);
   assert.deepEqual(asked, before);
 });
@@ -2105,9 +2602,12 @@ const { guardFor, stopLookups } = require(${JSON.stringify(require.resolve("../s
 // Once a run has saved, a name it asks for the first time is not looked up
 // (see stopLookups()), and gives no answer at once, so the run's process
 // waits for no lookup of it: in a process of its own, as the stop holds for
-// the process's life.
+// the process's life, on a clock of the test's own there that nothing moves
+// (node:test's mock timers), so the answer comes with no wait at all, and a
+// wait on a timer would leave it with none.
 test("a name first asked once the run has stopped its lookups is not looked up", () => {
-  const script = `const dns = require("dns");
+  const script = `require("node:test").mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+const dns = require("dns");
 const asked = [];
 const lookup = dns.lookup;
 dns.lookup = (host, ...rest) => { asked.push(host); return lookup(host, ...rest); };
@@ -2123,7 +2623,7 @@ address.guardFor("https://after-the-stop.example/").then((guard) => process.stdo
     assert.fail(`the lookup gave nothing: ${run.stdout}${run.stderr}`);
   }
   assert.deepEqual({ unresolved: told.unresolved, asked: told.asked }, { unresolved: "no answer in 10 s", asked: [] });
-  assert.ok(told.ms < 5_000, `${told.ms} ms`);
+  assert.equal(told.ms, 0, `${told.ms} ms of the test's clock`);
 });
 
 test("a run that cannot reach the address given says that the kit does not use the proxy a setting names", () => {
@@ -2131,25 +2631,25 @@ test("a run that cannot reach the address given says that the kit does not use t
   const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   const word = (name) => ` easyscreenshotkit does not use the proxy ${name} names: its browser and its own requests connect to each site themselves, so on a network that reaches the web only through that proxy, it reaches no site.`;
   const failed = [
-    "Could not open https://acme.com/: net::ERR_CONNECTION_TIMED_OUT",
-    "Could not open https://acme.com/: net::ERR_TUNNEL_CONNECTION_FAILED",
+    "Could not open https://acme.com/: net::ERR_CONNECTION_TIMED_OUT.",
+    "Could not open https://acme.com/: net::ERR_TUNNEL_CONNECTION_FAILED.",
     "Could not open https://acme.com/pricing: it is on a host whose name could not be looked up (the name servers did not answer).",
     "Could not open https://acme.com/: no answer in 60 s. The site may be down or slow, or the machine too busy: try again.",
     "Could not read https://acme.com/manifest.json: ECONNREFUSED",
     "Could not read https://acme.com/: acme.com was not found",
   ];
   const kept = [
-    "Could not open http://127.0.0.1:3000/: net::ERR_CONNECTION_REFUSED",
-    "Could not open http://localhost:3000/: net::ERR_CONNECTION_REFUSED",
-    "Could not open http://192.168.1.20/: net::ERR_ADDRESS_UNREACHABLE",
+    "Could not open http://127.0.0.1:3000/: net::ERR_CONNECTION_REFUSED.",
+    "Could not open http://localhost:3000/: net::ERR_CONNECTION_REFUSED.",
+    "Could not open http://192.168.1.20/: net::ERR_ADDRESS_UNREACHABLE.",
     // A name of the machine's networks by its form, as a device of the
     // user's network or an intranet's host, which a network's proxy
     // settings send past the proxy.
-    "Could not open http://octopi.local/: net::ERR_CONNECTION_REFUSED",
-    "Could not open http://intranet/wiki: net::ERR_CONNECTION_TIMED_OUT",
+    "Could not open http://octopi.local/: net::ERR_CONNECTION_REFUSED.",
+    "Could not open http://intranet/wiki: net::ERR_CONNECTION_TIMED_OUT.",
     "Could not open https://nas:8443/: it is on a host whose name could not be looked up (no such name).",
     "Could not read https://acme.com/manifest.json, the manifest https://acme.com/ links: ECONNREFUSED",
-    "Could not open https://acme.com/: net::ERR_CERT_AUTHORITY_INVALID",
+    "Could not open https://acme.com/: net::ERR_CERT_AUTHORITY_INVALID.",
     "Could not open https://acme.com/: it is at 185.137.215.163, an address MAKERSMCP_REFUSE_ADDRESSES refuses.",
   ];
   try {
@@ -2165,7 +2665,7 @@ test("a run that cannot reach the address given says that the kit does not use t
     // Each of the six settings, set alone, is named.
     for (const name of names) {
       process.env[name] = "socks5://127.0.0.1:1080";
-      assert.equal(throughNoProxy(failed[0]), `${failed[0]}.${word(name)}`, name);
+      assert.equal(throughNoProxy(failed[0]), `${failed[0]}${/[.]$/.test(failed[0]) ? "" : "."}${word(name)}`, name);
       delete process.env[name];
     }
   } finally {
@@ -2173,5 +2673,310 @@ test("a run that cannot reach the address given says that the kit does not use t
       if (saved[name] === undefined) delete process.env[name];
       else process.env[name] = saved[name];
     }
+  }
+});
+
+// The words name an address by its first 200 characters (see openOnce() in
+// chrome.js), so a run and a demo hand throughNoProxy() the address given,
+// or the one the demo's first step visited, and where the address the words
+// name is its start, or is cut inside a host and port it starts with,
+// whatever scheme and user part either has, the host is read from the
+// address given, as the kit reads one, https:// where it names no scheme
+// (see wholeOf() in address.js). Read from the words, a name under
+// localhost or .local of labels of 60, 60, 60 and 50 characters, which DNS
+// allows, lost its end and was taken for a public name: the word came, and
+// it still came where a run of more than one page or a tour opened the home
+// page, which has no user part, of such a name given with one. A public
+// name whose first 200 characters end in .local was taken for a name of the
+// user's network: none came. The words' own address counts where it is not
+// the start of the address given and its host is not either.
+test("the word on a proxy setting reads the host of the address given where the words name it by its first 200 characters", () => {
+  const { shownAddress } = require("../skills/easyscreenshotkit/scripts/lib/address");
+  const names = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"];
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const word = " easyscreenshotkit does not use the proxy HTTPS_PROXY names: its browser and its own requests connect to each site themselves, so on a network that reaches the web only through that proxy, it reaches no site.";
+  const labels = `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(50)}`;
+  // The address the words name, by its first 200 characters.
+  const failed = (url) => `Could not open ${shownAddress(url)}: net::ERR_CONNECTION_REFUSED.`;
+  // 183 characters of labels, then 10 more: the first 200 of the address
+  // end in .local.
+  const nearLocal = `http://${labels.slice(0, 183)}xxxx.localcdn.example/`;
+  assert.equal(shownAddress(nearLocal), `http://${labels.slice(0, 183)}xxxx.local`);
+  try {
+    for (const name of names) delete process.env[name];
+    process.env.HTTPS_PROXY = "http://user:secret@proxy.example:3128";
+    // [the address given, the address the words name, whether the word comes]
+    for (const [given, named, told] of [
+      [`http://${labels}.localhost:3000/`, `http://${labels}.localhost:3000/`, false],
+      [`${labels}.localhost:3000`, `https://${labels}.localhost:3000/`, false],
+      [`HTTP://${labels.toUpperCase()}.LOCALHOST:3000/docs`, `http://${labels}.localhost:3000/docs`, false],
+      [`http://${labels}.local/`, `http://${labels}.local/`, false],
+      // A first visit of a demo on the host given, at another path.
+      [`http://${labels}.localhost:3000/`, `http://${labels}.localhost:3000/pricing`, false],
+      // A user name of 240 characters, inside which the words are cut.
+      [`http://${"token.".repeat(40)}:pw@localhost:3000/`, `http://${"token.".repeat(40)}:pw@localhost:3000/`, false],
+      // The home page of an address given with a user part, which a run of
+      // more than one page and a tour open first (see homeOf() in pick.js).
+      [`http://user:pw@${labels}.localhost:3000/`, `http://${labels}.localhost:3000/`, false],
+      // Another scheme on the host and port given, and a user part in the
+      // words that the address given has not.
+      [`http://${labels}.localhost:3000/`, `https://${labels}.localhost:3000/`, false],
+      [`${labels}.localhost:3000`, `http://user:pw@${labels}.localhost:3000/`, false],
+      [nearLocal, nearLocal, true],
+      [`http://${labels}.example/`, `http://${labels}.example/`, true],
+      // Not the start of the address given: the words' own address.
+      [`http://${labels}.localhost:3000/`, "https://acme.com/", true],
+      ["https://acme.com/", "http://localhost:3000/", false],
+      // Named whole, at a host that the host given starts with: the words'
+      // own address, as a host is cut only where no slash follows it.
+      ["http://acme.com.localhost:3000/", "https://acme.com/", true],
+      // Cut inside a host the address given does not start with: the words'
+      // own address, with a user part in either or none.
+      [`http://${labels}.localhost:3000/`, `http://x${labels}.example/`, true],
+      [`http://user:pw@${labels}.localhost:3000/`, `https://user:pw@x${labels}.example/`, true],
+    ]) {
+      const message = failed(named);
+      assert.equal(throughNoProxy(message, given), told ? `${message}${word}` : message, `${given.slice(0, 40)} ${named.slice(-30)}`);
+    }
+  } finally {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  }
+});
+
+// The run's lookup keeps the answers of the last RECORDS_MOST names it was
+// asked, a name asked again counting as asked then, and lets the oldest go
+// (see addressesOf() in address.js); the name of the address given it keeps
+// for the whole run, as how the run takes that host was judged by its first
+// answer (see guardFor()). It kept every name it was asked until the process
+// ended, about 1.2 KB a name: a demo whose page fetched distinct names 32 at
+// once held 595.5 MB of them after 300 s on Chrome 155. A name it let go is
+// looked up anew, and the answer it then gets is judged as every answer is
+// (see lookupFor()). In a process of its own, with the system's lookup
+// stood in, each call counted: the name given, then RECORDS_MOST plus 1,000
+// distinct names of 249 characters, each not found, then the last of them
+// and the oldest still kept (neither asked again), the first (asked again,
+// which lets the oldest go: the one asked again a moment before stays), and
+// the name given (not asked again).
+test("the run's lookup keeps the answers of its last RECORDS_MOST names and of the name given, and asks a name it let go anew", { timeout: 60_000 }, () => {
+  const script = `
+const dns = require("dns");
+const asked = new Map();
+dns.lookup = (host, options, callback) => {
+  if (typeof options === "function") [options, callback] = [{}, options];
+  asked.set(host, (asked.get(host) || 0) + 1);
+  if (host === "given.example") return process.nextTick(callback, null, [{ address: "93.184.215.14", family: 4 }]);
+  process.nextTick(callback, Object.assign(new Error("getaddrinfo ENOTFOUND " + host), { code: "ENOTFOUND", hostname: host }));
+};
+const { guardFor, RECORDS_MOST, UNRESOLVED } = require(${JSON.stringify(require.resolve("../skills/easyscreenshotkit/scripts/lib/address"))});
+const name = (i) => "n" + String(i).padStart(6, "0") + "a".repeat(56) + "." + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(53) + ".com";
+const calls = () => [...asked.values()].reduce((sum, n) => sum + n, 0);
+(async () => {
+  const guard = await guardFor("https://given.example/");
+  const n = RECORDS_MOST + 1_000;
+  const said = new Set();
+  for (let i = 0; i < n; i++) said.add(await guard.refuses("https://" + name(i) + "/"));
+  const all = calls();
+  // The oldest name still kept, the name given taking one of the places.
+  const oldest = n - RECORDS_MOST + 1;
+  await guard.refuses("https://" + name(n - 1) + "/");
+  await guard.refuses("https://" + name(oldest) + "/");
+  const kept = calls();
+  await guard.refuses("https://" + name(0) + "/");
+  const first = calls();
+  await guard.refuses("https://" + name(oldest) + "/");
+  const moved = calls();
+  const given = await guard.refuses("https://given.example/pricing");
+  process.stdout.write(JSON.stringify({ length: name(0).length, n, said: [...said], unresolved: UNRESOLVED, all, kept, first, moved, given, end: calls(), counts: [asked.get("given.example"), asked.get(name(0)), asked.get(name(oldest)), asked.get(name(n - 1))] }));
+})();
+`;
+  const run = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 50_000, killSignal: "SIGKILL" });
+  assert.equal(run.signal, null, "the lookups gave no answer within 50 s");
+  assert.equal(run.status, 0, run.stderr);
+  const told = JSON.parse(run.stdout);
+  assert.equal(told.length, 249);
+  assert.deepEqual(told.said, [told.unresolved]);
+  assert.equal(told.all, 1 + told.n, "each name asked once on its way in");
+  assert.equal(told.kept, told.all, "the last name and the oldest still kept were asked again");
+  assert.equal(told.first, told.all + 1, "the first name, let go, was not asked anew");
+  assert.equal(told.moved, told.first, "the name asked again a moment before was let go in place of the oldest");
+  assert.equal(told.given, "");
+  assert.equal(told.end, told.first, "the name given was asked again");
+  assert.deepEqual(told.counts, [1, 2, 1, 1]);
+});
+
+// A file the kit reads itself whose server sends it on to an address the run
+// does not open names that address by its first 200 characters (see
+// shownAddress() in address.js), as a page's notes and the run's words name
+// an address a site gave: a Location of 10,000 characters is named so, and
+// the address it led to is kept whole where it is compared (at).
+test("a redirect to an address the run does not open is named by its first 200 characters", async () => {
+  const far = `http://10.0.0.1:8080/${"a".repeat(10_000)}`;
+  const site = http.createServer((req, res) => res.writeHead(302, { Location: far }).end());
+  await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${site.address().port}`;
+  try {
+    const guard = await guardFor(`${origin}/`);
+    await assert.rejects(getChecked(`${origin}/away`, { guard }), { refused: `it leads to ${far.slice(0, 200)}, which is ${NOT_GIVEN}`, at: far });
+  } finally {
+    site.close();
+  }
+});
+
+// Every word the kit builds from an address a site gave or led a page to
+// names it by its first 200 characters through the one helper for it (see
+// shownAddress() in address.js), which cuts no character past U+FFFF in
+// two, as README says where it lists those places. Here each place the end
+// run's sweep moved to that helper or found naming such an address whole,
+// with an address of 10,000 characters whose 200th character is the first
+// half of an emoji, or the longest a place can be given: a host of 253
+// characters, a name as long as DNS takes, where a place names the host a
+// page landed on, and a link of 8,000 where it is a link's, as the kit
+// reads no link longer than LONG_LINK (8,192, see pick.js). The places:
+// the notes of a page (shots.js) and of a demo (demo.js) on the pages,
+// frames, windows and downloads it tried and the requests a demo stopped,
+// on what the proxy did not pass on, on its lost files and pictures, and
+// the page that lost them; what the watch of a page's files keeps for
+// those notes (page.js) and what the proxy's notes take of a host (proxy.js);
+// a step's label and steps.json (demo.js); the reason a picked link's page
+// gives (pick.js) and a page redirected to another site's (shots.js); a
+// tour's first label (tour.js) and its link in a step's words (record.js),
+// and the words a demo stops in where its page sends itself to an address
+// the browser could not open (record.js, replacedAsReady()); and what
+// --pwa-check names a screenshot and a host not found by (pwa.js). A place
+// whose words held the address whole, or the half of the emoji left by a
+// plain slice, fails here.
+test("every word built from an address of 10,000 characters names it by its first 200, of whole characters", { timeout: 30_000 }, async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const lib = "../skills/easyscreenshotkit/scripts/lib";
+  const { shownAddress } = require(`${lib}/address`);
+  const shots = require(`${lib}/shots`);
+  const demo = require(`${lib}/demo`);
+  const { watchFiles } = require(`${lib}/page`);
+  const { siteOf } = require(`${lib}/proxy`);
+  const { checkScreenshots, cutManifest, reasonOf } = require(`${lib}/pwa`);
+  const { Recorder, describe } = require(`${lib}/record`);
+  const { rankLinks } = require(`${lib}/pick`);
+  const { tourSteps, SECTIONS } = require(`${lib}/tour`);
+  const { setTimeLimit, timeLeft } = require(`${lib}/time`);
+  const site = "https://acme.example/";
+  const long = `${site}${"a".repeat(199 - site.length)}\u{1F600}${"b".repeat(10_000 - 201)}`;
+  const head = long.slice(0, 199);
+  const host = [63, 63, 63, 61].map((n, i) => String.fromCharCode(97 + i).repeat(n)).join(".");
+  assert.deepEqual([long.length, shownAddress(long), host.length], [10_000, head, 253]);
+  // A lone half of a character past U+FFFF.
+  const half = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  // words name whole by its cut, times times, with mark after it, and hold
+  // nothing of whole past the cut, nor half a character.
+  const holds = (name, words, { whole = long, times = 1, mark = "" } = {}) => {
+    const shown = shownAddress(whole);
+    const text = String(words);
+    assert.equal(text.split(`${shown}${mark}`).length - 1, times, `${name}: ${text.slice(0, 300)}`);
+    assert.ok(!text.includes(whole.slice(0, shown.length + 1)), `${name} names more than the cut`);
+    assert.ok(!half.test(text), `${name} cuts a character in two`);
+    assert.ok(text.length <= times * shown.length + 200, `${name} has ${text.length} characters`);
+  };
+  const why = "not on the public internet";
+  for (const [name, words] of [
+    ["a page's move", shots.barredNote({ url: long, why, main: true })],
+    ["a window", shots.barredNote({ url: long, why, window: true })],
+    ["a frame", shots.barredNote({ url: long, why })],
+    ["a download", shots.downloadNotes([long])[0]],
+    ["a request the proxy did not pass on", shots.unreachedNotes([{ url: long, why }])[0]],
+    ["a lost script", shots.fileNotes([{ url: long, kind: "script", error: "net::ERR_FAILED" }])[0]],
+    ["a lost picture", shots.pictureNotes([{ url: long, error: "net::ERR_CONNECTION_CLOSED" }])[0]],
+  ]) holds(`a page's note on ${name}`, words);
+  const told = demo.refusalNotes({
+    refused: [long],
+    barred: [{ url: long, why, kind: "page" }],
+    stopped: [long],
+    unreached: [{ url: long, why }],
+    lost: [{ url: long, kind: "script", error: "net::ERR_FAILED", page: long }],
+    pictures: [{ url: long, error: "net::ERR_CONNECTION_CLOSED", page: long }],
+  });
+  assert.equal(told.length, 6);
+  told.forEach((words, i) => holds(`a demo's note ${i + 1}`, words, { times: i < 4 ? 1 : 2 }));
+  // The watch of a page's files keeps the address of a file and of its page
+  // cut so, and the notes name both from what it keeps.
+  const listeners = new Map();
+  const tab = { targetId: "main", on: (method, listener) => listeners.set(method, [...(listeners.get(method) || []), listener]) };
+  const tell = (method, params) => (listeners.get(method) || []).forEach((listener) => listener(params));
+  const files = watchFiles(tab);
+  tell("Page.frameNavigated", { frame: { id: "main", url: long, loaderId: "L" } });
+  tell("Network.requestWillBeSent", { requestId: "r1", frameId: "main", type: "Script", request: { url: long } });
+  tell("Network.loadingFailed", { requestId: "r1", errorText: "net::ERR_FAILED", canceled: false });
+  const kept = files.lost();
+  assert.deepEqual(kept.map((one) => [one.url, one.page]), [[head, head]]);
+  // A page asked at that address that moved on to one the browser could not
+  // open, as a run's later window opens the address its first landed on.
+  const failedMove = shots.watchFailedMoves(tab, long);
+  tell("Page.frameNavigated", { frame: { id: "main", loaderId: "E", url: "chrome-error://chromewebdata/", unreachableUrl: long } });
+  holds("the words for a page that moved on to an address the browser could not open", failedMove().message, { times: 2 });
+  holds("the reason a window gives for it", failedMove().reason);
+  holds("a page's note on a script the watch kept", shots.fileNotes(shots.lostFiles(tab, kept))[0]);
+  holds("a demo's note on a script the watch kept", demo.refusalNotes({ lost: shots.lostFiles(tab, kept) })[0], { times: 2 });
+  // The proxy's notes take the scheme, host and port of a request, here a
+  // host of 10,000 characters, which DNS cannot hold and a page can ask for.
+  holds("the proxy's note on a host", siteOf(`http://${"h".repeat(10_000)}:8080/x`).shown, { whole: `http://${"h".repeat(10_000)}:8080` });
+  // A step's label, and steps.json, for a steps file's visit.
+  holds("a visit's label", demo.what({ action: "visit", url: long }));
+  const [entry] = demo.stepEntries([{ n: 1, step: { action: "visit", url: long }, url: long, start: 0, end: 1 }], { fps: 30, toVideo: () => [0, 0] });
+  for (const key of ["label", "url", "page"]) holds(`steps.json's ${key}`, entry[key]);
+  // The reason a picked link's page gives, and a page that a redirect sent
+  // to a host of another site.
+  const link = `/pricing/${"p".repeat(8_000 - `${site}pricing/`.length)}`;
+  const { candidates } = await rankLinks([{ href: link, text: "", where: "header" }], [], { home: site });
+  assert.equal(candidates.length, 1);
+  holds("a picked link's reason", candidates[0].why, { whole: link });
+  const landed = `https://${host}/${"r".repeat(10_000 - host.length - 9)}`;
+  holds("a page redirected to another site", shots.rejectAtOnce({ asked: `${site}x`, nav: { status: 200, url: landed }, info: {} }, { sites: ["acme.example"], homeKey: "" }), { whole: host });
+  // A tour's first label, for a home page on that host, and a tour's link
+  // to a page in a step's words.
+  const left = timeLeft();
+  setTimeLimit(300_000);
+  try {
+    const recorder = { viewport: { width: 1600, height: 900 }, factor: 1, eval: async (expression) => (expression === SECTIONS ? { max: 900, tops: [] } : 0), locate: async () => null, scrollState: async () => ({ y: 0 }) };
+    const steps = [];
+    for await (const step of tourSteps(recorder, [{ url: landed, kind: "home" }])) steps.push(step);
+    holds("a tour's first label", steps[0].label, { whole: host });
+  } finally {
+    setTimeLimit(Math.max(0, left));
+  }
+  holds("a tour's link in a step's words", describe({ href: long }));
+  // --pwa-check: a screenshot named by its src, and a host not found, each
+  // with ... after what was cut.
+  const report = checkScreenshots([{ src: long, sizes: "1920x1080", type: "image/png", form_factor: "wide", label: "Home" }], [{ error: "answered 404" }]);
+  const line = report.problems.find((text) => text.includes("could not be loaded")) || "";
+  holds("--pwa-check's line on a screenshot", line, { mark: "..." });
+  holds("--pwa-check's cut", cutManifest(long), { mark: "..." });
+  holds("--pwa-check's host not found", reasonOf({ code: "ENOTFOUND", hostname: host }), { whole: host, mark: "..." });
+  // A page made ready that sends itself on to an address the browser could
+  // not open, at the last depth (see replacedAsReady() in record.js), as the
+  // stand-in of shots.test.js has it with a short address.
+  const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "esk-words-"));
+  try {
+    const ready = new Recorder({ gone: () => false }, { dir, base: site });
+    ready.tab = { send: async () => ({}) };
+    Object.assign(ready, { url: `${site}a`, replaced: 0 });
+    ready.readyAt = async () => {
+      setTimeout(() => {
+        ready.navAt = ready.navAt || Date.now();
+        ready.onDocument({ type: "Navigation", frame: { id: "main", url: "chrome-error://chromewebdata/", unreachableUrl: long, loaderId: "E1" } });
+      }, 40);
+      throw Object.assign(new Error("Not attached to an active page"), { answered: true });
+    };
+    let said = "";
+    await ready.ready(2).catch((err) => {
+      said = err.message;
+    });
+    holds("the words a demo stops in at an error page", said);
+    assert.equal(said, `${head} could not be opened.`);
+  } finally {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

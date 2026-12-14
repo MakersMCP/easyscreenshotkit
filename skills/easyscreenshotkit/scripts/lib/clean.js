@@ -3,10 +3,13 @@
 // What floats over a page and is not the page: cookie and consent banners,
 // chat bubbles, promo boxes, "back to top" buttons, modal backdrops. They
 // are hidden for the capture, never clicked: pressing "Accept" would give
-// consent on the user's behalf, and hiding gives the same picture.
+// consent on the user's behalf, and hiding gives the same picture. Every
+// script here runs in easyscreenshotkit's own world in the page, out of the
+// reach of the page's scripts (see OWN_WORLD in chrome.js).
 
 const { sleep } = require("./time");
-const { SIGN_IN } = require("./page");
+const { SIGN_IN, SNAPSHOT_MOST } = require("./page");
+const { evaluateOwn, callOwn, resolveOwn, OWN_MOST } = require("./chrome");
 
 // The consent and chat tools seen most, by the ids and classes that are
 // theirs alone. The rule below catches anything fixed to the screen; these
@@ -129,6 +132,17 @@ const HIDE_SELECTORS = `(function (selectors, signIn) {
   return { hidden: hidden, signs: signs, bad: bad, big: big };
 })`;
 
+// What HIDE_SELECTORS handed back, held here to what it gives in the page:
+// two counts, the selectors it was given that the browser could not read,
+// and a boolean. Those selectors go into the notes.
+function heldHidden(value, selectors) {
+  const read = value && typeof value === "object" ? value : {};
+  const count = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  const given = new Set(selectors);
+  const bad = Array.isArray(read.bad) ? read.bad.slice(0, selectors.length).filter((selector) => typeof selector === "string" && given.has(selector)) : [];
+  return { hidden: count(read.hidden), signs: count(read.signs), bad, big: read.big === true };
+}
+
 // Floating overlays repeat over the content in every capture. Hide every
 // position:fixed element except the page's own chrome: a short bar on the
 // top edge (navigation) and a tall, narrow bar on the left or right edge (an
@@ -145,9 +159,11 @@ function isPageChrome([x, y, width, height], viewportWidth, viewportHeight) {
 
 // A fixed layer with a negative z-index sits behind the page (a gradient or
 // a video under the content) and stays. Returns how many boxes it hid, and
-// how many of them showed a loading sign as they were hidden.
+// how many of them showed a loading sign as they were hidden. A page whose
+// snapshot is larger than SNAPSHOT_MOST (see page.js) has none of its fixed
+// boxes hidden here: the snapshot is not read, and the call fails.
 async function hideFixed(cdp, viewportWidth, viewportHeight) {
-  const snap = await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: ["position", "display", "z-index"] });
+  const snap = await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: ["position", "display", "z-index"] }, 30_000, { most: SNAPSHOT_MOST });
   const doc = (snap.documents || [])[0];
   if (!doc || !doc.layout) return { hidden: 0, signs: 0, big: false };
   const strings = snap.strings || [];
@@ -218,8 +234,10 @@ async function hideFixed(cdp, viewportWidth, viewportHeight) {
 const GROUP = "easyscreenshotkit-clean";
 async function signIn(cdp, nodeId) {
   try {
-    const { object } = await cdp.send("DOM.resolveNode", { nodeId, objectGroup: GROUP });
-    const { result } = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: `function () { return ${SIGN_IN}(this); }`, returnByValue: true });
+    const { object } = await resolveOwn(cdp, { nodeId, objectGroup: GROUP }, 5_000);
+    // With the check of the kit's world (see callOwn() in chrome.js): on a
+    // node an old id of that world resolved in another, it fails.
+    const { result } = await callOwn(cdp, { objectId: object.objectId, functionDeclaration: `function () { return ${SIGN_IN}(this); }`, returnByValue: true });
     return Boolean(result && result.value);
   } catch {
     return false;
@@ -258,18 +276,19 @@ const UNLOCK = `(function () {
 // boxes hidden showed a loading sign then.
 async function clean(cdp, { hide = [], viewport, auto = true }) {
   const selectors = [...(auto ? KNOWN : []), ...hide];
-  const { result } = await cdp
-    .send("Runtime.evaluate", { expression: `${HIDE_SELECTORS}(${JSON.stringify(selectors)}, ${SIGN_IN})`, returnByValue: true }, 10_000)
-    .catch(() => ({ result: {} }));
-  const known = (result && result.value) || { hidden: 0, signs: 0, bad: [], big: false };
+  // Its answer can name every selector it was given, each as long as the
+  // browser writes it, six bytes a character at most.
+  const most = Math.max(OWN_MOST, 6 * JSON.stringify(selectors).length + 4_096);
+  const { result } = await evaluateOwn(cdp, { expression: `${HIDE_SELECTORS}(${JSON.stringify(selectors)}, ${SIGN_IN})`, returnByValue: true }, 10_000, most).catch(() => ({ result: {} }));
+  const known = heldHidden(result && result.value, selectors);
   const fixed = auto ? await hideFixed(cdp, viewport.width, viewport.height).catch(() => ({ hidden: 0, signs: 0, big: false })) : { hidden: 0, signs: 0, big: false };
   let unlocked = 0;
   if (known.big || fixed.big) {
-    const answer = await cdp.send("Runtime.evaluate", { expression: UNLOCK, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
+    const answer = await evaluateOwn(cdp, { expression: UNLOCK, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
     unlocked = Number(answer.result && answer.result.value) || 0;
   }
   await sleep(300);
   return { hidden: known.hidden + fixed.hidden, signs: (known.signs || 0) + fixed.signs, unlocked: unlocked > 0, badSelectors: known.bad || [] };
 }
 
-module.exports = { KNOWN, isPageChrome, hideFixed, clean };
+module.exports = { KNOWN, isPageChrome, hideFixed, heldHidden, clean };

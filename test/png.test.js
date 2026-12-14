@@ -11,6 +11,7 @@ const path = require("node:path");
 const { joinScreens, tagPng, pngText, pngSize, pngFileIsWhole } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { screenTops, capturePage } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { readPng, pngOf } = require("./helpers");
 
 // A page 100 px tall whose every row has its own color, captured as
@@ -87,7 +88,9 @@ test("joining screens leaves the event loop free for a stop that comes meanwhile
 // moment after (Inspector.targetCrashed, which openTab() hears and fails
 // the tab with), where Chrome 155 says that first; the page was kept as
 // one cut short. A screenshot that fails so with no crash is the browser's
-// own failure, named in its words, and a page is cut there.
+// own failure, named in its words, and a page is cut there. The tab makes
+// the kit's own world, 7, for the page's scripts (see OWN_WORLD in
+// chrome.js), and fails a script sent to the page's own.
 test("a whole page whose tab crashed partway is lost, and one too busy to answer is cut", { timeout: 30_000 }, async () => {
   // unable: the screenshot answered "Unable to capture screenshot", by its
   // number, or none.
@@ -96,8 +99,10 @@ test("a whole page whose tab crashed partway is lost, and one too busy to answer
     const stand = {
       crashed: false,
       closed: () => (unable ? stand.crashed : dead && shots >= 1),
-      async send(method) {
+      async send(method, params = {}) {
         if (method === "Page.getLayoutMetrics") return { cssLayoutViewport: { clientWidth: 10, clientHeight: 20 }, cssVisualViewport: { pageY: 0, clientWidth: 10, clientHeight: 20 }, cssContentSize: { height: 50 } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+        if (method === "Runtime.evaluate" && params.contextId !== 7) throw new Error(`a script sent to the page's own world: ${String(params.expression).slice(0, 60)}`);
         if (method === "Page.captureScreenshot") {
           if (++shots === unable) {
             if (dead) setTimeout(() => (stand.crashed = true), 150);
@@ -114,12 +119,111 @@ test("a whole page whose tab crashed partway is lost, and one too busy to answer
   const busy = await capturePage(tab(false));
   assert.equal(busy.truncated, true);
   assert.equal(readPng(busy.png).height, 20);
+  assert.deepEqual(busy.cut, { why: "failed", words: "Page.captureScreenshot timed out" });
   await assert.rejects(capturePage(tab(true)), /timed out/);
   await assert.rejects(capturePage(tab(true, 2)), { message: CRASHED });
   const failed = await capturePage(tab(false, 2));
   assert.equal(failed.truncated, true);
   assert.equal(readPng(failed.png).height, 20);
+  assert.deepEqual(failed.cut, { why: "failed", words: "Unable to capture screenshot" });
   await assert.rejects(capturePage(tab(false, 1)), { message: "Unable to capture screenshot" });
+});
+
+// A whole page that was cut says why it stops where it does, for its note
+// (see captureNote() in shots.js): a later screen that failed, in that
+// failure's words (above); the run's time, which leaves no room for its
+// later screens once less than 25 s are left; or the limit, past which the
+// page goes on. One taken whole says nothing of it. A whole page cut for
+// time or at the limit was told only as cut, and a run's notes could not
+// say that a longer --timeout would have taken it whole.
+test("a whole page that was cut says why: the run's time or the limit", { timeout: 30_000 }, async () => {
+  const tab = (height) => {
+    let y = 0;
+    return {
+      closed: () => false,
+      async send(method, params = {}) {
+        if (method === "Page.getLayoutMetrics") return { cssLayoutViewport: { clientWidth: 10, clientHeight: 20 }, cssVisualViewport: { pageY: y, clientWidth: 10, clientHeight: 20 }, cssContentSize: { height } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+        if (method === "Runtime.evaluate" && params.contextId !== 7) throw new Error(`a script sent to the page's own world: ${String(params.expression).slice(0, 60)}`);
+        if (method === "Page.captureScreenshot") return { data: pngOf(10, 20, (x, row) => PAGE_COLOR(x, y + row)).toString("base64") };
+        const scroll = method === "Runtime.evaluate" && /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
+        if (scroll) y = Number(scroll[1]);
+        return { result: { value: 0 } };
+      },
+    };
+  };
+  const whole = await capturePage(tab(50));
+  assert.deepEqual([whole.truncated, whole.cut, readPng(whole.png).height], [false, null, 50]);
+  const limit = await capturePage(tab(50), { maxHeight: 30 });
+  assert.deepEqual([limit.truncated, limit.cut, readPng(limit.png).height], [true, { why: "limit" }, 30]);
+  setTimeLimit(20_000);
+  try {
+    const time = await capturePage(tab(50));
+    assert.deepEqual([time.truncated, time.cut, readPng(time.png).height], [true, { why: "time" }, 20]);
+    // Cut for time where the page also goes on past the limit: time is why
+    // it stops where it does.
+    const both = await capturePage(tab(50), { maxHeight: 30 });
+    assert.deepEqual([both.truncated, both.cut, readPng(both.png).height], [true, { why: "time" }, 20]);
+  } finally {
+    setTimeLimit(120_000);
+  }
+  // A later screen whose call got no answer in its time, as call() in
+  // chrome.js fails one: timedOut, and cut where the run's time made that
+  // time shorter than the call asked for. Cut so, the run's time is why the
+  // page stops there, which was told as the browser's failure, in its words,
+  // with no word of time. A call that had its whole time is the browser's.
+  const late = (cut) => {
+    const stand = tab(50);
+    const send = stand.send;
+    let shots = 0;
+    stand.send = async (method, params = {}) => {
+      if (method === "Page.captureScreenshot" && ++shots === 2) throw Object.assign(new Error("Page.captureScreenshot timed out"), { timedOut: true, cut });
+      return send.call(stand, method, params);
+    };
+    return stand;
+  };
+  const cutCall = await capturePage(late(true));
+  assert.deepEqual([cutCall.truncated, cutCall.cut, readPng(cutCall.png).height], [true, { why: "time" }, 20]);
+  const slowCall = await capturePage(late(false));
+  assert.deepEqual([slowCall.truncated, slowCall.cut, readPng(slowCall.png).height], [true, { why: "failed", words: "Page.captureScreenshot timed out" }, 20]);
+});
+
+// A whole page whose first screen's scripts met a world of the kit's that
+// had gone with its document ("Cannot find context with specified id"), or
+// reached another world, is taken whole: the kit asks for its world anew and
+// sends the script again (see evaluateOwn() in chrome.js). A page that went
+// back and forth between two sites ended 4 of 26 runs with those words, as
+// its first screen's scroll or setting aside met them. The tab answers the
+// first screen's scroll so twice, and its first setting aside from another
+// world (the tab's mark for elsewhere) once.
+test("a whole page whose first screen's scripts met a world that had gone, or another world, is taken whole", { timeout: 30_000 }, async () => {
+  let gone = 2;
+  let elsewhere = 1;
+  let y = 0;
+  const sent = [];
+  const stand = {
+    closed: () => false,
+    async send(method, params = {}) {
+      sent.push(method);
+      if (method === "Page.getLayoutMetrics") return { cssLayoutViewport: { clientWidth: 10, clientHeight: 20 }, cssVisualViewport: { pageY: y, clientWidth: 10, clientHeight: 20 }, cssContentSize: { height: 50 } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+      if (method === "Page.addScriptToEvaluateOnNewDocument") return { identifier: "2" };
+      if (method === "Page.removeScriptToEvaluateOnNewDocument") return {};
+      if (method === "Page.captureScreenshot") return { data: pngOf(10, 20, (x, y) => PAGE_COLOR(x, y)).toString("base64") };
+      if (method === "Runtime.evaluate") {
+        if (/window\.scrollTo\(\{ top: 0, left: 0/.test(params.expression) && gone > 0 && gone--) throw new Error("Cannot find context with specified id");
+        if (/fixedToo/.test(params.expression) && elsewhere > 0 && elsewhere--) return { result: { type: "string", value: `${stand.ownKey} elsewhere` } };
+        const scroll = /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
+        if (scroll) y = Number(scroll[1]);
+      }
+      return { result: { value: 0 } };
+    },
+  };
+  const whole = await capturePage(stand);
+  assert.equal(whole.truncated, false);
+  assert.equal(readPng(whole.png).height, 50);
+  assert.deepEqual([gone, elsewhere], [0, 0]);
+  assert.equal(sent.filter((method) => method === "Page.addScriptToEvaluateOnNewDocument").length, 1);
 });
 
 test("a PNG file is whole only when it starts and ends as a PNG does", () => {

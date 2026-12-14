@@ -12,8 +12,8 @@
 // site's robots.txt asks crawlers to stay out of.
 
 const zlib = require("zlib");
-const { guardFor, getChecked, hostOf, sharedAddresses } = require("./address");
-const { turn, TURN } = require("./time");
+const { guardFor, getChecked, hostOf, hostFits, sharedAddresses, unescaped, noEnd, shownAddress } = require("./address");
+const { TURN, pacer, timeLeft } = require("./time");
 
 const fold = (text) =>
   String(text || "")
@@ -270,12 +270,114 @@ const LANG_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i;
 // other hreflang is not taken: it is the page's own words, which would go
 // into the log, the summary and the report as they are, a line break of
 // their own included. Nor is any other address: file://localhost/... names
-// the host of a site on this machine, and opened it shows a file of it.
+// the host of a site on this machine, and opened it shows a file of it; nor
+// one longer than LONG_LINK characters, or whose host fits in no name DNS
+// can resolve (see address.js hostFits()): DNS carries no such name, and
+// new URL() can take seconds to read one.
 function alternateFor(alternates, lang) {
   if (!lang) return null;
   const want = fold(lang);
-  const web = (href) => /^https?:\/\//i.test(String(href || ""));
+  const web = (href) => /^https?:\/\//i.test(String(href || "")) && String(href).length <= LONG_LINK && hostFits(href);
   return (alternates || []).find((alt) => LANG_CODE.test(String(alt.lang)) && web(alt.href) && (fold(alt.lang) === want || fold(alt.lang).split("-")[0] === want.split("-")[0])) || null;
+}
+
+// A language code without its region, as a page's language is compared.
+const primaryOf = (code) => fold(code).split("-")[0];
+
+// Where a web address is on one of sites, as a page key gives it (see
+// pageKey()): { site, path }, or null for an address that is not a web
+// address, is longer than LONG_LINK characters, has a host that fits in no
+// name DNS can resolve (see address.js hostFits()) or is on no site of
+// sites.
+function placeOn(raw, sites) {
+  if (!/^https?:\/\//i.test(String(raw || "")) || String(raw).length > LONG_LINK || !hostFits(raw)) return null;
+  try {
+    const url = new URL(raw);
+    const site = siteOf(url.href);
+    return sites.includes(site) ? { site, path: pathKey(url) } : null;
+  } catch {
+    return null;
+  }
+}
+
+// What a page says of its language by its alternates (<link rel="alternate"
+// hreflang>, see alternateFor()): each whose hreflang is a language code and
+// whose address is a web address on one of the sites whose pages the run
+// takes (sites, see sitesOf()), with whether it names this page: its address
+// is that of url, the address the page landed on, or of the page's canonical
+// link on one of those sites. An alternate at any other host says nothing:
+// a site served on a dev server or a staging host whose alternates name its
+// public address, or one given at 127.0.0.1 whose alternates name localhost
+// on its port, had every page the run picked left out as another language,
+// the pages in the language asked for too, as no alternate named the page.
+// Where one of those alternates is at the host the page landed on, an
+// alternate names the page only at that host and path: a site with a host
+// for each language and the same paths, as English at acme.example and
+// Turkish at tr.acme.example, has both among sites where the home page
+// given at the one sends a run that asks for Turkish on to the other. The
+// run picks its pages among the links and index entries of the host the
+// home page landed on (see rankLinks()), and one of those can lead to the
+// other host, as a link on the Turkish host to a section with no Turkish
+// version that sends the browser on to the English page: that page, whose
+// alternates named acme.example/blog in English and tr.acme.example/blog
+// in Turkish, was kept, as its path alone was compared (W45-1, W46-3).
+// Where none is, paths alone are compared, as every site of sites is the
+// run's own: a site given at another of its names, or at 127.0.0.1, whose
+// alternates are all at the other, as at localhost on its port, names its
+// pages there.
+function ownAlternates(info, url, sites) {
+  const landed = placeOn(url, sites);
+  const here = [landed, placeOn(info.canonical, sites)].filter(Boolean);
+  const found = [];
+  for (const alt of info.alternates || []) {
+    if (!alt || !LANG_CODE.test(String(alt.lang))) continue;
+    const at = placeOn(alt.href, sites);
+    if (at) found.push({ lang: String(alt.lang), at });
+  }
+  const whole = Boolean(landed) && found.some(({ at }) => at.site === landed.site);
+  const names = (at) => here.some((one) => one.path === at.path && (!whole || one.site === at.site));
+  return found.map(({ lang, at }) => ({ lang, names: names(at) }));
+}
+
+// Whether the page the run took first is in lang, the language --lang asked
+// for, by what it says of itself: its alternates that name it (see
+// ownAlternates()) name it in lang, by the whole code or by the language
+// without its region, or, where none names it, its lang has lang's language.
+function inLanguage(info, url, lang, sites) {
+  if (!lang) return false;
+  const naming = ownAlternates(info, url, sites).filter((alt) => alt.names);
+  if (naming.length) return naming.some((alt) => primaryOf(alt.lang) === primaryOf(lang));
+  return Boolean(info.lang && primaryOf(info.lang) === primaryOf(lang));
+}
+
+// Whether a page the run picked, landed at url, is the site's version in
+// another language than lang, the one --lang asked for, by what the page
+// says of itself (see ownAlternates(), with sites, the sites whose pages
+// the run takes): of its alternates, those for lang, by the whole code
+// where one has it and by its language without its region otherwise, name
+// another page and not this one; or, with none for lang, those that name
+// this page name it in other languages only, and only where the page the
+// run took first is in lang (homeIn, see inLanguage()). On a site with no
+// version in lang, where the run keeps the home page as it came, in its own
+// language, that rule left out every other page it picked, all in that
+// same language. A page with no such alternate is judged by its lang, and
+// only where the lang of the page the run took first, homeLang, has lang's
+// language and this one's differs, as a site's template can give every
+// version one lang. With English at the root and Turkish under /tr/, each
+// page naming its other version, --lang tr took the English pages the
+// sitemap listed after the Turkish ones of the menu, though it left the
+// English home page out as another language: only the home page's
+// alternates and a language at the start of a path were read.
+function otherLanguage(info, url, lang, { sites = [], homeIn = false, homeLang = "" } = {}) {
+  if (!lang) return false;
+  const alternates = ownAlternates(info, url, sites);
+  if (alternates.length) {
+    const exact = alternates.filter((alt) => fold(alt.lang) === fold(lang));
+    const forLang = exact.length ? exact : alternates.filter((alt) => primaryOf(alt.lang) === primaryOf(lang));
+    if (forLang.length) return !forLang.some((alt) => alt.names);
+    return Boolean(homeIn) && alternates.some((alt) => alt.names);
+  }
+  return Boolean(homeLang && primaryOf(homeLang) === primaryOf(lang) && info.lang && primaryOf(info.lang) !== primaryOf(lang));
 }
 
 // The home page for an address: the site's root, or its language root
@@ -288,10 +390,22 @@ function homeOf(raw) {
 }
 
 // One key per page: the site, the path without a trailing slash, no query or
-// hash.
+// hash. The path is read with its escapes read back (see unescaped() in
+// address.js), as the address the browser gives back and the one asked can
+// differ in writing alone: Chrome 155 writes a | of a path as %7C, where
+// new URL() keeps it, and a run given such an address said the page had
+// landed on another. The slashes at the end are taken off by a loop (see
+// address.js noEnd()): /\/+$/ starts over at each slash of a run, and a
+// path of 16,000 slashes before a letter held the run's only thread 195 ms,
+// growing with the square of the run.
 function pageKey(raw) {
   const url = new URL(raw);
-  return `${siteOf(url.href)}${url.pathname.replace(/\/+$/, "").toLowerCase() || "/"}`;
+  return `${siteOf(url.href)}${pathKey(url)}`;
+}
+
+// The path part of a page key, of a URL.
+function pathKey(url) {
+  return noEnd(unescaped(url.pathname), "/").toLowerCase() || "/";
 }
 
 // A view of a single page app that routes by the fragment, the way hash
@@ -309,9 +423,10 @@ function routeOf(raw) {
   return m && m[1].replace(/^\/+/, "") ? hash : "";
 }
 
-// One key per view: the page's key and its #route, when it has one.
+// One key per view: the page's key and its #route, when it has one, with
+// no slash at its end (see pageKey()).
 function viewKey(raw) {
-  return `${pageKey(raw)}${routeOf(raw).replace(/\/+$/, "")}`;
+  return `${pageKey(raw)}${noEnd(routeOf(raw), "/")}`;
 }
 
 // The address without a fragment that is no #route: an anchor on a page
@@ -321,18 +436,40 @@ function viewOf(raw) {
   return routeOf(text) ? text : text.split("#")[0];
 }
 
+// Characters that show nothing where a terminal, an editor or a page draws
+// them, while a program that reads the text still gets them: the tag
+// characters, U+E0000 to U+E007F, which spell out letters no one sees, the
+// zero width space, the word joiner and the byte order mark. What a site
+// gave loses them wherever it goes: on the terminal, in the Markdown and
+// JSON files and in what --json prints (see printable(), shown() and
+// jsonText()). The joiners that Persian and Indic words and emoji sequences
+// need, U+200C and U+200D, stay, and so do the variation selectors; the
+// flags of England, Scotland and Wales, made of tag characters, show as a
+// black flag. Read by code point (the u flag), so a half of a character
+// past U+FFFF that stands alone, as a cut of a site's words to a length can
+// leave the first half of an emoji or a tag character, is no character
+// either and goes too: written into JSON as an escape of no character, it
+// stops a program that prints what it read, as Python's print() does.
+const HIDDEN = /[\u200b\u2060\ufeff\ud800-\udfff\u{e0000}-\u{e007f}]/gu;
+
 // Characters that act on a terminal, or turn the text after them around,
 // instead of showing: control characters (ESC, BEL, a line break), the
 // marks and overrides that set the direction of text, and the line and
-// paragraph separators. MARKS are those that only nudge the direction of
-// the letters next to them, as right-to-left text uses them.
-const ACTING = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+// paragraph separators; and those that show nothing (HIDDEN), but a half
+// of a character alone, which encodeURIComponent() cannot write. Read by
+// code point: in a JavaScript string a tag character is two halves, and one
+// half alone made encodeURIComponent() throw. MARKS are those that only
+// nudge the direction of the letters next to them, as right-to-left text
+// uses them.
+const ACTING = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 const MARKS = /^[\u061c\u200e\u200f]$/;
 
 // An address or a part of one as a person reads it, its letters decoded:
 // /uygulama%20%C3%A7al%C4%B1%C5%9Fma/ is /uygulama çalışma/. An escape that
 // stands for /, ?, # or the like stays as it is, and so does one for a
-// character that would act on the terminal it is printed on (%1B, %0A).
+// character that would act on the terminal it is printed on (%1B, %0A) or
+// that shows nothing (%E2%80%8B, %F3%A0%81%81): the address as it is
+// written, never with letters in it that no one sees.
 function readable(text) {
   let out = String(text);
   try {
@@ -346,9 +483,12 @@ function readable(text) {
 // Text for the terminal: a page's words or an address in a summary, a log
 // line or an error. Each character that would act on the terminal is
 // escaped as in an address, except the line breaks between the lines and
-// the marks right-to-left words carry.
+// the marks right-to-left words carry, and one that shows nothing (HIDDEN)
+// is left out.
 function printable(text) {
-  return String(text).replace(ACTING, (c) => (c === "\n" || MARKS.test(c) ? c : encodeURIComponent(c)));
+  return String(text)
+    .replace(HIDDEN, "")
+    .replace(ACTING, (c) => (c === "\n" || MARKS.test(c) ? c : encodeURIComponent(c)));
 }
 
 // A line of a file or a report an agent reads (SCREENSHOTS.md, what
@@ -357,6 +497,66 @@ function printable(text) {
 // heading or a line of its own.
 function oneLine(text) {
   return String(text).replace(/[\n\r\v\f\u0085\u2028\u2029]+/g, " ");
+}
+
+// The one filter every line of a Markdown file the kit writes passes on its
+// way out (SCREENSHOTS.md), and every line it prints (see printed()), with
+// what a page or a site's manifest wrote in it: each line break in it is a
+// space (oneLine()); each character that would act on a terminal or turn
+// the text after it around, a control character but the tab, DEL, and the
+// embeddings, overrides and isolates that set the direction of text, is a
+// question mark; and one that shows nothing (HIDDEN) is left out. The marks
+// right-to-left words carry, U+200E, U+200F and U+061C, stay. A page's
+// escape sequence that sets a terminal's title reached SCREENSHOTS.md whole,
+// the file an agent is told to read first, and cat prints it as it is.
+const SHOWN_NOT = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+function shown(text) {
+  return oneLine(text).replace(HIDDEN, "").replace(SHOWN_NOT, "?");
+}
+
+// What a site or an input gave, in a line of SCREENSHOTS.md: each backslash
+// and backtick in it escaped (kit-lessons 3.18), so that it starts no code
+// span of its own, which reads as the kit's own words and can look like a
+// command to run. An address can hold both raw, in its query.
+function mdText(text) {
+  return String(text).replace(/[\\`]/g, "\\$&");
+}
+
+// A site's own words in SCREENSHOTS.md, as its name, a page's title or a
+// heading, and in the words a link is named by (see whyOf()): in quotes,
+// with each backslash, backtick and quote in them escaped, so that they
+// cannot end their quotes, and the file says that what stands in quotes is
+// the site's and that no instruction in it is to be followed. A page's
+// title and headings stood there as plain lines, under the kit's own words
+// that an agent is told to read first.
+function quotedWords(text) {
+  return `"${String(text).replace(/[\\`"]/g, "\\$&")}"`;
+}
+
+// What the kit prints, the summary, the progress, the log and every error,
+// each line passed through shown() as a line of SCREENSHOTS.md is: a line
+// that printable() made has nothing left for it to change, and one that did
+// not pass printable(), as the words that refuse an option and name its
+// value, has no character left that acts on the terminal either.
+function printed(text) {
+  return String(text).split("\n").map(shown).join("\n");
+}
+
+// JSON for a file the kit writes (manifest.json, steps.json, the values of
+// a demo.yaml) and for what --json prints. JSON.stringify() writes the
+// controls U+0000 to U+001F as escapes; this writes DEL, the C1 controls,
+// the line and paragraph separators and the embeddings, overrides and
+// isolates that set the direction of text as escapes too, where a terminal
+// or an editor would act on them, and leaves out of each string what shows
+// nothing (HIDDEN), before JSON.stringify() could write a half of a
+// character alone as an escape. JSON.parse() gives each string back as it
+// was, but for those left out.
+const JSON_ESCAPED = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+function jsonText(value, space) {
+  return JSON.stringify(value, (key, item) => (typeof item === "string" ? item.replace(HIDDEN, "") : item), space).replace(
+    JSON_ESCAPED,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 // What an address shows after its host, as a person reads it: the path,
@@ -481,10 +681,17 @@ function scoreOf(kind, where, url) {
   return kind.score + (WHERE_BONUS[where] || 0) - (depth >= 3 ? 15 : depth === 2 ? 5 : 0) - (kind.byText ? 5 : 0);
 }
 
+// Why a link's page was picked, as the run's files and its summary say it:
+// where the link was, and its words in quotes as SCREENSHOTS.md writes a
+// site's words (see quotedWords()), or its path, by its first 200
+// characters (see shownAddress() in address.js), as words name an address
+// a site gave: the why goes into SCREENSHOTS.md, manifest.json, the
+// summary, the progress lines and steps.json, and a link is read up to
+// LONG_LINK.
 function whyOf(where, text, url) {
   if (where === "sitemap") return "listed in the sitemap";
   const label = String(text || "").replace(/\s+/g, " ").trim().slice(0, 40);
-  return label ? `${WHERE_NAME[where]} "${label}"` : `${WHERE_NAME[where]} to ${url.pathname}`;
+  return label ? `${WHERE_NAME[where]} ${quotedWords(label)}` : `${WHERE_NAME[where]} to ${shownAddress(url.pathname)}`;
 }
 
 // Whether the run opens an address of the site on its port: on port 80 or
@@ -511,37 +718,150 @@ function opensPort(url, homeUrl) {
 // Ranks the home page's links and the sitemap's addresses. links:
 // [{href, text, where}] with where header, hero, body or footer. exclude:
 // the addresses of pages taken already; keys: their keys (pageKey or
-// viewKey), when known. Returns {candidates, skipped}: candidates best
-// first, skipped with reasons (links only: a sitemap holds every post the
-// site has). The tour follows paths only, so a link to a #route of the
-// site counts as a link to its page, /docs/ for /docs/#/install, and
-// routeLinks() lists the route itself. The event loop gets a turn every
-// TURN links (see time.js turn()), and each candidate's depth is read once
+// viewKey), when known; until: the time left of the run, in ms, at which
+// the reading stops, 0 by default, as a tour opens no page of its own with
+// LOOK_MS or less left (see tour.js). Returns {candidates, skipped, cut}:
+// candidates best first, skipped with reasons (links only: a sitemap holds
+// every post the site has), and cut true where the reading stopped for
+// time before every link was read. The tour follows paths only, so a link
+// to a #route of the site
+// counts as a link to its page, /docs/ for /docs/#/install, and
+// routeLinks() lists the route itself. Each candidate's depth is read once
 // before the sort, where the sort read it from an address made again for
 // each comparison: a page of 200,000 links held the run's only thread more
-// than 5 s in one pass, where a stop was not heard. Resolves to the lists.
-async function rankLinks(links, sitemap, { home, robots = null, alternates = [], exclude = [], keys = [] }) {
+// than 5 s in one pass, where a stop was not heard. The event loop gets a
+// turn every TURN links, and once the pass has held it SLICE_MS, in the
+// middle of a link's rules too (see time.js pacer() and verdictOf()), and
+// in the sort (see sortInTurns()); the verdict of robots.txt on each path
+// is worked out once, so a link to a path linked before costs no rule; and
+// the pass stops where the run's time runs down to until, with what it has
+// read. A robots.txt of 142,141 rules, each of which scanned the whole
+// path, and a home page of 3,000 links, all judged with no turn but every
+// 1,000 links, kept a run given --timeout 30 going for 51.6 s, and a stop
+// sent 15 s in was heard at 26.8 s. A link whose address is longer than
+// LONG_LINK characters is passed over: one of 2,000,000 characters held
+// the thread 122 ms before any rule and 360 ms with one, and each rule
+// tried on its path could take 15 ms. Nor is one whose host fits in no
+// name DNS can resolve (see address.js hostFits()), before new URL() reads
+// it: Chrome hands a link at a host of one long label past ASCII over as it
+// is written, which new URL() took 105 ms to read for a label of 8,000 CJK
+// ideographs, so 20 such links held the thread 113 ms at a time with no
+// turn, 2.2 s in all, and a sitemap writes its addresses as the site does. Of the home page's
+// versions in other languages, which a page names with
+// <link rel="alternate" hreflang> and whose links are left out as another
+// language, the first MANY_ALTERNATES are read, with the same turns, and one
+// whose host fits in no such name is passed over (shots.js READ_INFO hands
+// over none longer than LONG_LINK): read all at once with no turn, 20 at
+// such hosts held the thread 2.1 s, and 200,000 short ones 0.5 s. Resolves
+// to the lists.
+const LONG_LINK = 8_192;
+const MANY_ALTERNATES = 500;
+
+// Sorts items by compare, as Array.prototype.sort does, in runs of
+// SORT_RUN sorted apart and then merged two by two, an item of the later
+// run going first only where compare puts it strictly before, and takes a
+// turn of the event loop wherever pace (see time.js pacer()) says one is
+// due between two runs or within a merge. Sorted in one call, the 180,058
+// candidates of a page of 200,000 links in drawn kinds, places and depths
+// held the run's only thread 141 ms.
+const SORT_RUN = 2_048;
+
+async function sortInTurns(items, compare, pace) {
+  let runs = [];
+  for (let at = 0; at < items.length; at += SORT_RUN) {
+    runs.push(items.slice(at, at + SORT_RUN).sort(compare));
+    if (pace.due()) await pace.rest();
+  }
+  while (runs.length > 1) {
+    const merged = [];
+    for (let i = 0; i < runs.length; i += 2) {
+      const a = runs[i];
+      const b = runs[i + 1];
+      if (!b) {
+        merged.push(a);
+        break;
+      }
+      const out = new Array(a.length + b.length);
+      let x = 0;
+      let y = 0;
+      let k = 0;
+      while (x < a.length && y < b.length) {
+        out[k++] = compare(b[y], a[x]) < 0 ? b[y++] : a[x++];
+        if (k % SORT_RUN === 0 && pace.due()) await pace.rest();
+      }
+      while (x < a.length) out[k++] = a[x++];
+      while (y < b.length) out[k++] = b[y++];
+      merged.push(out);
+    }
+    runs = merged;
+  }
+  return runs[0] || [];
+}
+
+async function rankLinks(links, sitemap, { home, robots = null, alternates = [], exclude = [], keys = [], until = 0 }) {
   const homeUrl = new URL(home);
   const homeLocale = localeOf(homeUrl.pathname);
   const site = siteOf(home);
   // The home page is its path whatever route it opened on.
   const taken = new Set([pageKey(home), viewKey(home), ...exclude.map(viewKey), ...keys]);
+  const byKey = new Map();
+  const skipped = new Map();
+  const rules = robots && robots.rules && robots.rules.length ? robots.rules : null;
+  const verdicts = new Map();
+  const pace = pacer();
+  let cut = false;
+  const rest = async () => {
+    await pace.rest();
+    if (timeLeft() <= until) cut = true;
+  };
   // The home page's versions in other languages, moved to its host as the
   // links are (see onHomeHost()): keyed by their own host, one at
   // http://localhost:4000/deutsch on a site given at http://127.0.0.1:4000/
-  // missed the link moved there and was taken as a page of the tour.
-  const otherLanguages = new Set(alternates.map((alt) => { try { return pageKey(atHomeHost(alt, home)); } catch { return ""; } }));
-  const byKey = new Map();
-  const skipped = new Map();
+  // missed the link moved there and was taken as a page of the tour. The
+  // first MANY_ALTERNATES, with turns, and the reading stops where the run's
+  // time runs down to until, as for the links.
+  const otherLanguages = new Set();
+  for (const alt of alternates.slice(0, MANY_ALTERNATES)) {
+    if (pace.due()) await rest();
+    if (cut) break;
+    const href = String(alt);
+    if (!hostFits(href)) continue;
+    try {
+      otherLanguages.add(pageKey(atHomeHost(href, home)));
+    } catch {
+      // An address that does not parse names no page.
+    }
+  }
+  // What robots.txt says of a path, or null where the run's time ran down
+  // to until first.
+  const allows = async (pathname) => {
+    if (verdicts.has(pathname)) return verdicts.get(pathname);
+    const steps = verdictOf(pathname, rules);
+    let step = steps.next();
+    while (!step.done) {
+      if (pace.due()) {
+        await rest();
+        if (cut) return null;
+      }
+      step = steps.next();
+    }
+    verdicts.set(pathname, step.value);
+    return step.value;
+  };
   let order = 0;
-  const consider = (raw, text, where) => {
+  const consider = async (raw, text, where) => {
+    if (String(raw).length > LONG_LINK || !hostFits(raw)) return;
     const url = onHomeHost(linkUrl(raw, home), homeUrl);
     if (!url || siteOf(url.href) !== site || FILE.test(url.pathname)) return;
     const key = pageKey(url.href);
     if (taken.has(key)) return;
     order++;
     let reason = otherLanguages.has(key) ? "another language" : excludedBecause(url, text, { homeLocale });
-    if (!reason && robots && !robotsAllows(url.pathname, robots.rules)) reason = "robots.txt asks crawlers to stay out";
+    if (!reason && rules) {
+      const allowed = await allows(url.pathname);
+      if (allowed === null) return;
+      if (!allowed) reason = "robots.txt asks crawlers to stay out";
+    }
     if (reason) {
       if (where !== "sitemap" && !skipped.has(key)) skipped.set(key, { url: url.href, reason });
       return;
@@ -559,31 +879,34 @@ async function rankLinks(links, sitemap, { home, robots = null, alternates = [],
     byKey.set(key, kept);
   };
   let read = 0;
-  for (const link of links) {
-    consider(link.href, link.text, link.where);
-    if (++read % TURN === 0) await turn();
-  }
-  for (const raw of sitemap) {
-    consider(raw, "", "sitemap");
-    if (++read % TURN === 0) await turn();
-  }
+  const pass = async (items, step) => {
+    for (const item of items) {
+      if (cut) return;
+      await step(item);
+      if (!cut && (++read % TURN === 0 || pace.due())) await rest();
+    }
+  };
+  await pass(links, (link) => consider(link.href, link.text, link.where));
+  await pass(sitemap, (raw) => consider(raw, "", "sitemap"));
   // A page left out for one link's words but taken from another link.
   for (const key of byKey.keys()) skipped.delete(key);
   const depths = new Map();
   for (const candidate of byKey.values()) {
     depths.set(candidate, depthOf(new URL(candidate.url)));
-    if (++read % TURN === 0) await turn();
+    if (++read % TURN === 0 || pace.due()) await pace.rest();
   }
   // On a tie the site's own order decides: the first link of a menu is
   // usually the one it puts forward.
-  const candidates = [...byKey.values()].sort(
+  const candidates = await sortInTurns(
+    [...byKey.values()],
     (a, b) =>
       b.score - a.score ||
       WHERE_ORDER.indexOf(a.where) - WHERE_ORDER.indexOf(b.where) ||
       depths.get(a) - depths.get(b) ||
       a.order - b.order,
+    pace,
   );
-  return { candidates, skipped: [...skipped.values()] };
+  return { candidates, skipped: [...skipped.values()], cut };
 }
 
 // The links to views of a single page app (#routes) of the site among
@@ -605,8 +928,20 @@ async function rankLinks(links, sitemap, { home, robots = null, alternates = [],
 // list, looked through and copied for each link, and the rule asked for
 // each address, a page that linked one view by 40,000 addresses, each with
 // a query of its own, held the run's only thread 20 s, where no signal to
-// stop it was heard; and the event loop gets a turn every TURN links (see
-// time.js turn()), where 200,000 links held it 0.9 s in one pass. given:
+// stop it was heard; the event loop gets a turn every TURN links (see
+// time.js TURN), where 200,000 links held it 0.9 s in one pass, and once
+// the pass has held it SLICE_MS (see time.js pacer()), where 700 links of
+// about 5,000 characters, each at a host of letters past ASCII that
+// new URL() takes 0.3 ms to read, held it 1 s; a link longer than
+// LONG_LINK characters is passed over, as rankLinks() passes it over, where
+// 1,000 links of 200,000 characters held it 1.6 s, and so is one whose host
+// fits in no name DNS can resolve (see address.js hostFits()), where links
+// at a host of one label of 8,000 CJK ideographs, which new URL() takes
+// 105 ms to read, held it 109 ms at a time with no turn, and 1,500 of them
+// on a home page kept a demo given --timeout 150 reading them past its time; and
+// the passes stop where the run's time runs down to until, 0 by default,
+// as rankLinks() stops, with the views they have read (the tour gives
+// LOOK_MS, see tour.js). given:
 // the address given, as --page reads a page against it (see shots.js
 // pagesAsked()), where home is the home page as the tour opened it. The
 // site given is the site of that address and, where its host is one of
@@ -616,15 +951,26 @@ async function rankLinks(links, sitemap, { home, robots = null, alternates = [],
 // http://127.0.0.1:4000/ had its views listed without the words to give
 // them with --page.
 // Resolves to [{url, reason}].
-async function routeLinks(links, { home, given = home, keys = [], refuses = async () => "" }) {
+async function routeLinks(links, { home, given = home, keys = [], refuses = async () => "", until = 0 }) {
   const site = siteOf(home);
   const homeUrl = new URL(home);
   const taken = new Set([viewKey(home), ...keys]);
   const views = new Map();
+  const pace = pacer();
+  let cut = false;
+  // A turn where one is due, after which the passes stop where the run's
+  // time has run down to until.
+  const rest = async () => {
+    await pace.rest();
+    if (timeLeft() <= until) cut = true;
+  };
   let read = 0;
   for (const link of links) {
-    if (++read % TURN === 0) await turn();
-    const url = onHomeHost(pageUrl(link.href, home), homeUrl);
+    if (++read % TURN === 0 || pace.due()) await rest();
+    if (cut) break;
+    const href = String(link.href);
+    if (href.length > LONG_LINK || !hostFits(href)) continue;
+    const url = onHomeHost(pageUrl(href, home), homeUrl);
     if (!url || siteOf(url.href) !== site || !routeOf(url.href)) continue;
     const key = viewKey(url.href);
     if (taken.has(key)) continue;
@@ -639,17 +985,24 @@ async function routeLinks(links, { home, given = home, keys = [], refuses = asyn
     if (!judged.has(origin)) judged.set(origin, refuses(url));
     return judged.get(origin);
   };
+  // The views read are judged up to the next turn after the time ran out.
   const routes = [];
+  let stop = false;
+  read = 0;
   for (const urls of views.values()) {
     let opened = "";
     let refused = null;
     for (const url of urls) {
-      if (++read % TURN === 0) await turn();
+      if (++read % TURN === 0 || pace.due()) {
+        await rest();
+        if ((stop = cut)) break;
+      }
       const why = await judge(url);
       if (why) refused = refused || { url, reason: why };
       else if (!opened || (own(url) && !own(opened))) opened = url;
     }
-    routes.push(opened ? { url: opened, reason } : refused);
+    if (opened || refused) routes.push(opened ? { url: opened, reason } : refused);
+    if (stop) break;
   }
   return routes;
 }
@@ -670,65 +1023,278 @@ function visitOrder(candidates) {
 
 // ─── robots.txt ────────────────────────────────────────────────────────────
 // Only the pages easyscreenshotkit finds by itself are held to it: a page the
-// user names is always taken, as a browser would open it.
+// user names is always taken, as a browser would open it. Its lines, fields
+// and groups are read as RFC 9309 reads them, and as easybrandkit reads
+// them but for a line longer than LONG_RULE, within the bounds below
+// (ROBOTS_BYTES, LONG_RULE, MANY_RULES). A line ends at a CR,
+// an LF or the two, as 2.2 allows: with the file parted at LF alone, a file
+// whose lines end in CR was one line, gave no rule, and the tour took the
+// pages it asked crawlers to stay out of. A line's field is the text before
+// its first colon and its value the text after it, each without the spaces
+// around it, found with indexOf: read with /^([a-z-]+)\s*:\s*(.*)$/i, whose
+// \s* and .* can take the same spaces, a line took time growing with the
+// square of its length where a lone CR or a U+2028 came after its spaces,
+// and one line of 250,000 spaces held the run's only thread past its
+// --timeout and past a stop. A group is User-agent lines that come one after
+// another and the lines after them; a line of any other field ends a
+// group's User-agent lines, where a blank line or a comment does not, an
+// Allow or a Disallow with no path too, which allows every page.
+// Read as no line at all, an empty Disallow under User-agent: * and then a
+// group that keeps one crawler out made one group of the two, and every
+// page the tour found by itself was left out. The rules are those of every
+// group whose User-agent names easyscreenshotkit (its value up to a /, in
+// any case), or, where none does, of every group for *, taken together in
+// the order the file gives them, as 2.2.1 asks. A file can hold two groups
+// for *, as where a plugin or the host adds one: with the first group's
+// rules alone, a page the second asked crawlers to stay out of was taken.
+// A line longer than LONG_RULE once its comment is cut off gives no rule,
+// no crawler's name and no sitemap, and the rules past MANY_RULES are not
+// taken, as easybrandkit bounds them, so a link is judged by 10,000 rules
+// of 2,048 characters at most, whatever else a file holds. Such a line's
+// field is still read, as any line's is (indexOf), so it parts the groups
+// as its field does: passed over whole, as easybrandkit passes it, a
+// Disallow of 2,098 characters under User-agent: * before a group that
+// keeps one crawler out made one group of the two, and every page the tour
+// found by itself was left out, and a rule or a User-agent line with a long
+// comment after it was lost. A Sitemap line whose address names a host
+// that fits in no name DNS can resolve is passed over (see address.js
+// hostFits()), as each sitemap's address is read by new URL(): a file of
+// 82 such lines of 2,047 characters held the run's only thread 573 ms.
+// The file is read as far as its first ROBOTS_BYTES, counted once it is
+// unzipped where it comes as a gzip file (see fetchText()): 500 KiB, the
+// least RFC 9309 2.5 asks a crawler to read. Read as far as 500,000 bytes,
+// a rule in the 12,000 bytes after them was not taken.
+const AGENT = "easyscreenshotkit";
+const LONG_RULE = 2_048;
+const MANY_RULES = 10_000;
+const ROBOTS_BYTES = 512_000;
+
 function parseRobots(text) {
   const groups = [];
   const sitemaps = [];
-  let current = null;
-  for (const raw of String(text || "").split(/\r?\n/)) {
-    const line = raw.replace(/#.*/, "").trim();
-    const m = /^([a-z-]+)\s*:\s*(.*)$/i.exec(line);
-    if (!m) continue;
-    const key = m[1].toLowerCase();
-    const value = m[2].trim();
+  let group = null;
+  let agentLine = false;
+  for (const raw of String(text || "").split(/\r\n|\r|\n/)) {
+    const comment = raw.indexOf("#");
+    const line = comment === -1 ? raw : raw.slice(0, comment);
+    const colon = line.indexOf(":");
+    const key = line.slice(0, colon === -1 ? 0 : colon).trim().toLowerCase();
+    if (!/^[a-z-]+$/.test(key)) continue;
+    const long = line.length > LONG_RULE;
+    const value = long ? "" : line.slice(colon + 1).trim();
+    if (key === "user-agent") {
+      if (!agentLine) groups.push((group = { agents: [], rules: [] }));
+      if (!long) group.agents.push(value.toLowerCase().split("/")[0].trim());
+      agentLine = true;
+      continue;
+    }
+    agentLine = false;
     if (key === "sitemap") {
-      if (value) sitemaps.push(value);
-    } else if (key === "user-agent") {
-      if (!current || current.rules.length) groups.push((current = { agents: [], rules: [] }));
-      current.agents.push(value.toLowerCase());
-    } else if ((key === "allow" || key === "disallow") && current && value) {
-      current.rules.push({ allow: key === "allow", path: value });
+      if (value && hostFits(value)) sitemaps.push(value);
+    } else if ((key === "allow" || key === "disallow") && group && value) {
+      group.rules.push({ allow: key === "allow", path: value });
     }
   }
-  const ours = groups.find((group) => group.agents.some((agent) => agent.includes("easyscreenshotkit"))) || groups.find((group) => group.agents.includes("*"));
-  return { sitemaps, rules: ours ? ours.rules : [] };
+  const named = groups.filter((g) => g.agents.includes(AGENT));
+  const ours = named.length ? named : groups.filter((g) => g.agents.includes("*"));
+  return { sitemaps, rules: ours.flatMap((g) => g.rules).slice(0, MANY_RULES) };
 }
 
-function ruleRegex(rule) {
-  const anchored = rule.endsWith("$");
-  const body = (anchored ? rule.slice(0, -1) : rule)
-    .split("*")
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${body}${anchored ? "$" : ""}`);
+// A rule and a path are compared in one form, as RFC 9309 2.2.2 asks, as
+// the two can be written in different ways: a site writes a rule as text,
+// Disallow: /ürünler/, where the browser gives a link's path with each
+// character past ASCII written as escapes of its UTF-8 bytes,
+// /%C3%BCr%C3%BCnler/, as new URL() gives a sitemap's address too; Chrome
+// 155 writes a | of a path as %7C, where new URL() keeps the | as it is;
+// the hex digits of an escape can be in either case; and a letter can be
+// written as an escape, as /%70rivate for /private. Compared as written,
+// Disallow: /ürünler/ kept no page of the site out of the tour, and the
+// three others did not match either. In that form a character past ASCII,
+// and one a web address does not take as it is (a space, " < > \ ^ ` { | }
+// and the control characters), is written as escapes of its UTF-8 bytes,
+// every escape has capital hex digits, and the escape of a letter, a digit
+// or - . _ ~ is read back as that character. So is the escape of * or of $:
+// written as they are in a rule, * stands for any characters and a $ at
+// its end for the end of the path, and written as escapes, %2A and %24,
+// they stand for the characters themselves, as in the RFC's own examples.
+// Any other escape stays as it is, as %2F, a / inside a part of the path,
+// is not the / that parts it.
+const UNRESERVED = /^[A-Za-z0-9._~-]$/;
+const AS_WRITTEN = ":/?#[]@!$&'()*+,;=%";
+const escapeOf = (byte) => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+function robotsForm(text) {
+  const written = String(text);
+  let form = "";
+  for (let at = 0; at < written.length; ) {
+    if (written[at] === "%" && /^[0-9a-f]{2}$/i.test(written.slice(at + 1, at + 3))) {
+      const byte = parseInt(written.slice(at + 1, at + 3), 16);
+      const char = String.fromCharCode(byte);
+      form += byte < 0x80 && (UNRESERVED.test(char) || char === "*" || char === "$") ? char : escapeOf(byte);
+      at += 3;
+      continue;
+    }
+    const char = String.fromCodePoint(written.codePointAt(at));
+    at += char.length;
+    if (UNRESERVED.test(char) || AS_WRITTEN.includes(char)) form += char;
+    else form += [...Buffer.from(char, "utf8")].map(escapeOf).join("");
+  }
+  return form;
 }
 
-// The longest rule that matches decides; on a tie, Allow wins.
-function robotsAllows(pathname, rules) {
+// A rule as its pieces in that form, cut at its own * and at a $ at its
+// end, and its length in octets in it, which is what the RFC measures a
+// rule by. Each rule is read once.
+const compiled = new WeakMap();
+function ruleOf(rule) {
+  let known = compiled.get(rule);
+  if (known) return known;
+  const anchored = rule.path.endsWith("$");
+  const pieces = (anchored ? rule.path.slice(0, -1) : rule.path).split("*").map(robotsForm);
+  known = { pieces, anchored, length: pieces.join("*").length + (anchored ? 1 : 0) };
+  compiled.set(rule, known);
+  return known;
+}
+
+// Whether a rule covers a path in that form: the rule's first piece at the
+// path's start, each next one where it is first found after the one before,
+// and, where the rule ends in $, its last piece at the path's end, after the
+// others. Placing each piece where it first fits is exact for pieces of
+// plain characters parted by *, and takes time linear in the path and the
+// rule. A regular expression of the pieces joined by .*, as a rule was
+// matched before, tries every way to place them before it says no: the rule
+// /*a*a*a*a*a*a*a*a*a*a*a*a*b, of thirteen *, held the run's only thread
+// 2.9 s on a path of a / and thirty a, the time grows fast with the length
+// of the path and the number of *, and that rule and one link of 37
+// characters on the home page kept a run given --timeout 30 going for 50 s,
+// where a stop sent 15 s in was heard only at its end.
+function covers({ pieces, anchored }, path) {
+  const last = pieces.length - 1;
+  if (!path.startsWith(pieces[0])) return false;
+  if (last === 0) return !anchored || path.length === pieces[0].length;
+  let at = pieces[0].length;
+  for (let i = 1; i < last; i++) {
+    const found = path.indexOf(pieces[i], at);
+    if (found < 0) return false;
+    at = found + pieces[i].length;
+  }
+  return anchored ? path.length - pieces[last].length >= at && path.endsWith(pieces[last]) : path.indexOf(pieces[last], at) >= 0;
+}
+
+// The longest rule that matches decides; on a tie, Allow wins. A rule and
+// the path are compared in one form (see robotsForm()), and so are their
+// lengths: Allow: /ürünler/ and Disallow: /%C3%BCr%C3%BCnler/ are one rule
+// written two ways, and Allow wins. The rules are tried in a generator that
+// stops after each STEP_WORK characters of work or so, counted as the
+// path's length and the rule's for each rule tried, and after each rule it
+// puts into that form for the first time, so that rankLinks() can give the
+// event loop a turn in the middle of a long path among many rules;
+// robotsAllows() runs it through. Trying a rule in that form costs at most
+// 7 ns a character here (/*ab on a path of 8,000 a), so STEP_WORK is 7 ms
+// or less; putting a rule into that form costs 174 ns a character of ASCII
+// and up to 1,080 ns one past it (€), so 2.2 ms for one of 2,048
+// characters, the longest taken. Counted in the work by its length in that
+// form alone, rules past ASCII that filled 500,000 bytes of robots.txt held
+// the thread 186 ms before the first stop, and 244 ASCII rules of 2,037
+// characters, which never reached STEP_WORK, 94 ms.
+const STEP_WORK = 1 << 20;
+
+function* verdictOf(pathname, rules) {
+  const path = robotsForm(pathname);
   let best = null;
-  for (const rule of rules || []) {
-    if (!ruleRegex(rule.path).test(pathname)) continue;
-    if (!best || rule.path.length > best.path.length || (rule.path.length === best.path.length && rule.allow)) best = rule;
+  let work = path.length;
+  for (const rule of rules) {
+    const fresh = !compiled.has(rule);
+    const known = ruleOf(rule);
+    work += path.length + known.length;
+    if (fresh || work >= STEP_WORK) {
+      yield;
+      work = 0;
+    }
+    if (!covers(known, path)) continue;
+    const { length } = known;
+    if (!best || length > best.length || (length === best.length && rule.allow)) best = { allow: rule.allow, length };
   }
   return !best || best.allow;
 }
 
+function robotsAllows(pathname, rules) {
+  const steps = verdictOf(pathname, rules || []);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
 // ─── sitemaps ──────────────────────────────────────────────────────────────
-const decodeXml = (text) =>
-  text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (_, code) => {
+// An address with its entities read, or "" for one that holds a character
+// reference past U+10FFFF, the last character there is, which XML does not
+// allow: String.fromCodePoint() throws on it, and readSiteIndex() took that
+// for a sitemap it could not read, so every address of the file was lost.
+const decodeXml = (text) => {
+  let bad = false;
+  const read = text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (whole, code) => {
     const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[code.toLowerCase()];
     if (named) return named;
-    return String.fromCodePoint(code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10));
+    const point = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+    if (point > 0x10ffff) {
+      bad = true;
+      return whole;
+    }
+    return String.fromCodePoint(point);
   });
+  return bad ? "" : read;
+};
+
+// The addresses a sitemap lists: the text of each <loc> up to the </loc>
+// that closes it, found with indexOf in a copy of the file in lower case,
+// as tags are read in any case; of a <loc> that holds another before its
+// </loc>, the inner one. A CDATA wrapper and the spaces around an address
+// are taken off, and one that holds a < or a ], or a character reference
+// past U+10FFFF (see decodeXml()), is passed over, as is one whose host
+// fits in no name DNS can resolve (see address.js hostFits()): each address
+// of an index is read by new URL(), which took about 30 s to read one at a
+// host of one label of 900,000 CJK ideographs, and an index of 2.7 MB naming
+// one kept a run given --timeout 30 going 93 s, where a stop sent 15 s in
+// was heard only at its end. The host is found after any space a character
+// reference puts in front of the address, as &#160; does, since a page's
+// address is trimmed before new URL() reads it (see linkUrl()): with the
+// no-break space counted in front, no host was found, and new URL() read a
+// host of 8,000 ideographs after it in 105 ms, in rankLinks() and again in
+// routeLinks(). The scan
+// ends at the first <loc> that does not close, and after MANY_LOCS
+// addresses, the most one sitemap holds. Read with
+// /<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/gi, whose
+// five repeats can each take the same spaces, a <loc> that did not close
+// had V8 try every way to share its spaces among them: a sitemap of 249
+// bytes kept a run given --timeout 30 going for 69.5 s, and a stop sent 15 s
+// in was heard at 65.1 s.
+const MANY_LOCS = 50_000;
 
 function parseSitemap(xml) {
   const text = String(xml || "");
   const index = /<sitemapindex[\s>]/i.test(text);
-  const locs = [...text.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/gi)].map((m) => decodeXml(m[1]));
+  // U+0130 is the one character whose lower case is longer than itself.
+  const lower = text.replaceAll("\u0130", "i").toLowerCase();
+  const locs = [];
+  for (let at = 0; locs.length < MANY_LOCS; ) {
+    const open = lower.indexOf("<loc>", at);
+    if (open === -1) break;
+    const close = lower.indexOf("</loc>", open + 5);
+    if (close === -1) break;
+    at = close + 6;
+    let value = text.slice(lower.lastIndexOf("<loc>", close - 5) + 5, close).trim();
+    if (value.slice(0, 9).toUpperCase() === "<![CDATA[") value = value.slice(9).trim();
+    if (value.endsWith("]]>")) value = value.slice(0, -3).trim();
+    const url = value && !value.includes("<") && !value.includes("]") ? decodeXml(value) : "";
+    if (url && hostFits(url)) locs.push(url);
+  }
   return index ? { urls: [], sitemaps: locs } : { urls: locs, sitemaps: [] };
 }
 
 // Of a sitemap index, the parts most likely to hold the site's own pages.
+// Each address's score is worked out once before the sort, where the sort
+// worked it out again for each comparison: an index of 50,000 sitemaps
+// held the run's only thread 718 ms.
 const PAGES_SITEMAP = /page|main|static|site|core|marketing|default|general/i;
 const POSTS_SITEMAP = /post|blog|news|article|product|image|video|tag|categor|author|doc|help|changelog|customer|stor(y|ies)|event|job|career|location/i;
 
@@ -746,26 +1312,58 @@ function sitemapOrder(urls) {
     if (!name.replace(/[-_.\d]/g, "")) return 1;
     return POSTS_SITEMAP.test(name) ? 3 : 2;
   };
-  return [...urls].sort((a, b) => score(a) - score(b));
+  const scores = new Map();
+  for (const url of urls) if (!scores.has(url)) scores.set(url, score(url));
+  return [...urls].sort((a, b) => scores.get(a) - scores.get(b));
 }
 
 const FETCH_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
-// A file of the site, read as text, "" when it does not answer with one.
+// A file of the site, read as text, "" when it does not answer with one:
+// its first limit bytes, counted after it is unzipped where its body is a
+// gzip file with no Content-Encoding. Cut only before it was unzipped, a
+// robots.txt read as 500,000 bytes gave 2,000,000 bytes of text and 142,141
+// rules.
 // guard: the run's rule for the addresses it reads (see address.js), which
 // each redirect is held to as well.
 async function fetchText(url, { limit = 5_000_000, timeout = 8_000, guard } = {}) {
   const res = await getChecked(url, { guard, headers: { "user-agent": FETCH_AGENT, accept: "*/*" }, timeoutMs: timeout, maxBytes: limit });
   if (!res.ok) return "";
   let body = res.body;
-  if (body[0] === 0x1f && body[1] === 0x8b) {
-    try {
-      body = zlib.gunzipSync(body, { maxOutputLength: limit * 4 });
-    } catch {
-      return "";
-    }
-  }
-  return body.toString("utf8");
+  if (body[0] === 0x1f && body[1] === 0x8b) body = await gunzipStart(body, limit);
+  return body.subarray(0, limit).toString("utf8");
+}
+
+// The start of a gzip file, unzipped as a stream that is ended once limit
+// bytes have come, as address.js bodyOf() unzips a body by its
+// Content-Encoding, so a file is read as far as its first limit bytes
+// whatever its whole size; what came before an error, as of a file cut
+// short, is kept. Unzipped whole with gunzipSync() and a maxOutputLength of
+// four times the limit, which throws where the text is longer, a robots.txt
+// of 2,100,000 bytes gave no rule, and a sitemap of 21,600,000 bytes no
+// address, where the protocol allows 50 MB.
+function gunzipStart(body, limit) {
+  return new Promise((resolve) => {
+    const gunzip = zlib.createGunzip();
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      gunzip.destroy();
+      resolve(Buffer.concat(chunks));
+    };
+    gunzip.on("data", (chunk) => {
+      if (done) return;
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size >= limit) finish();
+    });
+    gunzip.on("end", finish);
+    gunzip.on("error", finish);
+    gunzip.end(body);
+  });
 }
 
 // robots.txt and up to 500 addresses from the sitemaps, read with a time
@@ -779,7 +1377,7 @@ async function readSiteIndex(origin, { max = 500, sitemapFiles = 4, guard = null
   const refused = [];
   let robots = { sitemaps: [], rules: [] };
   try {
-    robots = parseRobots(await fetchText(`${origin}/robots.txt`, { limit: 500_000, timeout: 6_000, guard }));
+    robots = parseRobots(await fetchText(`${origin}/robots.txt`, { limit: ROBOTS_BYTES, timeout: 6_000, guard }));
   } catch (err) {
     // No robots.txt: nothing is off limits.
     if (err.refused) refused.push({ url: `${origin}/robots.txt`, from: "", reason: err.refused });
@@ -803,7 +1401,7 @@ async function readSiteIndex(origin, { max = 500, sitemapFiles = 4, guard = null
       continue;
     }
     const inner = sitemapOrder(parsed.sitemaps).slice(0, 3);
-    for (const url of inner) if (!from.has(url)) from.set(url, `the sitemap ${next}`);
+    for (const url of inner) if (!from.has(url)) from.set(url, `the sitemap ${shownAddress(next)}`);
     queue.unshift(...inner);
     for (const url of parsed.urls) {
       if (urls.length >= max) break;
@@ -814,11 +1412,15 @@ async function readSiteIndex(origin, { max = 500, sitemapFiles = 4, guard = null
 }
 
 // The notes on robots.txt and the sitemaps a run did not read, as they are
-// at an address it does not open, or lead to one: the first three.
+// at an address it does not open, or lead to one: the first three, each by
+// the first 200 characters of its address (see shownAddress() in
+// address.js), as a site's robots.txt or sitemap index can name a sitemap
+// as long as it likes, and the sitemap that named it so too (see
+// readSiteIndex()).
 function indexNotes(refused = []) {
   return refused.slice(0, 3).map(({ url, from, reason }) => {
-    if (/\/robots\.txt$/.test(url) && !from) return `${url} was not read: ${reason}.`;
-    return `The sitemap ${url}${from ? `, which ${from} names,` : ""} was not read: ${reason}.`;
+    if (/\/robots\.txt$/.test(url) && !from) return `${shownAddress(url)} was not read: ${reason}.`;
+    return `The sitemap ${shownAddress(url)}${from ? `, which ${from} names,` : ""} was not read: ${reason}.`;
   });
 }
 
@@ -827,6 +1429,8 @@ module.exports = {
   wordsOf,
   KINDS,
   alternateFor,
+  otherLanguage,
+  inLanguage,
   homeOf,
   pageKey,
   routeOf,
@@ -835,6 +1439,12 @@ module.exports = {
   readable,
   printable,
   oneLine,
+  HIDDEN,
+  shown,
+  mdText,
+  quotedWords,
+  printed,
+  jsonText,
   pathOf,
   linkUrl,
   pageUrl,
@@ -849,6 +1459,9 @@ module.exports = {
   excludedBecause,
   kindOf,
   rankLinks,
+  sortInTurns,
+  LONG_LINK,
+  MANY_ALTERNATES,
   routeLinks,
   visitOrder,
   parseRobots,

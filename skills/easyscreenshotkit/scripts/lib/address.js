@@ -34,19 +34,21 @@
 // which lead back into its network: those are refused wherever they come
 // from, the address given included (see hostRefusals()).
 //
-// The rule holds for every request of the run's browser, which goes
-// through the run's own proxy (see proxy.js): the documents it loads for
-// the run's pages, judged first over the DevTools protocol for the words
-// they are named with (see guardBrowser() in chrome.js), and whatever else
-// the browser asks for, a page's pictures, styles, scripts and data, a
-// WebSocket, a service worker's fetches and the requests the browser makes
-// for itself. It holds too for the files the kit reads itself.
+// The rule holds for every request of the run's browser, which goes through
+// the run's own proxy (see proxy.js), but those for update.googleapis.com,
+// which end inside the browser (see UPDATER_HOST): the documents it loads for
+// the run's pages, judged first over the DevTools protocol for the words they
+// are named with (see guardBrowser() in chrome.js), and whatever else the
+// browser asks for, a page's pictures, styles, scripts and data, a WebSocket,
+// a service worker's fetches and the requests the browser makes for itself.
+// It holds too for the files the kit reads itself.
 //
-// A host name is judged by every address it resolves to here, looked up
-// once in a run (see addressesOf()), and a connection the browser's proxy
-// or the kit itself makes (a sitemap, a manifest, a screenshot's file) goes
-// to one of those addresses, never to a second answer of the DNS (see
-// lookupFor()). The browser asks the DNS for nothing: left to its own
+// A host name is judged by every address it resolves to here, as the run
+// looks it up, keeping the answers of its last RECORDS_MOST names (see
+// addressesOf()), and a connection the browser's proxy or the kit itself
+// makes (a sitemap, a manifest, a screenshot's file) goes to one of the
+// addresses the rule judged, never to an answer of the DNS it did not judge
+// (see lookupFor()). The browser asks the DNS for nothing: left to its own
 // lookup, a DNS server of the site's that answered the run with a public
 // address and the browser with 127.0.0.1 had the browser show the
 // machine's own page on port 80, as the address given, a frame or after a
@@ -57,6 +59,7 @@
 // networks, one under .local or of one label, is not looked up at all (see
 // networkName()).
 
+const crypto = require("crypto");
 const dns = require("dns");
 const fs = require("fs");
 const net = require("net");
@@ -67,11 +70,72 @@ const util = require("util");
 const zlib = require("zlib");
 const { TLDS } = require("./tlds");
 
+// The most records of one kind the run keeps: the names its lookup keeps
+// the answers of (see addressesOf()), what its proxy did not pass on (see
+// startProxy() in proxy.js), and each host and port, each address a page
+// tried to open and each download a tab or a demo keeps for its notes (see
+// keepUnreached() and keptOnce() in chrome.js), and the failures of the
+// documents a tab's page moved on to (see watchFailedMoves() in shots.js).
+// Past it the oldest goes, or, for a page's notes, the rest is counted as
+// "at least". A record is read as the browser tells of a request's failure,
+// a few ms after the proxy made it, or as a page's notes are written.
+const RECORDS_MOST = 10_000;
+
+// The most of an address a site gave that the kit's words, its notes and
+// steps.json name: as much as the notes print of an address they list.
+const ADDRESS_SHOWN = 200;
+
+// The first ADDRESS_SHOWN characters of an address a site gave, a copy of
+// its own, as a part cut from a string keeps the whole string in V8: what a
+// run's or a demo's words, a page's notes and steps.json name it by, as the
+// notes of a page's refusals name it. The whole address is kept only where
+// it is compared, and a digest of it (see digestOf()) where it is kept to be
+// compared later. Named whole, a refused address of 1,000,000 characters
+// that a page moved on to made the last line of the run that opened it as
+// long, cut inside the address as the process ended, and a page left out
+// over it wrote lines of 2,000,000 bytes in SCREENSHOTS.md and
+// manifest.json (Chrome 155). A tour's step names a page by the place of
+// such an address read back to its letters (see readable() in pick.js),
+// cut so too: the cut leaves no half of a character past U+FFFF, as an
+// emoji is.
+function shownAddress(raw) {
+  const text = String(raw == null ? "" : raw);
+  if (text.length <= ADDRESS_SHOWN) return text;
+  const code = text.charCodeAt(ADDRESS_SHOWN - 1);
+  return structuredClone(text.slice(0, code >= 0xd800 && code <= 0xdbff ? ADDRESS_SHOWN - 1 : ADDRESS_SHOWN));
+}
+
+// A digest of a whole address, which a record that keeps less of it, or
+// none, knows it by.
+const digestOf = (url) => crypto.createHash("sha256").update(String(url)).digest("base64");
+
 // What an address that is not opened is, as said after "it is".
 const NOT_WEB = "not a web address";
 const NOT_PUBLIC = "not on the public internet";
 const NOT_GIVEN = "not on the public internet, and not on the host and port given";
 const UNRESOLVED = "on a host whose name could not be looked up";
+// The host Chrome's updater reports to by itself. No switch, feature or
+// preference was found that stops the report Chrome 158 sends as it closes
+// and five minutes after its start, so the run's browser sends this one
+// host past its proxy, where its own lookup finds no name and every request
+// for the host ends inside the browser (see the launch arguments in
+// chrome.js), Chrome 155's check for newer components as it starts too.
+// The kit so opens nothing there, its own reads of a sitemap, robots.txt
+// or a manifest included, and says so in its own words: the browser's,
+// net::ERR_NAME_NOT_RESOLVED, would say that a name the DNS knows has none.
+// The rule says it of the address given, before the browser starts, of a
+// page that leads there and of every request on the host the proxy is
+// asked for, on any port, and asks no lookup for it.
+// The name with dots at its end is the same host to the DNS (see
+// lookupKey()) and another to the browser: Chrome 155 sent
+// update.googleapis.com. and update.googleapis.com.. to its proxy, so the
+// rule takes every dot off the end before it compares. What a page loads
+// from the host fails in the browser, as any request of a page that fails
+// does, and a style sheet, script, font or data of the page's own there is
+// named in its notes in the kit's words (see lostFile() in shots.js).
+const UPDATER_HOST = "update.googleapis.com";
+const KEPT_OUT = "on a host easyscreenshotkit opens nothing on, as Chrome's own reports go there";
+const keptOut = (url) => lookupKey(url.hostname) === UPDATER_HOST;
 // An address on another port than 80 and 443, away from the address given:
 // given, whether the run has an address given, as --pwa-check of a
 // manifest file has none.
@@ -682,17 +746,42 @@ function sharedAddresses(one, other) {
 // by the answer for cdn.evil.example., and its request went to a second
 // answer of the DNS, for cdn.evil.example, which a site's DNS server gave
 // as 127.0.0.1. With one dot taken off, such a host was a name of its own
-// in the run's answers, asked of the DNS a second time.
-const lookupKey = (hostname) => String(hostname || "").replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+// in the run's answers, asked of the DNS a second time. The dots are taken
+// off by noEnd().
+const lookupKey = (hostname) => noEnd(String(hostname || "").replace(/^\[|\]$/g, ""), ".");
+
+// The text without the run of one character at its end, found by a loop.
+// A pattern for it, as /\.+$/, starts over at each character of a run, so
+// a run in the middle of the text costs the square of its length: new URL()
+// takes a host of 40,000 dots between two letters, and /\.+$/ held the
+// run's only thread 1.2 s on it, where a sitemap index can name such a host
+// in a sitemap's address.
+function noEnd(text, char) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === char) end--;
+  return text.slice(0, end);
+}
 
 // What a host name resolves to here: {list} of {address, family}, or
-// {error}. Each name is asked once in a run, for LOOKUP_MS at most from when
-// its lookup starts. The system's lookup (dns.lookup) runs on libuv's
+// {error}. A name is asked for LOOKUP_MS at most from when its lookup
+// starts, and its answer is kept: the run keeps the answers of the last
+// RECORDS_MOST names it was asked, a name asked again counting as asked
+// then, and lets the oldest go, so a name asked again past them is looked
+// up anew, and every connection for it is judged by that answer as by any
+// (see lookupFor() in guardFor()). The name of an address a run was given
+// is never let go (see keepName()): how the run takes that host, its own
+// network's or a name whose answers mix, was judged by its first answer
+// (see guardFor()). Kept for the whole run, each name a page's requests
+// gave the run's proxy stayed with its answer, about 1.2 KB a name, after
+// the page and its browser were gone: a demo whose page fetched distinct
+// names 32 at once held 595.5 MB of them after 300 s (Chrome 155). The
+// system's lookup (dns.lookup) runs on libuv's
 // threads, at most half of them at once, UV_THREADPOOL_SIZE, 4 unless it is
 // set, and the run's proxy looks up the name of every request the browser
-// makes: a name whose DNS gives no answer holds a thread for as long as the
-// system waits, 10 s with glibc's own settings, so with the 4 threads Node
-// starts with, two such names on a page held every name asked after them
+// makes but one for update.googleapis.com, which ends inside the browser (see
+// UPDATER_HOST): a name whose DNS gives no answer holds a thread for as long
+// as the system waits, 10 s with glibc's own settings, so with the 4 threads
+// Node starts with, two such names on a page held every name asked after them
 // past its 10 s, counted from when it was asked, and the requests for those
 // were refused as names that could not be looked up, where 0.1.3's browser
 // looked them up itself, side by side. So the run asks no more names at
@@ -703,9 +792,15 @@ const lookupKey = (hostname) => String(hostname || "").replace(/^\[|\]$/g, "").r
 // busy till then. stopLookups(): the run is over, so a name still waiting
 // for its turn is not asked, and fails as a name that gave no answer: the
 // run's process ended only once the system had been asked each of them,
-// in turn, and had given up on them.
+// in turn, and had given up on them. A name longer than LONG_NAME, which
+// the DNS cannot carry (Node.js 22's lookup gave EINVAL at once for one of
+// 308 characters, ENOTFOUND for one of 254), is asked each time and not
+// kept: kept, each such name a page's requests gave the run's proxy stayed
+// whole in the run, a host as long as a request's head allows (see
+// HEADERS_MAX in proxy.js).
 const LOOKUP_MS = 10_000;
 const answers = new Map();
+const keptNames = new Set();
 const waiting = [];
 let looking = 0;
 let stopped = false;
@@ -731,17 +826,30 @@ function nextLookups() {
 }
 
 function addressesOf(host) {
-  if (!answers.has(host)) {
-    answers.set(
-      host,
-      new Promise((resolve) => {
-        if (stopped) return resolve(noAnswer(host));
-        waiting.push({ host, resolve });
-        nextLookups();
-      }),
-    );
+  const ask = () =>
+    new Promise((resolve) => {
+      if (stopped) return resolve(noAnswer(host));
+      waiting.push({ host, resolve });
+      nextLookups();
+    });
+  if (host.length > LONG_NAME) return ask();
+  const answer = answers.get(host) || ask();
+  answers.delete(host);
+  answers.set(host, answer);
+  if (answers.size > RECORDS_MOST) {
+    for (const name of answers.keys()) {
+      if (keptNames.has(name)) continue;
+      answers.delete(name);
+      break;
+    }
   }
-  return answers.get(host);
+  return answer;
+}
+
+// The name of an address a run was given, as addressesOf() keeps it (see
+// lookupKey()), kept with its answer for as long as the process runs.
+function keepName(host) {
+  keptNames.add(host);
 }
 
 function stopLookups() {
@@ -754,10 +862,11 @@ function stopLookups() {
 // name for this machine, or a name every address of which is), "mixed" for
 // a name that answers both with such an address and with one on the
 // public internet, "unknown" for a name that could not be looked up here,
-// "" for one on the public internet. A failed lookup is kept as unknown for
-// the run, never as public. A mixed name is refused wherever it is, as an
-// inside one is away from the address given, and given as the address it
-// stops the run (see guardFor()): taken for the user's own, as one of its
+// "" for one on the public internet. A failed lookup counts as unknown,
+// never as public, while its answer is kept (see addressesOf()). A mixed
+// name is refused wherever it is, as an inside one is away from the
+// address given, and given as the address it stops the run (see
+// guardFor()): taken for the user's own, as one of its
 // answers was, its every answer was opened, so a site whose name answered
 // with its public address and with 127.0.0.1, which served its first page
 // and then refused new connections, had its page's fetch() of its own
@@ -866,6 +975,343 @@ function triedOverHttps(hostname) {
 // and opensPort).
 const hostOf = (url) => url.hostname.replace(/\.$/, "");
 
+// The most a name DNS can resolve holds: 253 characters written out, with
+// no dot at its end, and 63 in a label (RFC 1035 2.3.4).
+const LONG_NAME = 253;
+const LONG_LABEL = 63;
+const WEB_SCHEMES = new Set(["http", "https", "ws", "wss", "ftp", "file"]);
+// A character of a host is written in 12 characters at most, as the escapes
+// of its four UTF-8 bytes, so a host that fits is written in this many.
+const LONG_WRITTEN = (LONG_NAME + 1) * 12;
+// The most characters a label past ASCII holds, or a label written xn--
+// stands for, and such labels together, in a host new URL() reads in a
+// moment (see plainHost()).
+const SLOW_LABEL = 1_000;
+const SLOW_LABELS = 2_000;
+// The most characters a host in ASCII alone that holds a label written xn--
+// is written in, for new URL() to read it in a moment: as many as the xn--
+// form new URL() writes of a host kept as written can take (see
+// plainHost()). new URL() writes each label of a host, its escapes read, as
+// one label: a label in ASCII in as many characters or fewer, one it maps
+// into ASCII alone in at most four a character (U+2167 as viii and U+3389 as
+// kcal take the most of all the characters it takes, Node.js 22.22), and one
+// past ASCII as xn--, a hyphen and at most nine characters for each
+// character the label stands for, as a label that stands for at most
+// SLOW_LABEL characters writes each of its numbers below 2^31, which
+// Punycode writes in nine digits at most (RFC 3492). So new URL() writes a
+// host written in at most LONG_WRITTEN characters, whose labels written
+// xn-- then stand for at most SLOW_LABELS characters together, in at most
+// five characters for each it was written in and nine for each those labels
+// stand for. Of the hosts tried, it wrote the longest in 13,680 (1,519
+// labels of one Hangul syllable), and it read a host of this many in ASCII
+// with a label written xn-- in 0.05 ms.
+const LONG_XN = 5 * LONG_WRITTEN + 9 * SLOW_LABELS;
+
+// The host of an address as the URL parser finds it before it turns it
+// into ASCII, or null for an address with no host of its own to read so:
+// with tabs and line breaks left out, and the spaces and control characters
+// before the address and after it, after the scheme of a web address and
+// the slashes after it, or after the two slashes that start an address with
+// no scheme, up to a /, \, ?, # or the end, or past a /, \ or ? that a [
+// holds (see below), and after the last @ and before a : outside [ ] but in
+// a file: address, which has no user part or port, and a host only after
+// exactly two slashes (see below).
+// At the start it also leaves out what String.prototype.trim() takes off,
+// a no-break space, U+FEFF, U+3000, U+2028 and the other spaces and line
+// ends past ASCII, since the kit trims a link and a sitemap's address so
+// before new URL() reads them (see pick.js linkUrl() and pageUrl()). A
+// sitemap's <loc>&#160;https://...</loc> is such an address once its
+// character references are read. With the no-break space counted in front,
+// no host was found here, and new URL() took about 105 ms to read the host
+// of one label of 8,000 CJK ideographs after it, in rankLinks() and again in
+// routeLinks(). An address read as it is, in which new URL() finds no host
+// after such a character, is then passed over where that host does not fit.
+// At the end such characters are counted: one more can only pass an address
+// over.
+function writtenHost(raw) {
+  let text = String(raw);
+  if (/[\t\n\r]/.test(text)) text = text.replace(/[\t\n\r]/g, "");
+  const slash = (at) => {
+    const code = text.charCodeAt(at);
+    return code === 0x2f || code === 0x5c;
+  };
+  let at = 0;
+  while (at < text.length && blank(text.charCodeAt(at))) at++;
+  let scheme = "";
+  const letter = (code) => (code | 0x20) >= 0x61 && (code | 0x20) <= 0x7a;
+  const schemeChar = (code) => letter(code) || (code >= 0x30 && code <= 0x39) || code === 0x2b || code === 0x2d || code === 0x2e;
+  if (letter(text.charCodeAt(at))) {
+    let end = at + 1;
+    while (schemeChar(text.charCodeAt(end))) end++;
+    if (text.charCodeAt(end) === 0x3a) {
+      scheme = text.slice(at, end).toLowerCase();
+      at = end + 1;
+    }
+  }
+  if (scheme ? !WEB_SCHEMES.has(scheme) : !(slash(at) && slash(at + 1))) return null;
+  // A file: address has a host only after exactly two slashes or
+  // backslashes: with fewer, or with a third, the parser reads no host, and
+  // what follows is a path, which it reads in a moment however long (1 ms
+  // for 30,000 CJK ideographs after file:///, Node.js 22.22). Read as a
+  // host, the folder of file:/// then 64 such characters had a steps file's
+  // visit refused with words about a host the address does not have.
+  if (scheme === "file") {
+    if (!slash(at) || !slash(at + 1) || slash(at + 2)) return null;
+    at += 2;
+  } else while (slash(at)) at++;
+  HOST_END.lastIndex = at;
+  let end = HOST_END.test(text) ? HOST_END.lastIndex - 1 : text.length;
+  if (end === text.length) while (end > at && text.charCodeAt(end - 1) <= 0x20) end--;
+  // A file: address has no user part and no port: its host runs to its end.
+  if (scheme === "file") return text.slice(at, end);
+  const user = text.lastIndexOf("@", end - 1);
+  if (user >= at) at = user + 1;
+  // Node.js's URL parser reads a /, \ or ? that a [ of the host holds, up to
+  // the next ], as a part of the host, and refuses such a host only once it
+  // has read it so: https://a[/ then 100,000 CJK ideographs then ]/ took it
+  // 3.2 s, as a label of that length does, where the host was found here as
+  // a[ and fit (Node.js 22.22). So where a [ comes before the host ends, the
+  // host runs on past such characters to the first one that no [ holds, a #
+  // or the end. The user part stays parted at the last @ before the first /,
+  // \, ? or #, as the parser parts it: with an @ among the ideographs, the
+  // parser took as long. A host longer than LONG_WRITTEN does not fit, so the
+  // [ is looked for, and the host followed past it, no further than that.
+  if (end - at <= LONG_WRITTEN) {
+    let open = at;
+    while (open < end && text.charCodeAt(open) !== 0x5b) open++;
+    if (open < end) {
+      let held = false;
+      let i = open;
+      for (; i < text.length && i <= at + LONG_WRITTEN; i++) {
+        const code = text.charCodeAt(i);
+        if (code === 0x5b) held = true;
+        else if (code === 0x5d) held = false;
+        else if (code === 0x23 || (!held && (code === 0x2f || code === 0x5c || code === 0x3f))) break;
+      }
+      end = i;
+      if (end === text.length) while (end > at && text.charCodeAt(end - 1) <= 0x20) end--;
+    }
+  }
+  // A host longer than LONG_WRITTEN does not fit, whatever follows it, and
+  // one longer than LONG_XN is looked at whole by NOT_PLAIN, its port with
+  // it (see plainHost()), so the : before a port is looked for no further
+  // than LONG_XN.
+  let inside = false;
+  for (let i = at; i < end && i <= at + LONG_XN; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x5b) inside = true;
+    else if (code === 0x5d) inside = false;
+    else if (code === 0x3a && !inside) return text.slice(at, i);
+  }
+  return text.slice(at, end);
+}
+const HOST_END = /[/\\?#]/g;
+// A character left out before an address: a space or a control character
+// of ASCII, which new URL() leaves out, or a space or a line end past ASCII,
+// which String.prototype.trim() takes off (Unicode's spaces, U+2028, U+2029
+// and U+FEFF).
+const blank = (code) =>
+  code <= 0x20 || code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff;
+
+// Whether an address a site wrote, as a link, a sitemap, robots.txt or a
+// manifest gives it, or a steps file's visit (see normalizeStep() in
+// steps.js), names a host that fits in a name DNS can resolve: at most
+// LONG_NAME characters, not counting one dot at its end, and no label
+// longer than LONG_LABEL. new URL() turns a label past ASCII into its ASCII
+// form in time that grows with the label's length times the number of
+// different characters in it, and takes that time for a host it then
+// refuses too: 102 ms for a label of 8,000 different CJK ideographs, 6.7 s
+// for 200,000, and a sitemap index of one such address kept a run given
+// --timeout 30 going 93 s, where a stop was heard only at its end. DNS
+// carries no such name. The kit's browser opened one under localhost, which
+// the kit takes for this machine without asking DNS (Chrome 155, a label of
+// 70 letters); such a name a site wrote is held to the same bounds, and a
+// steps file's visit to one is refused only where new URL() would read its
+// host slowly (see plainHost()). A label written past
+// ASCII is longer still once it is written as xn--, so a name DNS can carry
+// is not passed over by this, but for one written with characters that
+// IDNA leaves out or joins, as a soft hyphen or a letter and its accent
+// written as two, which are counted as written. The host is read as
+// writtenHost() finds it, each run of escapes read as the UTF-8 it stands
+// for (encodeURI() writes a host past ASCII so), parted into labels at a
+// dot and at the three stops IDNA reads as dots (U+3002, U+FF0E and
+// U+FF61), and counted in characters; one written in more than LONG_WRITTEN
+// characters is passed over before that, as reading the escapes and
+// counting the characters of a host of 5,000,000 characters took up to
+// 387 ms. An address with no host of its own (a path), or whose scheme is
+// no web scheme, whose host new URL() reads as written, fits. Linear in the
+// address, as a sitemap can write an address of megabytes.
+function hostFits(raw) {
+  let host = writtenHost(raw);
+  if (host === null) return true;
+  if (host.length > LONG_WRITTEN) return false;
+  host = escapesRead(host);
+  let name = 0;
+  let label = 0;
+  let dot = false;
+  for (const char of host) {
+    dot = char === "." || char === "\u3002" || char === "\uff0e" || char === "\uff61";
+    label = dot ? 0 : label + 1;
+    name++;
+    if (label > LONG_LABEL) return false;
+  }
+  return name - (dot ? 1 : 0) <= LONG_NAME;
+}
+
+// A host with each run of escapes read as the UTF-8 it stands for, once, as
+// the URL parser reads it: %2578 is %78, no x.
+function escapesRead(host) {
+  if (!host.includes("%")) return host;
+  return host.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ""), "hex").toString("utf8"));
+}
+
+// Whether new URL() reads the host of an address in a moment, a few ms at
+// most: the host as writtenHost() finds it holds no [; once its escapes are
+// read (see escapesRead()), each label in it past ASCII holds at most
+// SLOW_LABEL characters, each label written xn-- in any letter case stands
+// for at most SLOW_LABEL (see standsFor()), and such labels come to at most
+// SLOW_LABELS together; and the host is written in at most LONG_WRITTEN
+// characters where it holds a label past ASCII, and in at most LONG_XN
+// where it holds one written xn--. A label in ASCII alone counts only toward
+// those last bounds. new URL() turns a label past ASCII into its ASCII form
+// in time that grows with the label's length times the number of different
+// characters in it, puts the marks of a label in their order in time that
+// grows with the square of their number, and reads a label written xn--
+// back in time that grows with the square of the characters it stands for,
+// where it reads a host in ASCII alone in a moment, however long, and the
+// rest of a host that holds a label past ASCII at about 40 ns a character.
+// On Node.js 22.22, in CPU time a read: a label of 1,000 different CJK
+// ideographs 1.6 ms and two of them 3.3 ms, against 154 ms for 10,000; a
+// letter and 999 marks out of order 0.45 ms, against 4.5 s for 99,999; a
+// label written xn-- that stands for a letter and 999 marks of 18 classes,
+// falling, 0.9 ms, against 3.5 ms for one that stands for 2,000 such, and
+// the xn-- forms of 340 and of 1,000 different ideographs 0.02 and 0.06 ms;
+// 3,036 letters and one U+00FC 0.05 ms, against 115 ms for 3,000,000
+// letters and one U+00FC, where a label of 1,000,000 letters alone took 1
+// ms. A label written xn-- is held to the bounds of the label it stands
+// for, so the xn-- form new URL() writes of a host kept as written is kept
+// too (see LONG_XN), but where new URL() maps labels to more characters
+// than those bounds, one alone or together, as it maps U+3316 to six and
+// U+3389 to four: three labels of 120 U+3316 are 720 characters each and
+// 2,160 together once mapped (see SLOW_LABELS). A [ makes
+// no plain host: the parser reads a host on past a /, \ or ? that a [
+// holds, where writtenHost() follows it no further than LONG_WRITTEN
+// characters, so the host found there can be in ASCII where the one the
+// parser reads is not:
+// https://a[/ then 4,000 letters, 30,000 ideographs and ]/ took it 1.1 s.
+// No host with a [ that does not fit is one new URL() takes. A steps file's
+// visit is refused where its host neither fits nor is plain (see
+// normalizeStep() in steps.js): the kit opens a name under localhost with a
+// label longer than 63 without asking DNS (see localName()), and the
+// demo.yaml of a tour of one visits it as new URL() writes it, a label past
+// ASCII in its xn-- form. An address with no host of its own to find (see
+// writtenHost()) is plain. Linear in the address: a host written in more
+// than LONG_XN characters is looked at by NOT_PLAIN alone, and no escape of
+// it is read.
+function plainHost(raw) {
+  let host = writtenHost(raw);
+  if (host === null) return true;
+  if (host.length > LONG_XN) return !NOT_PLAIN.test(host);
+  if (host.includes("[")) return false;
+  if (host.length > LONG_WRITTEN && PAST_ASCII.test(host)) return false;
+  host = escapesRead(host);
+  let together = 0;
+  for (const label of host.split(STOPS)) {
+    let length;
+    if (/[^\x00-\x7f]/.test(label)) length = [...label].length;
+    else if (/^xn--/i.test(label)) length = standsFor(label);
+    else continue;
+    together += length;
+    if (length > SLOW_LABEL || together > SLOW_LABELS) return false;
+  }
+  return true;
+}
+// A dot and the three stops IDNA reads as dots (U+3002, U+FF0E and U+FF61).
+const STOPS = /[.\u3002\uff0e\uff61]/;
+// A character past ASCII or an escape of a byte past ASCII, which a host
+// written in more than LONG_WRITTEN characters holds in no label new URL()
+// reads in a moment (see plainHost()).
+const PAST_ASCII = /[^\x00-\x7f]|%[89a-f][0-9a-f]/i;
+// What makes a host written in more than LONG_XN characters no plain one: a
+// character past ASCII or an escape of a byte past ASCII, a [, or xn-- at
+// the start of a label, each of its characters and the dot before it
+// written as itself or as an escape (%2E, %78 or %58, %6E or %4E, %2D).
+const NOT_PLAIN = /[^\x00-\x7f]|%[89a-f][0-9a-f]|\[|(?:^|\.|%2e)(?:x|%[57]8)(?:n|%[46]e)(?:-|%2d)(?:-|%2d)/i;
+
+// The characters a label written xn-- stands for, as new URL() reads it
+// back: those before its last hyphen, and one for each number its digits
+// after that hyphen write (RFC 3492 6.2, its numbers held below 2^31),
+// counted in one pass that builds no label. A label that is no Punycode, as
+// one with a character that is no digit of it or a number of 2^31 or more,
+// counts by its length, which is never less than what a label stands for.
+function standsFor(label) {
+  const code = label.slice(4);
+  const last = code.lastIndexOf("-");
+  let count = Math.max(last, 0);
+  let at = last > 0 ? last + 1 : 0;
+  let n = 0x80;
+  let i = 0;
+  let bias = 72;
+  while (at < code.length) {
+    const old = i;
+    let w = 1;
+    for (let k = 36; ; k += 36) {
+      if (at >= code.length) return label.length;
+      const digit = punycodeDigit(code.charCodeAt(at++));
+      if (digit < 0 || digit > Math.floor((PUNYCODE_MOST - i) / w)) return label.length;
+      i += digit * w;
+      const t = k <= bias ? 1 : k >= bias + 26 ? 26 : k - bias;
+      if (digit < t) break;
+      if (w > Math.floor(PUNYCODE_MOST / (36 - t))) return label.length;
+      w *= 36 - t;
+    }
+    bias = punycodeBias(i - old, count + 1, old === 0);
+    if (Math.floor(i / (count + 1)) > PUNYCODE_MOST - n) return label.length;
+    n += Math.floor(i / (count + 1));
+    i = (i % (count + 1)) + 1;
+    count++;
+  }
+  return count;
+}
+// The largest number a label written xn-- holds (RFC 3492 6.4).
+const PUNYCODE_MOST = 0x7fffffff;
+// What a character of a label written xn-- stands for as a digit: a to z
+// and A to Z for 0 to 25, 0 to 9 for 26 to 35, and -1 for any other.
+const punycodeDigit = (code) =>
+  code >= 0x30 && code <= 0x39 ? code - 22 : code >= 0x41 && code <= 0x5a ? code - 0x41 : code >= 0x61 && code <= 0x7a ? code - 0x61 : -1;
+// The bias of RFC 3492 6.1 after a number, which says where the digits of
+// the next one end.
+function punycodeBias(delta, points, first) {
+  delta = first ? Math.floor(delta / 700) : Math.floor(delta / 2);
+  delta += Math.floor(delta / points);
+  let k = 0;
+  for (; delta > 455; k += 36) delta = Math.floor(delta / 35);
+  return k + Math.floor((36 * delta) / (delta + 38));
+}
+
+// An address, or a part of one, with each escape that stands for a
+// character read back as that character, as decodeURI() reads it, so an
+// address the browser gives and the address asked are written alike where
+// they differ in writing alone: Chrome 155 writes a | of a path as %7C, in
+// the request it makes and in the address it gives back, where new URL()
+// keeps the | as it is. An escape of a character that parts an address (/,
+// ?, # and the like) or of % itself stays as it is, as %2F is no / of the
+// path, and so does one that stands for no character (%zz, a lone byte).
+// For comparing addresses only: what it gives is no address to open.
+const ESCAPED = /%[0-7][0-9a-f]|%[cd][0-9a-f]%[89ab][0-9a-f]|%e[0-9a-f](?:%[89ab][0-9a-f]){2}|%f[0-7](?:%[89ab][0-9a-f]){3}/gi;
+function unescaped(text) {
+  const written = String(text);
+  if (!written.includes("%")) return written;
+  return written.replace(ESCAPED, (escape) => {
+    if (escape === "%25") return escape;
+    try {
+      return decodeURI(escape);
+    } catch {
+      return escape;
+    }
+  });
+}
+
 // The addresses a host, as a URL gives it, stands for here: an IP address
 // itself, the browser's own for a name under localhost, or what the name
 // resolves to (see addressesOf). {list} of {address, family}, or {error}.
@@ -880,7 +1326,8 @@ function addressesFor(hostname) {
 // The rule for a run that starts at `start`, the address it was given, or
 // at no address ("", for a manifest read from a file). refuses(url)
 // resolves to "" for an address the run may open, else to what it is, as
-// said after "it is": not a web address, at an address the host's
+// said after "it is": not a web address, on the host the kit opens nothing
+// on (see UPDATER_HOST), at an address the host's
 // MAKERSMCP_REFUSE_ADDRESSES refuses, not on the public internet, on a host
 // whose name could not be looked up, or on a port other than 80 and 443
 // away from the address given. lookupWhy(url): why the name of a host
@@ -889,8 +1336,9 @@ function addressesFor(hostname) {
 // could not be looked up, or "": a run given it opens nothing. refused: why
 // MAKERSMCP_REFUSE_ADDRESSES refuses the address given, or why a name of it
 // that answers both on the public internet and off it is not opened (see
-// standing()), or "" likewise. Throws when MAKERSMCP_REFUSE_ADDRESSES does
-// not parse, and when this machine's network interfaces cannot be read (see
+// standing()), or that it is on the host the kit opens nothing on, or ""
+// likewise. Throws when MAKERSMCP_REFUSE_ADDRESSES does not parse, and
+// when this machine's network interfaces cannot be read (see
 // interfacesUnread()), so a run stops before any work.
 async function guardFor(start) {
   const refusals = hostRefusals();
@@ -903,7 +1351,12 @@ async function guardFor(start) {
     from = null;
   }
   const web = Boolean(from) && /^https?:$/.test(from.protocol);
-  const at = web ? await standing(from.hostname) : "";
+  // An address given on the host the kit opens nothing on is refused as it
+  // stands, its name looked up nowhere. The name given is kept with its
+  // answer for the whole run (see addressesOf()).
+  const kept = web && keptOut(from);
+  if (web && !kept) keepName(lookupKey(from.hostname));
+  const at = web && !kept ? await standing(from.hostname) : "";
   const local = at === "inside";
   // A name given whose answers mix, which the run refuses as a whole, the
   // address given and every page of it.
@@ -979,14 +1432,15 @@ async function guardFor(start) {
     const hit = (list || []).find((answer) => refusals.has(answer.address));
     return hit ? refusedWhy(hit.address) : "";
   };
-  const firstRefused = web ? await refusedAt(from.hostname) : "";
+  const firstRefused = web && !kept ? await refusedAt(from.hostname) : "";
   return {
     local,
     unresolved: at === "unknown" ? await lookupWhy(from.hostname) : "",
-    refused: firstRefused || mixed,
+    refused: kept ? KEPT_OUT : firstRefused || mixed,
     async refuses(raw) {
       const url = parse(raw);
       if (!url || !/^https?:$/.test(url.protocol)) return NOT_WEB;
+      if (keptOut(url)) return KEPT_OUT;
       // Away from the host given, a name the machine looks for on its own
       // networks is refused before anything asks for it (see networkName()).
       if (!(web && sameHost(url)) && networkName(lookupKey(url.hostname))) return local ? NOT_GIVEN : NOT_PUBLIC;
@@ -1008,9 +1462,10 @@ async function guardFor(start) {
     },
     // For a connection the kit or the browser's proxy makes, to an address
     // refuses() took: the lookup that connects it to the addresses
-    // refuses() judged, the answer the name was asked for once (see
-    // addressesOf()), and not to a second answer of the DNS. For the host
-    // and port given it hands back the
+    // refuses() judged, the answer the run keeps for the name (see
+    // addressesOf()), and never to an answer of the DNS that was not judged:
+    // a name the run has let go since is looked up anew, and the answer it
+    // then gets is judged here. For the host and port given it hands back the
     // addresses the run takes that host for, both of this machine's for a
     // name under localhost, as the browser takes them (see addressesFor()):
     // left to Node.js's own lookup, which can ask with ADDRCONFIG, ::1 was
@@ -1059,16 +1514,24 @@ async function guardFor(start) {
 // each is judged again. Resolves to {url, status, ok, type, body}, the body
 // decompressed and cut at maxBytes; fails with refused set, the reason, for
 // an address the guard refuses, why, what the guard said of it, and at, that
-// address.
+// address. An address whose host fits in no name DNS can resolve (see
+// hostFits()) fails before new URL() reads it, as one that does not parse
+// does: a page's manifest link comes as the browser hands it over, as it
+// is written where the browser could not read it. A redirect's Location
+// comes as Node.js reads a header, a byte a character, 16 KB at most, which
+// new URL() reads in a moment whatever it holds (0.2 ms for 16,000
+// characters past ASCII); the words name where it leads by its first
+// ADDRESS_SHOWN characters (see shownAddress()).
 const REDIRECTS = 5;
 
 async function getChecked(raw, { guard, headers = {}, timeoutMs = 15_000, maxBytes = Infinity } = {}) {
   const signal = AbortSignal.timeout(timeoutMs);
+  if (!hostFits(raw)) throw new Error("its host is longer than DNS allows");
   let url = new URL(raw);
   for (let hop = 0; ; hop++) {
     const why = await guard.refuses(url.href);
     if (why) {
-      const reason = hop ? `it leads to ${url.href}, which is ${why}` : `it is ${why}`;
+      const reason = hop ? `it leads to ${shownAddress(url.href)}, which is ${why}` : `it is ${why}`;
       throw Object.assign(new Error(reason), { refused: reason, why, at: url.href });
     }
     const res = await requestOf(url, { headers: { "accept-encoding": "gzip, deflate, br", ...headers }, lookup: guard.lookupFor(url.href), signal });
@@ -1122,8 +1585,8 @@ function unresolvedError(url, guard) {
   return new Error(`Could not open ${url}: it is ${UNRESOLVED} (${guard.unresolved}).`);
 }
 
-// The error for an address given that MAKERSMCP_REFUSE_ADDRESSES refuses,
-// before any work, likewise.
+// The error for an address given that the rule refuses as it stands (see
+// refused in guardFor()), before any work, likewise.
 function refusedError(url, guard) {
   return new Error(`Could not open ${url}: it is ${guard.refused}.`);
 }
@@ -1140,6 +1603,34 @@ const PROXY_SETTINGS = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"
 // or in those of a file the kit reads itself (see pwa.js reasonOf()).
 const UNREACHED_GIVEN = /^Could not (?:open|read) (\S+): (?:net::ERR_(?:NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|CONNECTION_[A-Z_]+|ADDRESS_UNREACHABLE|INTERNET_DISCONNECTED|TIMED_OUT|EMPTY_RESPONSE|TUNNEL_CONNECTION_FAILED)\b|it is on a host whose name could not be looked up|no answer in \d+ s|\S+ was not found|E(?:CONNREFUSED|TIMEDOUT|HOSTUNREACH|NETUNREACH|CONNRESET|AI_AGAIN)\b)/;
 
+// An address on the host of the address the words name (named): the
+// address given, read as the kit reads one, https:// where it names no
+// scheme (see parseAddress() in shots.js), where named is its start, or
+// where named was cut inside its host or port and the host and port of the
+// address given start with what named has of them, whatever scheme and user
+// part either has; else named itself (see throughNoProxy()). An address of
+// the web has a slash after its host and port, so named was cut before it
+// where it has none after its scheme's //, and a user part there is passed
+// over. A run of more than one page and a tour open the home page first
+// (see homeOf() in pick.js), which has no user part: for an address given
+// with one, the words were no start of it, and a name under localhost of
+// 243 characters read from them got the word (Chrome 155). Where the words
+// name an address whole, it can be the start of the given one only on the
+// same host and port, as an address writes its path after them.
+function wholeOf(named, given) {
+  const text = String(given || "").trim();
+  if (!text) return named;
+  let url;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    return named;
+  }
+  if (url.href.startsWith(named)) return url.href;
+  const cut = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/@]*)$/i.exec(named);
+  return cut && url.host.startsWith(cut[1]) ? url.href : named;
+}
+
 // A run's last words for an address given that it could not reach, with
 // the word, when one of those settings is set, that the kit does not use
 // the proxy it names; the setting's value is not said, as it can hold a
@@ -1150,14 +1641,22 @@ const UNREACHED_GIVEN = /^Could not (?:open|read) (\S+): (?:net::ERR_(?:NAME_NOT
 // settings send past the proxy, gets no such word. On a server or a CI
 // runner that reaches the web only through such a proxy, 0.1.3's browser
 // went through it; without this word a run there gave only the browser's
-// words for a connection that failed.
-function throughNoProxy(message) {
+// words for a connection that failed. given: the address the run or the
+// demo was given, as written or whole, or the one the demo's first step
+// visited. The words name an address by its first 200 characters (see
+// openOnce() in chrome.js), so where the address they name is the start of
+// the given one, or is cut inside a host and port the given one starts
+// with, the host is read from the given one (see wholeOf()): read from the
+// words, a name under localhost of 243 characters, which DNS allows, lost
+// its end there, was taken for a public name, and the run and the demo
+// that could not reach it got the word (Chrome 155).
+function throughNoProxy(message, given = "") {
   const name = PROXY_SETTINGS.find((one) => process.env[one]);
   const found = name ? UNREACHED_GIVEN.exec(String(message)) : null;
   if (!found) return message;
   let host = "";
   try {
-    host = lookupKey(new URL(found[1]).hostname);
+    host = lookupKey(new URL(wholeOf(found[1], given)).hostname);
   } catch {
     return message;
   }
@@ -1166,4 +1665,4 @@ function throughNoProxy(message) {
   return `${text}${/[.!?]$/.test(text) ? "" : "."} easyscreenshotkit does not use the proxy ${name} names: its browser and its own requests connect to each site themselves, so on a network that reaches the web only through that proxy, it reaches no site.`;
 }
 
-module.exports = { guardFor, getChecked, hostOf, sharedAddresses, notPublicIp, ownIp, kernel, interfacesUnread, hostRefusals, refusalsProblem, unresolvedError, refusedError, otherPort, refusedHere, stopLookups, throughNoProxy, NOT_WEB, NOT_PUBLIC, NOT_GIVEN, UNRESOLVED, REFUSE_SETTING };
+module.exports = { guardFor, getChecked, shownAddress, digestOf, RECORDS_MOST, ADDRESS_SHOWN, hostOf, hostFits, plainHost, unescaped, noEnd, sharedAddresses, notPublicIp, ownIp, kernel, interfacesUnread, hostRefusals, refusalsProblem, unresolvedError, refusedError, otherPort, refusedHere, stopLookups, throughNoProxy, keptOut, NOT_WEB, NOT_PUBLIC, NOT_GIVEN, UNRESOLVED, UPDATER_HOST, KEPT_OUT, REFUSE_SETTING };

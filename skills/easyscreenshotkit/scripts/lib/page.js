@@ -4,10 +4,14 @@
 // bottom so lazy and scroll-revealed parts render, and screenshots that wait
 // for their pictures. The walk, the waits and the capture come from
 // easybrandkit 0.2.1; a whole page is taken a screen at a time and joined.
+// Every script here runs in easyscreenshotkit's own world in the page, out
+// of the reach of the page's scripts (see OWN_WORLD in chrome.js).
 
 const { timeLeft, sleep } = require("./time");
 const { joinScreens } = require("./png");
-const { sendInput, screenshot } = require("./chrome");
+const { sendInput, screenshot, evaluateOwn, CLOSED_UNDER } = require("./chrome");
+const { keptOut, digestOf, shownAddress, ADDRESS_SHOWN } = require("./address");
+const { authorityOf, keyOf, keyOfUrl, kindOf, AUTHORITY_MOST } = require("./proxy");
 
 const STEP_PAUSE_MS = 350;
 
@@ -33,7 +37,7 @@ function wheel(cdp, x, y, deltaY) {
 }
 
 function scrollTo(cdp, top) {
-  return cdp.send("Runtime.evaluate", { expression: `window.scrollTo({ top: ${Math.round(top)}, left: 0, behavior: "instant" })` }).catch(() => {});
+  return evaluateOwn(cdp, { expression: `window.scrollTo({ top: ${Math.round(top)}, left: 0, behavior: "instant" })` }).catch(() => {});
 }
 
 // Wheel down a screen at a time until the bottom, re-reading the height so
@@ -70,12 +74,28 @@ async function walk(cdp, until = Infinity) {
   await scrollTo(cdp, 0);
 }
 
+// The most of a snapshot of the page's document (DOMSnapshot) that is read:
+// it carries every word and attribute of the page, and the run reads it in
+// one turn of its event loop. A page of 400,000 nodes (100,000 paragraphs,
+// each with a link and words of its own) gave a snapshot of 45 MB. A page
+// whose script set a title of 100,000,000 characters gave one of 200 MB,
+// which held the run's only thread 519 ms as it was read, and a short page
+// with a title of 140,000,000 characters one over the 256 MB the browser's
+// connection reads at all, which ended the run with that error.
+const SNAPSHOT_MOST = 64 * 1024 * 1024;
+
 // Whether the page shows content and not a bare loading screen: it is
-// taller than the screen, or has a link or an image.
+// taller than the screen, or has a link or an image. A page whose snapshot
+// is larger than SNAPSHOT_MOST is no bare loading screen either, and its
+// snapshot is not read.
 async function showsContent(cdp) {
   const m = await metrics(cdp);
   if (m.height > m.viewportHeight + 50) return true;
-  const snap = await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] });
+  const snap = await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] }, 30_000, { most: SNAPSHOT_MOST }).catch((err) => {
+    if (err.tooLarge) return null;
+    throw err;
+  });
+  if (!snap) return true;
   const names = (((snap.documents || [])[0] || {}).nodes || {}).nodeName || [];
   return names.some((i) => snap.strings[i] === "A" || snap.strings[i] === "IMG");
 }
@@ -99,14 +119,18 @@ async function waitForContent(cdp, limitMs = 30_000) {
 }
 
 // A single-page app goes on building its screen after the load event: wait
-// until its node count and height hold for a second and a half.
+// until its node count and height hold for a second and a half. A tab that
+// crashed or closed, or a browser that ended, ends the wait at once: each
+// read then gives the same nothing, and a demo whose browser was killed
+// while this wait's read waited on a page's request for another document
+// failed its step only after three more turns of 500 ms, 2.2 s after the
+// kill at a load of 11.
 async function settle(cdp, limitMs = 8_000) {
   let last = "";
   let same = 0;
   for (let waited = 0; waited < limitMs && timeLeft() > 45_000; waited += 500) {
-    const { result } = await cdp
-      .send("Runtime.evaluate", { expression: "document.getElementsByTagName('*').length + ':' + document.documentElement.scrollHeight", returnByValue: true }, 5_000)
-      .catch(() => ({ result: {} }));
+    const { result } = await evaluateOwn(cdp, { expression: "document.getElementsByTagName('*').length + ':' + document.documentElement.scrollHeight", returnByValue: true }, 5_000).catch(() => ({ result: {} }));
+    if (cdp.closed && cdp.closed()) return;
     const now = String(result && result.value);
     same = now === last ? same + 1 : 0;
     if (same >= 3) return;
@@ -185,6 +209,373 @@ function watchRequests(cdp) {
     if (p.frame && !p.frame.parentId) state.out.clear();
   });
   return cdp.send("Network.enable", { maxTotalBufferSize: 1, maxResourceBufferSize: 1 }, 5_000).catch(() => {});
+}
+
+// The page's own style sheets, scripts, fonts and the data its scripts ask
+// for (fetch() and XMLHttpRequest) that did not load, as the browser tells
+// them (Network.loadingFailed): one lost while a page is read leaves its
+// pictures without its styles, without what its script draws or draws from
+// that data, or with its text in another font, and nothing else says so.
+// lost(): [{ url, kind, error, page }] of the main frame's document shown
+// now, each file once and the least address first, kind "style sheet",
+// "script", "font" or "data", error the browser's own words, page the
+// address the document was shown at, and, not enumerated, what its note
+// takes of its whole address (see lostFile() in shots.js): out, whether it
+// is on the host the kit opens nothing on, and tunnel, where the browser's
+// words are those of a failed tunnel, the key the proxy keeps what it did
+// not pass on of the tunnel's host and port by (see keyOf() in proxy.js);
+// lost(docs)
+// the same of the documents whose numbers the set docs holds, the documents
+// numbered from 1 as they came since the watch began, as a demo answers for
+// those its video shows (see finish() in record.js). One the back/forward
+// cache brings back is the document it was, with its number and the files
+// it lost as it first loaded. docAt(t): the number of the document shown at
+// t, a time on Date.now()'s clock as a frame of the screencast tells when it
+// was drawn, each document taken as shown from when the tab heard it come; 0
+// before the first. One the site answered with a status of 400 or more is
+// not lost, as that answer is what every visitor gets; one answered 200
+// whose answer was then cut is. A request the browser canceled, as for a
+// document it left, one the run's proxy did not pass on, which the notes
+// name already (see watchProxy() in chrome.js), a frame's, and one of
+// another kind, as the page's icon, are not lost files of the page.
+// pictures(): the same of the page's own pictures (an <img>, or one its
+// styles draw), kind "picture", but only one lost with one of the browser's
+// words for a connection closed under it (see CLOSED_UNDER in chrome.js):
+// the page is taken, and the picture may be missing from what is shown of
+// it where another run would have it. One lost in other words is what a
+// visitor may get too, and is not kept. Watched from before the page
+// opens, in a tab whose network is watched (see openTab()).
+//
+// What it costs, however many files a page loses (ECOST-1, ECOST-2). Each
+// list a document has (see KEPT_FILES) keeps a record of each file it holds,
+// as many as the tab knows at most (see SEEN_FILES), and lost() and
+// pictures() give the least KEPT_FILES addresses of each with more, the
+// count of the others, and over, true where the tab stopped counting, both
+// not enumerated; the notes name the least few and count the rest. A file
+// is known by a digest of its whole address and by its request, and a
+// record keeps a copy of the first FILE_URL_KEPT characters of the file's
+// address and of its page's, and what its note takes of the whole address
+// (see whereOf()), all taken as the request is sent where its address is
+// longer than that, so a request still out keeps no more of a long address
+// either. Each failure and each answer is then one look in a map and a
+// few steps in a heap (see heapAdd()): round 44 kept every lost file with
+// its whole address until the tab closed, and looked through all of them
+// at each failure and at each answer of 400 or more, so a page that lost
+// 40,000 files of its own cost the kit 11.4 s of its thread against 3.0 s
+// for 0.1.4, and 3,000 lost requests of 100,000 characters each kept
+// 294 MB until the run ended. A tab that lost SEEN_FILES files, each
+// address a string of its own, keeps 38 MB for them where their addresses
+// have about 70 characters, and 49 MB where they have 300 (Node 22).
+const OWN_FILES = { Stylesheet: "style sheet", Script: "script", Font: "font", Fetch: "data", XHR: "data" };
+// How many records of each list of a document lost() and pictures() give,
+// the least addresses: its own files lost with one of the browser's words
+// for a connection closed under them, its other lost files, and its
+// pictures. The others are counted, and the least of them takes the place
+// of one of these that the site answers with an error status after its
+// failure (see watchFiles()).
+const KEPT_FILES = 20;
+// The most of a lost file's address, and of its page's, a record keeps: as
+// much as the notes print, cut by the helper the kit names an address by
+// (see shownAddress() in address.js), a copy, as a part cut from a string
+// keeps the whole string in V8.
+const FILE_URL_KEPT = ADDRESS_SHOWN;
+// The most lost files a tab knows by their digest and keeps a record of,
+// its documents together. Past it a file lost again cannot be told from a
+// new one, so a file lost that is not among them is not counted, and its
+// list says so (over); a document's first file lost with one of the
+// browser's words for a connection closed under it is kept all the same,
+// as it stops the page.
+const SEEN_FILES = 100_000;
+
+// target with values that are not enumerated, as what lost() and pictures()
+// give besides each file's address, kind, error and page: a list and a record
+// read, compare and print as they did.
+function hidden(target, values) {
+  for (const [name, value] of Object.entries(values)) Object.defineProperty(target, name, { value });
+  return target;
+}
+
+// The scheme, host and port of an address the browser asks for, as an
+// address of their own ("https://acme.com:8443/"), a copy of its own: all
+// that a lost file's note reads of its whole address, the proxy's records
+// for it (see refusalOf() in proxy.js), the host the kit opens nothing on
+// (see keptOut() in address.js) and the host and port of a tunnel that
+// failed. The part between the scheme and the path is found by one scan
+// to its end, however long, as the digest reads the whole address anyway
+// (see digestOf() in address.js), and its host and port are what comes
+// after the last @ in it, so a user part of any length is left out. "" for
+// an address with no host, as data: and blob:, and for a long one no URL
+// parser takes, as one whose port is past 65535. For a host and port longer
+// than AUTHORITY_MOST characters, more than a name DNS can resolve and a
+// port take, { key, out }, read from them now: the key the proxy keeps what it
+// did not pass on of them by (see keyOf() in proxy.js), its refusal or the
+// code of a connection to them it could not make, and whether the host is
+// the one the kit opens nothing on. Such a host can be connected to: the
+// run's rule reads a name without the dots that can end it, so localhost
+// with 300 dots after it is localhost. With no key kept for a tunnel that
+// failed there, a style sheet on that host, on a port no longer listening,
+// was told as net::ERR_TUNNEL_CONNECTION_FAILED, where the same name with
+// 5 dots got the proxy's net::ERR_CONNECTION_REFUSED (Chrome 155). With
+// the scan ended at 300 characters and "" past them, an address whose user
+// part was longer than about 280 characters, or whose host was longer than
+// 300, gave "" (Chrome 155, a page's XMLHttpRequest): a file on
+// update.googleapis.com was told as net::ERR_NAME_NOT_RESOLVED, and a
+// request the proxy refused, on a host of 319 characters or behind a user
+// part of 400, got a note of a lost file besides the refusal's, where the
+// whole address gave the kit's words for that host and the refusal alone.
+function whereOf(url) {
+  const colon = url.indexOf(":");
+  if (colon < 1 || colon > 30 || !url.startsWith("//", colon + 1)) return "";
+  const start = colon + 3;
+  let end = start;
+  for (; end < url.length; end++) {
+    const code = url.charCodeAt(end);
+    if (code === 0x2f || code === 0x3f || code === 0x23 || code === 0x5c) break;
+  }
+  const at = url.lastIndexOf("@", end - 1);
+  const host = at >= start ? at + 1 : start;
+  if (end - host <= AUTHORITY_MOST) return structuredClone(`${url.slice(0, start)}${url.slice(host, end)}/`);
+  let parsed;
+  try {
+    parsed = new URL(`${url.slice(0, start)}${url.slice(host, end)}/`);
+  } catch {
+    return "";
+  }
+  const authority = authorityOf(parsed);
+  if (authority.length <= AUTHORITY_MOST) return structuredClone(`${parsed.protocol}//${authority}/`);
+  return { key: keyOf(kindOf(url), authority), out: keptOut(parsed) };
+}
+
+// The order of a document's lost files: the least address first, as far as
+// a record keeps it, then by digest.
+const before = (a, b) => a.url < b.url || (a.url === b.url && a.key < b.key);
+const byAddress = (a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0);
+
+// The records of a list past its KEPT_FILES least (see watchFiles()): a
+// heap in that order, the least first, each record knowing its place in it
+// (at, -1 for one that is not in it), so the least is found, and any one
+// taken out, in a few steps however many there are.
+function heapUp(heap, at) {
+  const record = heap[at];
+  while (at > 0) {
+    const parent = (at - 1) >> 1;
+    if (!before(record, heap[parent])) break;
+    heap[at] = heap[parent];
+    heap[at].at = at;
+    at = parent;
+  }
+  heap[at] = record;
+  record.at = at;
+}
+
+function heapDown(heap, at) {
+  const record = heap[at];
+  for (;;) {
+    const left = 2 * at + 1;
+    if (left >= heap.length) break;
+    const child = left + 1 < heap.length && before(heap[left + 1], heap[left]) ? left + 1 : left;
+    if (!before(heap[child], record)) break;
+    heap[at] = heap[child];
+    heap[at].at = at;
+    at = child;
+  }
+  heap[at] = record;
+  record.at = at;
+}
+
+function heapAdd(heap, record) {
+  heap.push(record);
+  heapUp(heap, heap.length - 1);
+}
+
+// The record at place at, taken out of the heap.
+function heapTake(heap, at) {
+  const taken = heap[at];
+  const last = heap.pop();
+  if (last !== taken) {
+    heap[at] = last;
+    heapUp(heap, at);
+    heapDown(heap, last.at);
+  }
+  taken.at = -1;
+  return taken;
+}
+
+function watchFiles(cdp) {
+  // Each request of the page's own files and pictures, from its send until
+  // it ends, by its id: an address longer than FILE_URL_KEPT as a cut copy
+  // (see shownAddress() in address.js), with its digest and its scheme, host
+  // and port (see whereOf()) taken as it is sent, and a shorter one whole,
+  // as its own cut copy, those two taken from it if it fails, as most
+  // requests end well.
+  // Kept whole until it ended, a page's requests with long addresses to a
+  // server that never answers stayed whole in the kit: 2,000 of 100,000
+  // characters kept 191 MB. Taken at every send, the digest and the copy
+  // cost 125 to 200 ms of the thread for 40,000 requests of 70 characters,
+  // where the watch took 17 to 24 ms.
+  const asked = new Map();
+  // Each document's lists (see KEPT_FILES), by its number: cut, other and
+  // pictures, each { records, pool, over, seen }: records the KEPT_FILES
+  // least of the files it holds, by address, pool the others (see
+  // heapAdd()), and seen the digests of the files lost, the first two lists
+  // with one set of them, the third with its own.
+  const lists = new Map();
+  // The record of each file a list holds, by its request, for an answer of
+  // 400 or more that comes after the failure, whether it is among the least
+  // or counted past them. As many as the tab knows by their digest at most
+  // (see SEEN_FILES).
+  const byRequest = new Map();
+  let known = 0;
+  // Each document's coming, as the tab heard it: { at, doc }. One the
+  // back/forward cache brings back takes the number it had, found by its
+  // loader: Chrome 155 gave such a document the loaderId of its first load.
+  const came = [];
+  const numbers = new Map();
+  let count = 0;
+  let doc = 0;
+  let shown = "";
+  const listsOf = (number) => {
+    let found = lists.get(number);
+    if (!found) {
+      const list = (seen) => ({ records: [], pool: [], over: false, seen });
+      const lostSeen = new Set();
+      found = { cut: list(lostSeen), other: list(lostSeen), pictures: list(new Set()) };
+      lists.set(number, found);
+    }
+    return found;
+  };
+  cdp.on("Page.frameNavigated", ({ frame, type }) => {
+    if (!frame || frame.parentId) return;
+    const back = type === "BackForwardCacheRestore" && numbers.get(frame.loaderId);
+    doc = back || ++count;
+    if (!back && frame.loaderId) numbers.set(frame.loaderId, doc);
+    came.push({ at: Date.now(), doc });
+    shown = shownAddress(String(frame.url || ""));
+  });
+  cdp.on("Network.requestWillBeSent", (p) => {
+    if (p.frameId !== cdp.targetId || !p.request) return;
+    const kind = Object.hasOwn(OWN_FILES, p.type) ? OWN_FILES[p.type] : p.type === "Image" ? "picture" : "";
+    if (!kind) return;
+    const url = String(p.request.url);
+    asked.set(p.requestId, url.length > FILE_URL_KEPT ? { url: shownAddress(url), key: digestOf(url), where: whereOf(url), kind, doc, page: shown } : { url, key: "", where: null, kind, doc, page: shown });
+  });
+  cdp.on("Network.loadingFinished", ({ requestId }) => asked.delete(requestId));
+  // One answered with an error status is what every visitor gets, also
+  // where the browser then keeps it from the page and says it failed:
+  // Chrome 155 told a style sheet and a script of another origin answered
+  // 404 with a page as net::ERR_BLOCKED_BY_ORB, and such a font as
+  // net::ERR_FAILED (its answer let no other origin read it), each with its
+  // status in Network.responseReceivedExtraInfo alone, which can come
+  // before or after the failure. After it, the status takes the file out of
+  // its list, one of the least KEPT_FILES or one counted past them alike,
+  // and the least of those counted takes the place of one of the least.
+  // Round 45 took out the least alone: where 25 such scripts failed before
+  // their statuses came, in that order in the tests, the notes said "5 more
+  // of its style sheets, scripts, fonts and data did not load" (W45-2).
+  // Round 46 took those counted out too, but kept no record of them, so
+  // none could take the place of one of the least. A page that lost 21
+  // style sheets with one of the browser's words for a connection closed
+  // under them, the 20 least then told 404, was taken with the note "1 more
+  // of its style sheets, scripts, fonts and data did not load", where its
+  // 21st should have stopped it (W46-1); a page whose 20 least scripts went
+  // so had none of its 5 other lost scripts named (W46-2).
+  const errorStatus = (requestId, status) => {
+    if (!(status >= 400)) return;
+    asked.delete(requestId);
+    const record = byRequest.get(requestId);
+    if (!record) return;
+    byRequest.delete(requestId);
+    const { list } = record;
+    if (record.at >= 0) heapTake(list.pool, record.at);
+    else {
+      const at = list.records.indexOf(record);
+      if (at >= 0) list.records.splice(at, 1);
+      if (list.pool.length) list.records.push(heapTake(list.pool, 0));
+    }
+    if (list.seen.delete(record.key)) known--;
+  };
+  cdp.on("Network.responseReceived", ({ requestId, response }) => errorStatus(requestId, response && response.status));
+  cdp.on("Network.responseReceivedExtraInfo", ({ requestId, statusCode }) => errorStatus(requestId, statusCode));
+  cdp.on("Network.loadingFailed", (p) => {
+    const request = asked.get(p.requestId);
+    asked.delete(p.requestId);
+    if (!request) return;
+    // A short address was kept whole: what is read of it is taken now.
+    const where = request.where === null ? whereOf(request.url) : request.where;
+    const long = typeof where !== "string";
+    if (p.canceled || (cdp.proxy && (long ? cdp.proxy.refusalOfKey(where.key) : cdp.proxy.refusalOf(where)))) return;
+    const error = String(p.errorText || "");
+    const closed = CLOSED_UNDER.has(error);
+    if (request.kind === "picture" && !closed) return;
+    const mine = listsOf(request.doc);
+    const list = mine[request.kind === "picture" ? "pictures" : closed ? "cut" : "other"];
+    const key = request.key || digestOf(request.url);
+    if (list.seen.has(key)) return;
+    if (known >= SEEN_FILES && !(list === mine.cut && !list.records.length)) {
+      list.over = true;
+      return;
+    }
+    list.seen.add(key);
+    known++;
+    let out = long && where.out;
+    if (!long) {
+      try {
+        out = keptOut(new URL(where));
+      } catch {}
+    }
+    const record = { url: request.url, kind: request.kind, error, page: request.page, out, tunnel: error === "net::ERR_TUNNEL_CONNECTION_FAILED" ? (long ? where.key : keyOfUrl(where)) : "", key, list, at: -1 };
+    byRequest.set(p.requestId, record);
+    // Among the least KEPT_FILES, its place found by halves, the greatest of
+    // them then counted past them; or counted past them.
+    const { records, pool } = list;
+    if (records.length >= KEPT_FILES && !before(record, records[KEPT_FILES - 1])) {
+      heapAdd(pool, record);
+      return;
+    }
+    let low = 0;
+    let high = records.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (before(records[mid], record)) low = mid + 1;
+      else high = mid;
+    }
+    records.splice(low, 0, record);
+    if (records.length > KEPT_FILES) heapAdd(pool, records.pop());
+  });
+  const of = (names, docs) => {
+    const records = [];
+    let more = 0;
+    let over = false;
+    for (const [number, found] of lists) {
+      if (docs ? !docs.has(number) : number !== doc) continue;
+      for (const name of names) {
+        for (const record of found[name].records) records.push(record);
+        more += found[name].pool.length;
+        over = over || found[name].over;
+      }
+    }
+    records.sort(byAddress);
+    return hidden(
+      records.map(({ url, kind, error, page, out, tunnel }) => hidden({ url, kind, error, page }, { out, tunnel })),
+      { more, over },
+    );
+  };
+  return {
+    lost: (docs) => of(["cut", "other"], docs),
+    pictures: (docs) => of(["pictures"], docs),
+    // A search by halves: a page that loads itself again and again makes a
+    // document each time, and a long demo keeps tens of thousands of frames.
+    docAt: (t) => {
+      let low = 0;
+      let high = came.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (came[mid].at <= t) low = mid + 1;
+        else high = mid;
+      }
+      return low ? came[low - 1].doc : 0;
+    },
+  };
 }
 
 // Whether a request still out counts as done (see STILL_MS).
@@ -268,7 +659,7 @@ const SIGN_IN = `((root) => {
 const LOADING_SIGN = `${SIGN_IN}(document.documentElement)`;
 
 async function showsLoadingSign(cdp) {
-  const { result } = await cdp.send("Runtime.evaluate", { expression: LOADING_SIGN, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
+  const { result } = await evaluateOwn(cdp, { expression: LOADING_SIGN, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
   return Boolean(result && result.value);
 }
 
@@ -304,7 +695,7 @@ const LOOKS_EMPTY = `(() => {
 })()`;
 
 async function looksEmpty(cdp) {
-  const { result } = await cdp.send("Runtime.evaluate", { expression: LOOKS_EMPTY, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
+  const { result } = await evaluateOwn(cdp, { expression: LOOKS_EMPTY, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
   return Boolean(result && result.value);
 }
 
@@ -326,13 +717,7 @@ async function waitForDrawn(cdp, { limitMs = 10_000, reserveMs = 45_000, started
 
 // Web fonts that are still on their way would be drawn in a fallback face.
 async function waitForFonts(cdp) {
-  await cdp
-    .send(
-      "Runtime.evaluate",
-      { expression: "Promise.race([document.fonts ? document.fonts.ready.then(() => true) : true, new Promise((r) => setTimeout(r, 3000))])", awaitPromise: true },
-      5_000,
-    )
-    .catch(() => {});
+  await evaluateOwn(cdp, { expression: "Promise.race([document.fonts ? document.fonts.ready.then(() => true) : true, new Promise((r) => setTimeout(r, 3000))])", awaitPromise: true }, 5_000).catch(() => {});
 }
 
 // The pointer goes to the screen's bottom-right corner first: left where a
@@ -399,9 +784,7 @@ async function waitForPictures(cdp, clip) {
   while (left > 0 && timeLeft() > 30_000) {
     const patient = Date.now() - started < PATIENCE_MS;
     const expression = `(${PENDING_PICTURES})(${frame}, ${patient}) + (window.__easyscreenshotkit && ${patient} ? window.__easyscreenshotkit.moving(${frame}) : 0)`;
-    const pending = await cdp
-      .send("Runtime.evaluate", { expression, returnByValue: true }, 5_000)
-      .then(({ result }) => Number(result && result.value) || 0, () => 0);
+    const pending = await evaluateOwn(cdp, { expression, returnByValue: true }, 5_000).then(({ result }) => Number(result && result.value) || 0, () => 0);
     if (!pending) break;
     waited = true;
     await sleep(250);
@@ -539,7 +922,7 @@ const PUT_BACK = `(function () {
 })()`;
 
 function watch(cdp) {
-  return cdp.send("Runtime.evaluate", { expression: WATCH }, 10_000).catch(() => {});
+  return evaluateOwn(cdp, { expression: WATCH }, 10_000).catch(() => {});
 }
 
 // Each screen waits up to 3 s for its own videos, pictures and changes, out
@@ -564,19 +947,33 @@ function screenTops(height, viewportHeight) {
 }
 
 // The whole page down to maxHeight CSS px, at the given capture scale.
-// Returns {png, height (CSS px shown), truncated} or null when no screen was
-// taken. The page must have been walked and watched.
+// Returns {png, height (CSS px shown), truncated, cut}. cut says why a page
+// that was cut stops where it does, for its note (see captureNote() in
+// shots.js): {why: "time"} where less than 25 s of the run were left for
+// its later screens, or a later screen's call got no answer in a time the
+// run's own made shorter than it asked for (cut, see call() in chrome.js),
+// {why: "failed", words} where a later screen failed otherwise, in that
+// failure's words, and {why: "limit"} where every screen was taken and the
+// page goes on past maxHeight; null for a page taken whole. A page cut for
+// time was told as one cut, with no word of time, and one whose call the
+// run's time cut as the browser's failure, "Page.captureScreenshot timed
+// out". A first screen that fails throws. The page must have been walked
+// and watched.
 async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   const m = await metrics(cdp);
   const height = Math.min(m.height, maxHeight);
   const tops = screenTops(height, m.viewportHeight);
   const shots = [];
-  const evaluate = (expression) => cdp.send("Runtime.evaluate", { expression, returnByValue: true }, 10_000);
+  let cut = null;
+  const evaluate = (expression) => evaluateOwn(cdp, { expression, returnByValue: true }, 10_000);
   await clearHover(cdp, m.width, m.viewportHeight);
   try {
     await watch(cdp);
     for (let i = 0; i < tops.length; i++) {
-      if (i > 0 && timeLeft() < 25_000) break;
+      if (i > 0 && timeLeft() < 25_000) {
+        cut = { why: "time" };
+        break;
+      }
       try {
         await evaluate(`window.scrollTo({ top: ${tops[i]}, left: 0, behavior: "instant" })`);
         // Scroll handlers swap headers, lazy pictures get their address and
@@ -590,9 +987,14 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
         shots.push({ top, png: Buffer.from(shot.data || "", "base64") });
       } catch (err) {
         // A page too busy to answer partway down keeps the screens taken so
-        // far, and says it was cut. A tab that crashed, or a browser that
-        // ended, answers nothing more: that window is lost, not cut.
-        if (!shots.length || (cdp.closed && cdp.closed())) throw err;
+        // far, and says it was cut, and by what. A tab that crashed, or a
+        // browser that ended, answers nothing more: that window is lost, not
+        // cut. Nor is a page that moved on to another document as a screen
+        // was captured (moved, see screenshot() in chrome.js) cut there: the
+        // screens before were of the document before, and the visit takes
+        // the page anew (see visit() in shots.js).
+        if (!shots.length || err.moved || (cdp.closed && cdp.closed())) throw err;
+        cut = err.cut ? { why: "time" } : { why: "failed", words: err.reason || err.message };
         break;
       }
     }
@@ -600,14 +1002,18 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     await evaluate(PUT_BACK).catch(() => {});
     await sleep(300);
   }
-  if (!shots.length) return null;
+  // Every page has a first screen (metrics() gives a height of 1 at least),
+  // which is taken or throws, so shots holds one here.
   const joined = await joinScreens(shots, m.width, height);
-  return { png: joined.png, height: joined.height, truncated: m.height > maxHeight || shots.length < tops.length };
+  if (!cut && m.height > maxHeight) cut = { why: "limit" };
+  return { png: joined.png, height: joined.height, truncated: Boolean(cut), cut };
 }
 
 module.exports = {
+  hidden,
   AROUND,
   SIGN_IN,
+  SNAPSHOT_MOST,
   metrics,
   scrollTo,
   walk,
@@ -615,6 +1021,10 @@ module.exports = {
   waitForContent,
   settle,
   watchRequests,
+  watchFiles,
+  KEPT_FILES,
+  FILE_URL_KEPT,
+  SEEN_FILES,
   networkQuiet,
   quietNetwork,
   showsLoadingSign,

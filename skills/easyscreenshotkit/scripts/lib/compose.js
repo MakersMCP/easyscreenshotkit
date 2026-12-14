@@ -359,16 +359,36 @@ function stateAt(take, regions, layout, t) {
   const state = { cur: { src: src(frame), k: round(k), x: round(cam.x), y: round(cam.y) }, prev: null, alpha: 1, cursor: null, rings: [], key: null, url: "", lock: false };
   // The crossfade into a page: the last frame before the cut under the first
   // frames after it, going back out to its whole screen if it was zoomed in.
-  const cut = take.cuts.find((c) => t >= c.t && t < c.t + c.fade);
+  // It starts at the first frame of the video that shows the cut's own frame
+  // (see frameAt()). The two times are not summed alike: a frame's is a
+  // count over the frame rate, and a cut's is summed from milliseconds in
+  // record.js, so a frame's can come out a little below the cut's. With 57 /
+  // 30 below 1.592 + 0.008 + 0.3, that frame showed the new page whole, and
+  // the crossfade began from the page before one frame later.
+  // Where a cut comes before the crossfade of the one before it has ended,
+  // the crossfade that ends last is drawn, the later one where both end
+  // together. For a page the tab's history takes away less than a crossfade
+  // after it came in, that is the later cut's, from the page between the
+  // two: the earlier one would draw the page after both over the page before
+  // both, so the page between went away for a few frames and came back. For
+  // the short crossfade after a request that led nowhere a moment after a
+  // page came in (see follow() in record.js), that is the page's own, which
+  // goes on as it began: the short one would draw that page over itself, and
+  // the page before both came back once it ended. A cut whose own frame the
+  // video does not keep has no crossfade.
+  let cut = null;
+  let first = -1;
+  for (const c of take.cuts) {
+    if (!(t + 1e-6 >= c.t && t < c.t + c.fade) || (cut && c.t + c.fade < cut.t + cut.fade - 1e-6)) continue;
+    const own = take.frames.findIndex((f) => f.cut && Math.abs(f.v - c.t) < 1e-6);
+    if (own > 0) [cut, first] = [c, own];
+  }
   if (cut) {
-    const first = take.frames.findIndex((f) => f.cut && Math.abs(f.v - cut.t) < 1e-6);
-    if (first > 0) {
-      const a = ease((t - cut.t) / cut.fade);
-      const before = cameraAt(regions, cut.t - 1e-3, viewport);
-      const width = viewport.width / before.z + (viewport.width - viewport.width / before.z) * a;
-      state.prev = { src: src(take.frames[first - 1]), k: round((layout.scale * viewport.width) / width), x: round(before.x * (1 - a)), y: round(before.y * (1 - a)) };
-      state.alpha = round(a);
-    }
+    const a = ease((t - cut.t) / cut.fade);
+    const before = cameraAt(regions, cut.t - 1e-3, viewport);
+    const width = viewport.width / before.z + (viewport.width - viewport.width / before.z) * a;
+    state.prev = { src: src(take.frames[first - 1]), k: round((layout.scale * viewport.width) / width), x: round(before.x * (1 - a)), y: round(before.y * (1 - a)) };
+    state.alpha = round(a);
   }
   const pointer = cursorAt(take, t);
   if (pointer) state.cursor = { x: round((pointer.x - cam.x) * k), y: round((pointer.y - cam.y) * k), s: round(Math.max(0.9, k) * pointer.press), o: round(pointer.opacity) };

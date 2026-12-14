@@ -290,12 +290,19 @@ function mp4Frames(file) {
 // Windows' own. No B-frames: with them the file starts two frames late
 // behind an edit list, and a tool that reads frames without it would be
 // two frames off steps.json. Without them the file is about 6% bigger.
+// x264 gets ENCODE_THREADS threads: given none, it takes a number of its
+// own by the cores it sees, and its memory grows with them. With ffmpeg
+// 8.0.1 on 24 cores the kit's encode of 10 s of 1920x1080 frames of noise,
+// the hardest a page can give, took 1,211 MB at most in 9 s, and with 4
+// threads 554 MB in 33 s.
+const ENCODE_THREADS = 4;
+
 async function pickEncoder(binary, limit = VERSION_MS) {
   const wait = waitFor(limit);
   const { stdout, late: slow } = await run(binary, ["-hide_banner", "-encoders"], { timeout: wait.ms });
   if (slow) throw late(programs.places.get(binary) || { name: "ffmpeg", file: binary, where: "", fix: "" }, "its encoders", limit, wait);
   const has = (name) => new RegExp(`^\\s*V\\S*\\s+${name}\\s`, "m").test(stdout);
-  if (has("libx264")) return { name: "libx264", args: ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high", "-bf", "0"] };
+  if (has("libx264")) return { name: "libx264", args: ["-c:v", "libx264", "-threads", String(ENCODE_THREADS), "-preset", "medium", "-crf", "18", "-profile:v", "high", "-bf", "0"] };
   if (has("h264_videotoolbox")) return { name: "h264_videotoolbox", args: ["-c:v", "h264_videotoolbox", "-b:v", "14M", "-profile:v", "high", "-bf", "0"] };
   if (has("libopenh264")) return { name: "libopenh264", args: ["-c:v", "libopenh264", "-b:v", "14M"] };
   if (has("h264_mf")) return { name: "h264_mf", args: ["-c:v", "h264_mf", "-b:v", "14M"] };
@@ -373,16 +380,24 @@ const GIF_TRIES = [
 // (frame%03d.png), so a folder named like "run%dx", with a d or a digit
 // after its %, failed the GIF with any ffmpeg, and ffmpeg 4 failed under
 // any % ("Q3 100%") and wrote the palette outside the folder, at the path
-// cut short at its %.
+// cut short at its %. Each pass decodes the video with GIF_THREADS threads:
+// given none, ffmpeg takes one more than the cores it counts, each with
+// frames of its own. With ffmpeg 8.0.1 on 24 cores, on that video of noise
+// (see ENCODE_THREADS), the palette's pass at 960 pixels took 427 MB at most
+// and the GIF's 315 MB, and with 2 threads 289 MB and 179 MB, each about a
+// second longer.
+const GIF_THREADS = 2;
+
 async function makeGif(binary, video, file, { budget = 8 * 1024 * 1024, dir }) {
   const palette = path.join(dir, "palette.png");
+  const input = ["-threads", String(GIF_THREADS), "-i", video];
   let last = null;
   try {
     for (const { width, fps } of GIF_TRIES) {
       const scale = `fps=${fps},scale=${width}:-2:flags=lanczos`;
-      const made = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", "-i", video, "-vf", `${scale},palettegen=max_colors=256:stats_mode=full`, "-update", "1", palette]);
+      const made = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-vf", `${scale},palettegen=max_colors=256:stats_mode=full`, "-update", "1", palette]);
       if (made.code !== 0) throw new Error(`ffmpeg could not make the GIF's palette: ${lastLine(made.stderr)}`);
-      const gif = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", "-i", video, "-f", "png_pipe", "-i", palette, "-lavfi", `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, "-loop", "0", file]);
+      const gif = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-f", "png_pipe", "-i", palette, "-lavfi", `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, "-loop", "0", file]);
       if (gif.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${lastLine(gif.stderr)}`);
       const data = fs.readFileSync(file);
       if (!gifIsWhole(data)) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${CUT_SHORT}`);
@@ -395,4 +410,4 @@ async function makeGif(binary, video, file, { budget = 8 * 1024 * 1024, dir }) {
   }
 }
 
-module.exports = { findFfmpeg, ffmpegReady, pickEncoder, startVideo, makeGif, gifIsWhole, mp4Frames, run, killChildren, MISSING, GIF_TRIES, VERSION_MS };
+module.exports = { findFfmpeg, ffmpegReady, pickEncoder, startVideo, makeGif, gifIsWhole, mp4Frames, run, killChildren, MISSING, GIF_TRIES, VERSION_MS, ENCODE_THREADS, GIF_THREADS };

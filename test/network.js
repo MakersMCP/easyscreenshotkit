@@ -129,6 +129,40 @@
 // machine's own on port 80 and 443 of all its addresses, and prints one
 // line of JSON: { judged, seen, devices }, as downed() does, and the
 // requests the devices got.
+//
+// Run as
+//
+//   unshare -rm sh -c '... mount -t tmpfs tmpfs /etc/opt && ... && exec
+//     unshare -U --map-user=<uid> --map-group=<gid> node network.js typed'
+//
+// with a Chrome policy that the script put under
+// /etc/opt/chrome/policies/managed, where Google Chrome reads its managed
+// policies on Linux, it is the user who ran the test: it serves a page with
+// a field on 127.0.0.1, has the kit's own browser open it behind a run's
+// proxy whose rule notes each address it is asked about, by the proxy and
+// by the kit's watch of documents, and refuses all but the page's host and
+// port, so nothing leaves the machine, types into the field key by key as a
+// demo types, and waits 3 s. It prints one line of JSON: { value, page,
+// asked, refused }, what the field holds, the page's host and port, the
+// addresses the rule was asked about and what the proxy refused.
+//
+// Run as
+//
+//   unshare -rmn sh -c '... ip link add d0 type dummy && ... && mount --bind
+//     <resolv.conf> /etc/resolv.conf && exec unshare -U --map-user=<uid>
+//     --map-group=<gid> node network.js doh <folder>'
+//
+// with a resolv.conf that names resolvers Chrome knows a DNS over HTTPS
+// server for, as 8.8.8.8 and 1.1.1.1, and a dummy network with the default
+// route, which nothing leaves, it is the user who ran the test: it serves a
+// page on 127.0.0.1 and has the kit's own browser open it, behind a run's
+// proxy whose rule refuses all but the page's host and port, and holds it
+// there 13 s, once through each program <folder>/control and
+// <folder>/kept, given as CHROME_PATH (see the tests in proxy.test.js), or
+// through each program named after the folder, as
+// node network.js doh <folder> kept. It prints one line of JSON:
+// { runs: [{ program, page, failed }] }, the page's address and why a run
+// failed, or "".
 
 const { spawn, spawnSync } = require("node:child_process");
 const dgram = require("node:dgram");
@@ -342,9 +376,9 @@ async function outer(uid, gid) {
   const own = new Set((told.looked || []).map((name) => String(name).replace(/\.$/, "").toLowerCase()));
   // A name the kit's process looked up comes to the server again with each
   // domain of the machine's search list after it, as the system's resolver
-  // tries those once the name alone is not found: on GitHub's runners,
-  // clients2.google.com.ec2.internal for clients2.google.com. Those are the
-  // kit's own lookups too.
+  // tries those once the name alone is not found: on GitHub's runners, the
+  // name with .ec2.internal after it, for a name the kit looked up, as a
+  // page's host. Those are the kit's own lookups too.
   const searched = [...resolvConf.matchAll(/^\s*(?:search|domain)\s+(.+)$/gm)].flatMap((m) => m[1].trim().split(/\s+/)).map((d) => d.replace(/\.$/, "").toLowerCase()).filter(Boolean);
   const ownLookup = (name) => {
     const lower = String(name).toLowerCase();
@@ -386,6 +420,96 @@ async function inner(url) {
     await chrome.close();
   }
   process.stdout.write(JSON.stringify({ shown, looked: [...looked] }));
+}
+
+async function typed() {
+  const { launch, openTab, closeTab, navigate, sendInput } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+  const { guardFor, NOT_PUBLIC } = require("../skills/easyscreenshotkit/scripts/lib/address");
+  const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
+  setTimeLimit(80_000);
+  const text = "Helo wrold, thsi is a tset of teh speling ";
+  const page = http.createServer((req, res) => {
+    if (req.url !== "/") return res.writeHead(404).end();
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end('<!doctype html><html lang="en"><title>Notes</title><h1>Notes</h1><textarea id="note" rows="8" cols="60"></textarea></html>');
+  });
+  await new Promise((resolve) => page.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${page.address().port}`;
+  const at = new URL(origin).host;
+  const rule = await guardFor(`${origin}/`);
+  const asked = [];
+  const guard = {
+    ...rule,
+    refuses: async (url) => {
+      asked.push(url);
+      return new URL(url).host === at ? rule.refuses(url) : NOT_PUBLIC;
+    },
+  };
+  let value = "";
+  let refused = [];
+  const chrome = await launch({ guard });
+  try {
+    const tab = await openTab(chrome, { width: 1200, height: 800, scale: 1, mobile: false, touch: false, agent: "desktop" });
+    try {
+      await navigate(tab, `${origin}/`);
+      await tab.send("Runtime.evaluate", { expression: "document.getElementById('note').focus()" });
+      for (const ch of text) {
+        await sendInput(tab, "Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch, unmodifiedText: ch });
+        await sendInput(tab, "Input.dispatchKeyEvent", { type: "keyUp", key: ch });
+      }
+      const { result } = await tab.send("Runtime.evaluate", { expression: "document.getElementById('note').value", returnByValue: true });
+      value = String(result.value);
+      await sleep(3_000);
+    } finally {
+      await closeTab(chrome, tab);
+    }
+    refused = [...chrome.proxy.refused];
+  } finally {
+    await chrome.close();
+    page.close();
+  }
+  process.stdout.write(`${JSON.stringify({ value, page: at, asked, refused })}\n`);
+}
+
+async function doh(folder, ...named) {
+  const { launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+  const { guardFor, NOT_PUBLIC } = require("../skills/easyscreenshotkit/scripts/lib/address");
+  const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
+  const page = http.createServer((req, res) => {
+    if (req.url !== "/") return res.writeHead(404).end();
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end('<!doctype html><html lang="en"><title>Held</title><h1>Held</h1></html>');
+  });
+  await new Promise((resolve) => page.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${page.address().port}`;
+  const at = new URL(origin).host;
+  const runs = [];
+  try {
+    for (const program of named.length ? named : ["control", "kept"]) {
+      setTimeLimit(60_000);
+      process.env.CHROME_PATH = `${folder}/${program}`;
+      const rule = await guardFor(`${origin}/`);
+      const guard = { ...rule, refuses: async (url) => (new URL(url).host === at ? rule.refuses(url) : NOT_PUBLIC) };
+      const run = { program, page: `${origin}/`, failed: "" };
+      let chrome = null;
+      try {
+        chrome = await launch({ guard });
+        const tab = await openTab(chrome, { width: 1200, height: 800, scale: 1, mobile: false, touch: false, agent: "desktop" });
+        try {
+          await navigate(tab, `${origin}/`);
+          await sleep(13_000);
+        } finally {
+          await closeTab(chrome, tab);
+        }
+      } catch (err) {
+        run.failed = String((err && err.message) || err);
+      } finally {
+        if (chrome) await chrome.close();
+      }
+      runs.push(run);
+    }
+  } finally {
+    page.close();
+  }
+  process.stdout.write(`${JSON.stringify({ runs })}\n`);
 }
 
 async function alone(uid, gid, cli, folder) {
@@ -985,7 +1109,7 @@ if (require.main !== module && process.env.DIAL_TO) {
 }
 
 const [mode, ...rest] = process.argv.slice(2);
-const modes = { outer, alone, silent, own, site6, upgraded, lossy, mixed, siteMixed, routed, downed, networks, devices };
+const modes = { outer, alone, silent, own, site6, upgraded, lossy, mixed, siteMixed, routed, downed, networks, devices, typed, doh };
 if (require.main === module) (modes[mode] || inner)(...rest).catch((err) => {
   process.stdout.write(JSON.stringify({ failed: String((err && err.message) || err) }));
   process.exitCode = 1;

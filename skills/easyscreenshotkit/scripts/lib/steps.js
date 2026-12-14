@@ -18,6 +18,8 @@
 const fs = require("fs");
 const path = require("path");
 const { parseYaml } = require("./yaml");
+const { jsonText } = require("./pick");
+const { hostFits, plainHost } = require("./address");
 
 const ACTIONS = ["visit", "scroll", "click", "type", "wait", "hover", "key"];
 // Keys any step may carry, and the ones each action adds.
@@ -117,7 +119,29 @@ function normalizeStep(raw, index) {
   if (action === "visit") {
     const url = isObject(value) ? value.url : value;
     if (typeof url !== "string" || !url.trim()) fail(here, "visit needs an address or a path, e.g. /pricing");
+    // An address whose host fits in no name DNS can resolve is refused
+    // here, before new URL() reads it, where new URL() would read that host
+    // slowly: where the host holds a [, a label past ASCII longer than 1,000
+    // characters or a label written xn-- for more than 1,000 (see
+    // standsFor() in address.js), such labels of more than 2,000 characters
+    // together, a label past ASCII in a host written in more than 3,048
+    // characters, or a label written xn-- in one of more than 33,240 (see
+    // hostFits() and plainHost() in address.js).
+    // new URL() takes time that grows with a label past ASCII times the
+    // different characters in it, and holds the thread meanwhile: with
+    // 0.1.4, a visit to a host of one label of 1,000,000 Chinese characters,
+    // in a steps file of 3 MB, kept a demo given --timeout 60 going for 67 s
+    // before the step failed. Any other host is read in a few ms at most,
+    // and a visit to one is kept, as the kit opens a name under localhost
+    // with a label longer than 63 without asking DNS. The demo.yaml of a
+    // tour of one visits it as new URL() writes it, a label past ASCII in its
+    // xn-- form, which is held to the bounds of the characters it stands for
+    // and so is kept wherever the name as written would be, but where new
+    // URL() maps labels to more characters than those bounds, one alone or
+    // together, as it maps U+3316 to six. A path, and an address whose host
+    // fits, are kept as written.
     step.url = url.trim();
+    if (!hostFits(step.url) && !plainHost(step.url)) fail(here, "its host is longer than any name DNS can resolve, 253 characters or a label of 63");
   } else if (action === "scroll") {
     const spec = isObject(value) ? { ...value, by: num(value.by), to: num(value.to) } : typeof num(value) === "number" ? { by: num(value) } : { to: value };
     if (spec.by === undefined) delete spec.by;
@@ -237,7 +261,12 @@ function hideRefusal(selector, what) {
   return why ? `${what}, and ${shownSelector(selector)} is not one: ${why}` : "";
 }
 
-// A parsed steps file, as {url, hide, steps}.
+// A parsed steps file, as {url, hide, steps}. Its url:, the address a demo
+// opens where it is given none (see makeDemo() in demo.js), is held to the
+// bounds a visit's address is held to, before the URL parser reads it (see
+// normalizeStep()): read as it came, url: http://<100,000 CJK
+// ideographs>.example/ took a demo given no address 5 reads of it, 6.8 s,
+// before it failed as a name that could not be looked up (Node.js 22.22).
 function normalizeSteps(doc) {
   const top = Array.isArray(doc) ? { steps: doc } : doc;
   if (!isObject(top)) throw new StepError("a steps file holds a list of steps, or url: and steps:");
@@ -245,6 +274,7 @@ function normalizeSteps(doc) {
   if (!Array.isArray(top.steps) || !top.steps.length) throw new StepError("steps: needs at least one step");
   if (top.steps.length > 200) throw new StepError("a demo takes at most 200 steps");
   if (top.url !== undefined && (typeof top.url !== "string" || !top.url.trim())) throw new StepError("url takes a web address");
+  if (top.url !== undefined && !hostFits(top.url.trim()) && !plainHost(top.url.trim())) throw new StepError("url: its host is longer than any name DNS can resolve, 253 characters or a label of 63");
   const hide = top.hide === undefined || top.hide === null ? [] : Array.isArray(top.hide) ? top.hide : [top.hide];
   if (hide.some((selector) => typeof selector !== "string" || !selector.trim())) throw new StepError("hide takes CSS selectors");
   for (const selector of hide) {
@@ -300,8 +330,13 @@ function targetText(target) {
 }
 
 // Steps back as a steps file, so a tour can be edited and recorded again.
+// Each value is written in double quotes as a JSON string is, which YAML
+// reads the same, with what a site wrote in it as in the kit's JSON files
+// (see pick.js jsonText()): a link's words or a heading in a label or a
+// target keep no control, no direction override and nothing that shows
+// nothing, and read back as they were but for that.
 function toYaml({ url, hide = [], steps }, header = []) {
-  const q = (value) => (typeof value === "number" ? String(value) : JSON.stringify(value));
+  const q = (value) => (typeof value === "number" ? String(value) : jsonText(value));
   const lines = header.map((line) => `# ${line}`);
   if (url) lines.push(`url: ${q(url)}`);
   if (hide.length) lines.push("hide:", ...hide.map((selector) => `  - ${q(selector)}`));
