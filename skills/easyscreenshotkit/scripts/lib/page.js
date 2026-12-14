@@ -10,7 +10,7 @@
 const { timeLeft, sleep } = require("./time");
 const { joinScreens } = require("./png");
 const { sendInput, screenshot, evaluateOwn, CLOSED_UNDER } = require("./chrome");
-const { keptOut, digestOf, shownAddress, ADDRESS_SHOWN } = require("./address");
+const { keptOut, digestOf, shownAddress, ownCopy, ADDRESS_SHOWN } = require("./address");
 const { authorityOf, keyOf, keyOfUrl, kindOf, AUTHORITY_MOST } = require("./proxy");
 
 const STEP_PAUSE_MS = 350;
@@ -334,7 +334,7 @@ function whereOf(url) {
   }
   const at = url.lastIndexOf("@", end - 1);
   const host = at >= start ? at + 1 : start;
-  if (end - host <= AUTHORITY_MOST) return structuredClone(`${url.slice(0, start)}${url.slice(host, end)}/`);
+  if (end - host <= AUTHORITY_MOST) return ownCopy(`${url.slice(0, start)}${url.slice(host, end)}/`);
   let parsed;
   try {
     parsed = new URL(`${url.slice(0, start)}${url.slice(host, end)}/`);
@@ -342,7 +342,7 @@ function whereOf(url) {
     return "";
   }
   const authority = authorityOf(parsed);
-  if (authority.length <= AUTHORITY_MOST) return structuredClone(`${parsed.protocol}//${authority}/`);
+  if (authority.length <= AUTHORITY_MOST) return ownCopy(`${parsed.protocol}//${authority}/`);
   return { key: keyOf(kindOf(url), authority), out: keptOut(parsed) };
 }
 

@@ -240,7 +240,10 @@ test("a steps file's visit whose host is longer than any name DNS can resolve is
   // The xn-- forms new URL() writes, made before the parser is counted.
   let few = "";
   for (let i = 0; i < 100_000; i++) few += String.fromCodePoint(0x4e00 + (i % 20));
-  const fewXn = new URL(`http://${few}.localhost/`).hostname.split(".")[0];
+  // Node 24.23's new URL() refuses the label of 100,000 (Invalid URL), where
+  // Node 22 wrote its xn-- form, so the xn-- form is of the first 2,000.
+  const fewXn = new URL(`http://${few.slice(0, 2_000)}.localhost/`).hostname.split(".")[0];
+  assert.equal(fewXn.length, 2_006);
   const xn64 = new URL(`http://${"ü".repeat(64)}.localhost:3000/`).hostname.split(".")[0];
   assert.equal(xn64, `xn--tda${"a".repeat(63)}`);
   assert.equal(new URL(`http://${"a".repeat(70)}.ü.localhost:3000/`).hostname, `${"a".repeat(70)}.xn--tda.localhost`);
@@ -283,8 +286,9 @@ test("a steps file's visit whose host is longer than any name DNS can resolve is
     for (let i = 0; i < 100_000; i++) wide += String.fromCodePoint(0x4e00 + (i % 20_000));
     const refused = [
       // One label past ASCII longer than 1,000 characters: 100,000
-      // ideographs, 100,000 of 20 different ones and its xn-- form, 1,001
-      // different ones with spaces around, and 1,001 once an escape is read.
+      // ideographs, 100,000 of 20 different ones and the xn-- form of 2,000
+      // of them, 1,001 different ones with spaces around, and 1,001 once an
+      // escape is read.
       `http://${wide}.example/`,
       `http://${few}.localhost/`,
       `http://${fewXn}.localhost/`,

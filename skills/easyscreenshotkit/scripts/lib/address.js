@@ -102,7 +102,17 @@ function shownAddress(raw) {
   const text = String(raw == null ? "" : raw);
   if (text.length <= ADDRESS_SHOWN) return text;
   const code = text.charCodeAt(ADDRESS_SHOWN - 1);
-  return structuredClone(text.slice(0, code >= 0xd800 && code <= 0xdbff ? ADDRESS_SHOWN - 1 : ADDRESS_SHOWN));
+  return ownCopy(text.slice(0, code >= 0xd800 && code <= 0xdbff ? ADDRESS_SHOWN - 1 : ADDRESS_SHOWN));
+}
+
+// A string of its own with the same UTF-16 code units, a lone surrogate
+// included, made from their bytes, so it keeps nothing of the string it was
+// cut from. structuredClone() made such a copy on Node 22 and 24.22, but
+// what it gave back on Node 24.23.0 still kept the whole string: 2,000
+// addresses of 100,000 characters, each cut to 200, kept 191 MB on GitHub's
+// Ubuntu 22.04 runner, where Node 22 kept under 20 MB.
+function ownCopy(text) {
+  return Buffer.from(text, "utf16le").toString("utf16le");
 }
 
 // A digest of a whole address, which a record that keeps less of it, or
@@ -1665,4 +1675,4 @@ function throughNoProxy(message, given = "") {
   return `${text}${/[.!?]$/.test(text) ? "" : "."} easyscreenshotkit does not use the proxy ${name} names: its browser and its own requests connect to each site themselves, so on a network that reaches the web only through that proxy, it reaches no site.`;
 }
 
-module.exports = { guardFor, getChecked, shownAddress, digestOf, RECORDS_MOST, ADDRESS_SHOWN, hostOf, hostFits, plainHost, unescaped, noEnd, sharedAddresses, notPublicIp, ownIp, kernel, interfacesUnread, hostRefusals, refusalsProblem, unresolvedError, refusedError, otherPort, refusedHere, stopLookups, throughNoProxy, keptOut, NOT_WEB, NOT_PUBLIC, NOT_GIVEN, UNRESOLVED, UPDATER_HOST, KEPT_OUT, REFUSE_SETTING };
+module.exports = { guardFor, getChecked, shownAddress, ownCopy, digestOf, RECORDS_MOST, ADDRESS_SHOWN, hostOf, hostFits, plainHost, unescaped, noEnd, sharedAddresses, notPublicIp, ownIp, kernel, interfacesUnread, hostRefusals, refusalsProblem, unresolvedError, refusedError, otherPort, refusedHere, stopLookups, throughNoProxy, keptOut, NOT_WEB, NOT_PUBLIC, NOT_GIVEN, UNRESOLVED, UPDATER_HOST, KEPT_OUT, REFUSE_SETTING };
