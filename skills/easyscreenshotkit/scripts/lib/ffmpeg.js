@@ -133,21 +133,21 @@ function killChildren() {
   return count;
 }
 
-// Runs ffmpeg to its end: { code, signal, stdout, stderr }, and late when
-// it was still running after `timeout` ms and was killed. A program that a
-// wrapper script started and left running can hold the output open after
-// the script itself has ended: what was read is taken EXIT_GRACE_MS after
-// the end, or once `timeout` ms are up if that comes first, and the leftover
-// is not waited on. It was, whenever the script ended before the limit, and
-// a script that had answered at once was then said to have given no answer
-// in that time, or held the demo for as long as its leftover ran. The
-// output is let go of then, so the leftover does not hold the run's own
-// process either.
+// Runs ffmpeg to its end, in the folder `cwd` when given: { code, signal,
+// stdout, stderr }, and late when it was still running after `timeout` ms
+// and was killed. A program that a wrapper script started and left running
+// can hold the output open after the script itself has ended: what was
+// read is taken EXIT_GRACE_MS after the end, or once `timeout` ms are up if
+// that comes first, and the leftover is not waited on. It was, whenever the
+// script ended before the limit, and a script that had answered at once
+// was then said to have given no answer in that time, or held the demo for
+// as long as its leftover ran. The output is let go of then, so the
+// leftover does not hold the run's own process either.
 const EXIT_GRACE_MS = 1_000;
 
-function run(binary, args, { timeout = 600_000 } = {}) {
+function run(binary, args, { timeout = 600_000, cwd = undefined } = {}) {
   return new Promise((resolve, reject) => {
-    const child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] }));
+    const child = track(spawn(binary, args, { cwd, stdio: ["ignore", "pipe", "pipe"] }));
     let stdout = "";
     let stderr = "";
     let late = false;
@@ -382,28 +382,38 @@ const GIF_TRIES = [
 ];
 
 // The palette is a PNG file of its own, written as one picture and read
-// back as one: ffmpeg otherwise reads a % in its path as a frame number
-// (frame%03d.png), so a folder named like "run%dx", with a d or a digit
-// after its %, failed the GIF with any ffmpeg, and ffmpeg 4 failed under
-// any % ("Q3 100%") and wrote the palette outside the folder, at the path
-// cut short at its %. Each pass decodes the video with GIF_THREADS threads:
-// given none, ffmpeg takes one more than the cores it counts, each with
-// frames of its own. With ffmpeg 8.0.1 on 24 cores, on that video of noise
-// (see ENCODE_THREADS), the palette's pass at 960 pixels took 427 MB at most
-// and the GIF's 315 MB, and with 2 threads 289 MB and 179 MB, each about a
-// second longer.
+// back as one, palette.png in `dir`, which both passes are started in and
+// given it by that name alone. ffmpeg reads a % in a picture's path as a
+// frame number (frame%03d.png), so a folder named like "run%dx", with a d
+// or a digit after its %, failed the GIF with any ffmpeg, and ffmpeg 4
+// failed under any % ("Q3 100%") and wrote the palette outside the folder,
+// at the path cut short at its %. And ffmpeg 4.4 to 7 hold the path of a
+// picture their image2 muxer writes in 1024 bytes, and cut a longer one
+// there: 4.4.2 wrote a palette meant for a path of 1033 bytes as p, its
+// first 1023 bytes, in the same folder, and one meant for a path of 1100
+// bytes, cut inside a folder's name, into the folder above as a file of
+// that cut name, each ending with 0, and the GIF's pass then found no
+// palette, so a demo into an out folder of 1000 or 1100 bytes failed at
+// its end and left that file behind, where 8.0.1 and 9.0.2 wrote each
+// whole. The video and the GIF go by their whole paths, which no version
+// cut, about 1150 bytes in such a demo. Each pass decodes the video with
+// GIF_THREADS threads: given none, ffmpeg takes one more than the cores it
+// counts, each with frames of its own. With ffmpeg 8.0.1 on 24 cores, on
+// that video of noise (see ENCODE_THREADS), the palette's pass at 960
+// pixels took 427 MB at most and the GIF's 315 MB, and with 2 threads 289
+// MB and 179 MB, each about a second longer.
 const GIF_THREADS = 2;
 
 async function makeGif(binary, video, file, { budget = 8 * 1024 * 1024, dir }) {
-  const palette = path.join(dir, "palette.png");
+  const palette = "palette.png";
   const input = ["-threads", String(GIF_THREADS), "-i", video];
   let last = null;
   try {
     for (const { width, fps } of GIF_TRIES) {
       const scale = `fps=${fps},scale=${width}:-2:flags=lanczos`;
-      const made = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-vf", `${scale},palettegen=max_colors=256:stats_mode=full`, "-update", "1", palette]);
+      const made = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-vf", `${scale},palettegen=max_colors=256:stats_mode=full`, "-update", "1", palette], { cwd: dir });
       if (made.code !== 0) throw new Error(`ffmpeg could not make the GIF's palette: ${lastLine(made.stderr)}`);
-      const gif = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-f", "png_pipe", "-i", palette, "-lavfi", `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, "-loop", "0", file]);
+      const gif = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-f", "png_pipe", "-i", palette, "-lavfi", `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, "-loop", "0", file], { cwd: dir });
       if (gif.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${lastLine(gif.stderr)}`);
       const data = fs.readFileSync(file);
       if (!gifIsWhole(data)) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${CUT_SHORT}`);
@@ -412,7 +422,7 @@ async function makeGif(binary, video, file, { budget = 8 * 1024 * 1024, dir }) {
     }
     return { ...last, overBudget: true };
   } finally {
-    fs.rmSync(palette, { force: true });
+    fs.rmSync(path.join(dir, palette), { force: true });
   }
 }
 

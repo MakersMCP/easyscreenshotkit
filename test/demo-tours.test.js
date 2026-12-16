@@ -320,6 +320,112 @@ test("demo.gif is made in a folder whose path holds a %, and nothing is written 
   }
 });
 
+// ffmpeg 4.4 to 7 cut the path of a picture their image2 muxer writes past
+// 1023 bytes (lib/ffmpeg.js makeGif): 4.4.2 wrote a palette meant for a
+// path of 1033 bytes to another name in its folder, and one meant for a
+// path of 1100 bytes into the folder above, each with exit 0, and the GIF
+// then failed, so a demo into an out folder of 1000 or 1100 bytes failed at
+// its end and left that file behind. The palette goes to ffmpeg by its name
+// alone, both passes started in its folder. The recorder stands in for
+// ffmpeg and notes, for each run, the longest word it was given that names
+// a picture, and the folder it was started in.
+
+// A folder under `from` whose whole path is `bytes` long, made.
+function deepFolder(from, bytes) {
+  let at = from;
+  let need = bytes - Buffer.byteLength(at);
+  while (need > 0) {
+    let take = need > 202 ? 201 : need;
+    if (need - take === 1) take -= 1;
+    at = path.join(at, "d".repeat(take - 1));
+    need -= take;
+  }
+  fs.mkdirSync(at, { recursive: true });
+  return at;
+}
+
+// Every file under `base`, by its whole path, sorted.
+const filesUnder = (base) =>
+  fs
+    .readdirSync(base, { recursive: true })
+    .map((name) => path.join(base, name))
+    .filter((file) => fs.statSync(file).isFile())
+    .sort();
+
+function pictureRecorder(root) {
+  const log = path.join(root, "runs.log");
+  const file = path.join(root, "ffmpeg-recorder");
+  fs.writeFileSync(file, `#!/bin/sh\nn=0\nfor w; do case "$w" in *.png) [ \${#w} -gt $n ] && n=\${#w} ;; esac; done\necho "$n $(pwd -P)" >> ${sh(log)}\nexec ${sh(ffmpeg)} "$@"\n`, { mode: 0o755 });
+  const runs = () => fs.readFileSync(log, "utf8").trim().split("\n").map((line) => [Number(line.slice(0, line.indexOf(" "))), line.slice(line.indexOf(" ") + 1)]);
+  return { file, runs };
+}
+
+test("demo.gif is made in a folder whose palette's path passes 1023 bytes, which ffmpeg 4.4 to 7 cut, the palette given by its name alone, and nothing is written outside it", { skip: (!ffmpeg && "no ffmpeg installed") || (process.platform === "win32" && "the recorder is a shell script"), timeout: 120_000 }, async () => {
+  const root = tempDir();
+  try {
+    const video = path.join(root, "demo.mp4");
+    const made = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10:duration=1", "-pix_fmt", "yuv420p", video], { encoding: "utf8" });
+    assert.equal(made.status, 0, made.stderr);
+    const tools = pictureRecorder(root);
+    const started = [];
+    // Past the bound inside the palette's name, and inside a folder's name.
+    for (const bytes of [1033, 1100]) {
+      const base = path.join(root, String(bytes));
+      const frames = deepFolder(base, bytes - Buffer.byteLength("/palette.png"));
+      assert.equal(Buffer.byteLength(path.join(frames, "palette.png")), bytes);
+      started.push(fs.realpathSync(frames), fs.realpathSync(frames));
+      const gif = path.join(root, `demo-${bytes}.gif`);
+      const told = await makeGif(tools.file, video, gif, { dir: frames });
+      assert.deepEqual([told.width, told.height], [960, 540], String(bytes));
+      assert.ok(gifIsWhole(fs.readFileSync(gif)), `${bytes}: the GIF is whole`);
+      // The palette is gone, and no file of a cut name is anywhere.
+      assert.deepEqual(filesUnder(base), [], `${bytes}: nothing is left under the folder`);
+    }
+    // Each pass of each GIF named the palette by its name alone, started in
+    // its folder.
+    assert.deepEqual(tools.runs(), started.map((at) => [11, at]));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its GIF's palette given to ffmpeg by its name alone, and writes nothing outside it", { skip: missing || (process.platform === "win32" && "the recorder is a shell script"), timeout: 300_000 }, async () => {
+  const { server, origin } = await fixture();
+  const root = tempDir();
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, "steps:\n  - visit: /\n  - wait: 0.5\n");
+  const tools = pictureRecorder(root);
+  const outs = [];
+  try {
+    for (const bytes of [1000, 1100]) {
+      const base = path.join(root, String(bytes));
+      const out = deepFolder(base, bytes);
+      assert.equal(Buffer.byteLength(out), bytes);
+      outs.push(fs.realpathSync(out));
+      const run = await runUntilOver(CLI, ["demo", origin, "--steps", steps, "--json", "--out", out], { env: { ...process.env, FFMPEG_PATH: tools.file } });
+      assert.equal(run.held, undefined, `${bytes}: the demo printed steps.json and had not exited 20 s later\n${run.stderr}`);
+      assert.equal(run.status, 0, `${bytes}: ${run.stderr}\nleft: ${filesUnder(base).map((file) => path.relative(base, file).replace(/d{2,}/g, (m) => `d{${m.length}}`)).join(", ")}`);
+      assert.deepEqual(filesUnder(base), ["demo.gif", "demo.mp4", "poster.png", "steps.json"].map((name) => path.join(out, name)), `${bytes}: the demo's files, and nothing else`);
+      assert.ok(gifIsWhole(fs.readFileSync(path.join(out, "demo.gif"))), `${bytes}: the GIF is whole`);
+      assert.ok(mp4Frames(path.join(out, "demo.mp4")) > 0, `${bytes}: the video is whole`);
+    }
+    // Every run of ffmpeg that named a picture named the palette alone,
+    // started in the frames folder of the demo's part folder in the out
+    // folder; the others named none.
+    const named = tools.runs().filter(([n]) => n > 0);
+    assert.ok(named.length >= 4, `${named.length} runs named a picture`);
+    for (const [n, at] of named) {
+      assert.equal(n, 11, `ffmpeg was given a picture's path of ${n} bytes`);
+      assert.equal(path.basename(at), "frames");
+      assert.match(path.basename(path.dirname(at)), /^\.easyscreenshotkit-part-/);
+      assert.ok(outs.includes(path.dirname(path.dirname(at))), "in an out folder");
+    }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // A whole GIF and MP4 as ffmpeg writes them, and the same files cut short at
 // any point: what the run reads before it counts a file as made.
 test("a GIF or a video cut short is told from a whole one, by its blocks and by its index", { skip: !ffmpeg && "no ffmpeg installed", timeout: 60_000 }, () => {
