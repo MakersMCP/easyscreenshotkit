@@ -171,3 +171,52 @@ test("SKILL.md has the assistant run the kit only with --params-once and a param
   assert.match(USAGE, /\n {7}easyscreenshotkit --params - \| --params-once <file> \| --params <file>\n/);
   assert.ok(readme.includes("npx easyscreenshotkit@latest --params - | --params-once <file> | --params <file>"));
 });
+
+// SKILL.md's troubleshooting names the words of each refusal of a member or
+// a value the parameters give, which the assistant writes again in a new
+// file: the first build of 0.2.0 left out "is an option of the demo" and
+// "is an option of the screenshots", which an option of the other command
+// gets (lib/options.js build()), and "needs a value" (its verify's note),
+// and so did it a NUL, a command other than demo, a url that is no text
+// and --zoom with --no-zoom.
+test("SKILL.md's line on the refusals of the parameters names words of each refusal of a member or a value, an option of the other command and an empty value among them", () => {
+  const { readObject, build } = require("../skills/easyscreenshotkit/scripts/easyscreenshotkit");
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "easyscreenshotkit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const line = /After a run with the parameters, (.*?) means a member or a value to write again/.exec(skill);
+  assert.ok(line, "SKILL.md has the line");
+  const words = [...line[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const refusal = (object) => {
+    try {
+      build(readObject(object));
+    } catch (err) {
+      return err.message;
+    }
+    assert.fail(`${JSON.stringify(object)} is taken`);
+  };
+  for (const object of [
+    { url: "acme.com", wat: 1 },
+    { "--url": "acme.com" },
+    { url: "acme.com", out: "" },
+    { url: "acme.com", page: [""] },
+    { url: "acme.com", sizes: [] },
+    { url: "acme.com", sizes: "" },
+    { url: "a\u0000b" },
+    { command: "film", url: "acme.com" },
+    { url: 3 },
+    { url: "acme.com", out: 1 },
+    { url: "acme.com", pages: true },
+    { url: "acme.com", page: [1] },
+    { url: "acme.com", sizes: 3 },
+    { url: "acme.com", json: "yes" },
+    { command: "demo", url: "acme.com", zoom: 2, "no-zoom": true },
+    { help: true },
+    { "pwa-check": "acme.com", out: "x" },
+    { url: "acme.com", fps: 30 },
+    { url: "acme.com", background: "red" },
+    { command: "demo", url: "acme.com", sizes: "desktop" },
+    { command: "demo", url: "acme.com", pwa: true },
+  ]) {
+    const said = refusal(object);
+    assert.ok(words.some((word) => said.includes(word)), `${JSON.stringify(object)}: ${said}`);
+  }
+});
