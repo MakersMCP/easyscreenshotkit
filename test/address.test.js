@@ -2956,7 +2956,7 @@ test("every word built from an address of 10,000 characters names it by its firs
   holds("--pwa-check's host not found", reasonOf({ code: "ENOTFOUND", hostname: host }), { whole: host, mark: "..." });
   // A page made ready that sends itself on to an address the browser could
   // not open, at the last depth (see replacedAsReady() in record.js), as the
-  // stand-in of shots.test.js has it with a short address.
+  // stand-in of shots-recording.test.js has it with a short address.
   const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "esk-words-"));
   try {
     const ready = new Recorder({ gone: () => false }, { dir, base: site });

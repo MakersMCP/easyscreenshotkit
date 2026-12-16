@@ -343,8 +343,8 @@ test("a short crossfade that comes and ends within a longer one leaves the longe
 // + 0.3 is above 57 / 30. That frame starts the crossfade, with the page
 // before drawn whole. With one cut the new page did not show whole for that
 // frame before its crossfade began, and with two, as R1 makes them in
-// shots.test.js (/b at 1.592 s, /a again at that sum), the page between
-// was not left out of that frame.
+// shots-recording.test.js (/b at 1.592 s, /a again at that sum), the page
+// between was not left out of that frame.
 test("a crossfade starts at the first frame of the video that shows its cut's own frame, also where the cut's time is summed a little above that frame's", () => {
   const cutAt = 1.592 + 0.008 + 0.3;
   assert.ok(57 / 30 < cutAt && cutAt - 57 / 30 < 1e-6, String(cutAt));

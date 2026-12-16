@@ -714,7 +714,7 @@ class Recorder {
     // keepOut() in chrome.js). Kept, such a request stayed in docsOut for
     // the rest of the demo, so wentNowhere() never held again, and a move
     // the page ended itself waited out DOC_WAIT_MS or the 40 s of
-    // waitForAsked() (a stand-in in shots.test.js).
+    // waitForAsked() (a stand-in in shots-browser.test.js).
     tab.on("Page.frameNavigated", (p) => {
       if (!p.frame || p.frame.parentId || p.frame.id !== this.frameId) return;
       for (const doc of [...this.docsOut.values()]) {
@@ -883,7 +883,7 @@ class Recorder {
   // in one of the others failed only after that wait had run out its time,
   // or, in redrawn()'s wait for the drawing to hold still, after a read had
   // equalled the one before three times running, as the reads of a crashed
-  // tab all give the same nothing. The tests in shots.test.js of a demo
+  // tab all give the same nothing. The tests in shots-waits.test.js of a demo
   // whose tab crashes while it waits give the times on Chrome 155.
   lost() {
     return Boolean(this.crashed) || Boolean(this.chrome && this.chrome.gone());
@@ -2303,7 +2303,7 @@ class Recorder {
     // taken back to that window's start, where follow() puts the video (see
     // stopLive()): ended at the step's end there, a step whose hold waited
     // for such a move ended after the next step started, by the time it
-    // waited less NAV_HOLD (a stand-in in shots.test.js).
+    // waited less NAV_HOLD (a stand-in in shots-limits.test.js).
     if (this.navAt) {
       const live = this.live;
       const at = this.navAt;

@@ -2289,8 +2289,8 @@ test("a site a server serves at its own address, given by a name that moves on t
 
 // A page's speculation rules have a browser whose own preloading is on fetch
 // an address before any move there: the kit's browser runs with it off, and
-// one that preloads is not used (see shots.test.js), but the proxy refuses
-// such a fetch all the same. Here a browser started by the test, its
+// one that preloads is not used (see shots-rules.test.js), but the proxy
+// refuses such a fetch all the same. Here a browser started by the test, its
 // preloading on, goes through the kit's proxy, and the prefetch of another
 // port of this machine reaches nothing but the proxy's refusal; without the
 // proxy the other program got the browser's GET /prefetched.

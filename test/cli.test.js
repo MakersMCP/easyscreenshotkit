@@ -47,7 +47,7 @@ test("the skill folder carries its own version, the same as the package's, the l
 // same lack stops nothing, and the tests that need it skip as before.
 test("on CI a test file that needs a browser or ffmpeg fails where the machine lacks one, and elsewhere the lack only skips the tests that need it", { timeout: 180_000 }, () => {
   const files = fs.readdirSync(__dirname).filter((name) => name.endsWith(".test.js") && /\bfind(Chrome|Ffmpeg)\(/.test(fs.readFileSync(path.join(__dirname, name), "utf8")));
-  for (const one of ["cli.test.js", "demo.test.js", "proxy.test.js", "shots.test.js"]) assert.ok(files.includes(one), `${one} looks for the browser or ffmpeg: ${files.join(" ")}`);
+  for (const one of ["cli.test.js", "demo-tours.test.js", "demo-pages.test.js", "demo-clicks.test.js", "demo-moves.test.js", "proxy.test.js", "shots-pages.test.js", "shots-views.test.js", "shots-browser.test.js", "shots-recording.test.js", "shots-waits.test.js", "shots-rules.test.js", "shots-limits.test.js"]) assert.ok(files.includes(one), `${one} looks for the browser or ffmpeg: ${files.join(" ")}`);
   const none = path.join(os.tmpdir(), `easyscreenshotkit-none-${process.pid}-${Date.now()}`);
   assert.ok(!fs.existsSync(none));
   // The test runner's own mark is left out, so each file runs as it does on
