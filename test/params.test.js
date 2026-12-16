@@ -969,13 +969,15 @@ test("the hostile set of I8 in every member of the parameters: none is taken for
 });
 
 // The words of a run stopped by a signal, which ends next, went out in one
-// write in 0.1.5: on a pipe that a reader had not emptied, as a full one, a
-// write that cannot wait fails with EAGAIN, and the words were lost. They go
+// write in 0.1.5: on a pipe that a reader had not emptied, as a full one,
+// that write failed with EAGAIN where the pipe does not wait, as Node opens
+// a run's stdout once the run wrote to it, and the words were lost. They go
 // through writeAll now (outdir.js say()), which writes on as the reader
 // takes what is there. Here the run's stdout is a named pipe the test fills
-// first, the run waits on a browser that never answers, and the test stops
-// it with SIGTERM, then reads the pipe: the JSON of the stop comes whole
-// after what filled it.
+// first, opened by the run as it is once written to (fixtures/stdout-open.js),
+// the run waits on a browser that never answers, and the test stops it with
+// SIGTERM, then reads the pipe: the JSON of the stop comes whole after what
+// filled it.
 test("the words of a run stopped by a signal reach stdout whole through a pipe that was full when they came, as the reader takes what is there", { skip: process.platform === "win32" && "named pipes and signals" }, async () => {
   const fifo = path.join(dir, "stop-fifo");
   assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
@@ -996,7 +998,7 @@ test("the words of a run stopped by a signal reach stdout whole through a pipe t
   const mute = write("stop-browser", `#!/bin/sh\necho started > '${started}'\nexec sleep 60\n`);
   fs.chmodSync(mute, 0o755);
   const out = path.join(dir, "stop-out");
-  const child = spawn(process.execPath, [CLI, "--params", "-"], { cwd: dir, env: { ...env, CHROME_PATH: mute }, stdio: ["pipe", writer, "pipe"] });
+  const child = spawn(process.execPath, ["--require", path.join(FIXTURES, "stdout-open.js"), CLI, "--params", "-"], { cwd: dir, env: { ...env, CHROME_PATH: mute }, stdio: ["pipe", writer, "pipe"] });
   fs.closeSync(writer);
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
