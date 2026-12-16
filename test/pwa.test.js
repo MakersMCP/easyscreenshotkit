@@ -557,7 +557,7 @@ test("--pwa-check of a manifest file with a screenshot it does not read says so,
     // there are their own: a manifest file from elsewhere can name any
     // program there, and the check given that address reads it.
     const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "easyscreenshotkit", "SKILL.md"), "utf8");
-    assert.match(skill, /When the report names the address that reads one on another port of a host on the public internet, run the check again with that address before you say whether Chrome shows it; for one at an address of the machine or its network, only when the user says the manifest and that server are their own/);
+    assert.match(skill, /When the report gives the parameters that read one on another port of a host on the public internet, `\{"pwa-check": "<that address>"\}`, write them to a new file and check again with them before you say whether Chrome shows it; for one at an address of the machine or its network, only when the user says the manifest and that server are their own/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

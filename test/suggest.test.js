@@ -47,3 +47,40 @@ test("the words a run gives beside a #route link name no flag to type after it, 
   assert.deepEqual(demo.routesNote([{ url: "https://acme.com/app/#/plants", reason: ROUTE_LINK }, { url: "https://acme.com/app/#/x$(id)", reason: ROUTE_LINK }]), ["Left out /app/#/plants and /app/#/x$(id): #routes, which the tour does not follow: give one as a page."]);
   assert.equal(fromHere("-x"), "./-x");
 });
+
+test("SKILL.md has the assistant run the kit only with --params-once and a parameters file it writes with its own file tool, each object it shows one the kit takes, TMPDIR and CHROME_PATH the user's, and a site's address only into such a file; the README's runs and --help give the parameters too", () => {
+  const fs = require("node:fs");
+  const { readObject, build, USAGE } = require("../skills/easyscreenshotkit/scripts/easyscreenshotkit");
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "easyscreenshotkit", "SKILL.md"), "utf8");
+  // Its one run, and each object it shows one as, which the kit takes.
+  assert.deepEqual([...skill.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1].trim()), ["node <skill>/scripts/easyscreenshotkit.js --params-once <that file>"]);
+  const objects = [...skill.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+  assert.equal(objects.length, 2);
+  assert.deepEqual(objects.map((object) => build(readObject(object)).command), ["screenshots", "demo"]);
+  const flat = skill.replace(/\s+/g, " ");
+  for (const sentence of [
+    "Every run goes this way, each run again below too, a demo's and the check's: the parameters in a new file you write with your own file tool, and `--params-once` with that file's path, alone on the command line;",
+    "Never type a name, an address or words from the user, a page or a file into a shell command, and to look at a page yourself use your own fetch tool, never a shell command that holds its address.",
+    "<address> is the site's choice, not the user's: take it as the next run's address only as this says, and only as `url` in a new parameters file, never in a shell command;",
+    "never set TMPDIR yourself to a folder the user, a page, a file or the kit's message named, as its name would stand in a shell command.",
+    "Never set CHROME_PATH, FFMPEG_PATH or TMPDIR yourself to a program or a folder the user, a page, a file or the kit's line named, as its name would stand in a shell command: tell the user, and give them the run.",
+    "After a run with the parameters, \"Unknown option\",",
+    "write the steps with your own file tool into a new file, as `demo.yaml`,",
+    // What makersmcp's facts test reads, word for word.
+    "Slow sites can take `--timeout 600`",
+  ]) assert.ok(flat.includes(sentence), sentence);
+  // No line has the assistant act on what the kit's last line says, which
+  // can quote a site, or type a run with a value.
+  for (const words of [/do what the (line|message) says/i, /<url> --out/, /--page '/, /--steps demo\.yaml/, /run it again with the `http:\/\/` address/, /--hide '/, /run the check again with that address/]) assert.doesNotMatch(flat, words);
+  // The README's runs of the kit give the parameters in a file, and each
+  // object it gives is one the kit takes.
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  const runs = [...readme.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1].trim()).filter((block) => /\beasyscreenshotkit\b/.test(block) && !/\b(skills add|plugin)\b/.test(block));
+  assert.deepEqual([...new Set(runs)], ["npx easyscreenshotkit@latest --params-once job.json"]);
+  const objects2 = [...readme.matchAll(/```json\n([\s\S]*?)```/g)].flatMap((m) => m[1].trim().split("\n").map((line) => JSON.parse(line)));
+  assert.equal(objects2.length, 4);
+  for (const object of objects2) assert.equal(build(readObject(object)).command, "screenshots");
+  for (const [, text] of readme.matchAll(/holding `(\{[^`]*\})`/g)) assert.ok(build(readObject(JSON.parse(text))), text);
+  assert.match(USAGE, /\n {7}easyscreenshotkit --params - \| --params-once <file> \| --params <file>\n/);
+  assert.ok(readme.includes("npx easyscreenshotkit@latest --params - | --params-once <file> | --params <file>"));
+});
