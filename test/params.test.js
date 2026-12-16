@@ -738,6 +738,65 @@ test("anything but an object at the top of the parameters is refused at once, an
   assert.ok(rss < 512 * 1048576, `escaped quotes: ${rss} bytes`);
 });
 
+// README and SKILL.md said nothing of the rules of the file of
+// parameters, of what its refusals mean and of the hidden file a run killed
+// in the instant of its removal leaves, until reframekit's settled
+// params.js came to this kit; the words they quote are held to the code.
+test("a refusal of the file of parameters or of its text, made before the object is read, goes to stderr only, json true or not, and README and SKILL.md tell each refusal of the parameters as it is, in words the code gives: what became of a --params-once file where one was there, and nothing where none was", () => {
+  for (const text of [`{"json": true, "url": ${"[".repeat(9)}1${"]".repeat(9)}}`, `{"json": true, ${Array.from({ length: 65 }, (_, i) => `"m${i}": 1`).join(", ")}}`, '[{"json": true}]', '{"json": true,']) {
+    const r = runParams(text);
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stdout, "", text.slice(0, 40));
+    assert.match(r.stderr, /^easyscreenshotkit: What --params - read on stdin /);
+  }
+  // Once the object is read, json true sends a refusal to stdout too.
+  const after = runParams({ json: true, url: "acme.com", wat: 1 });
+  assert.deepEqual(JSON.parse(after.stdout), { ok: false, error: "Unknown option: --wat" });
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  for (const words of [
+    "(a file it refuses, as a screenshot or a run's manifest.json given there by mistake, stays as it was, and the refusal says so)",
+    "and leaves as it was when it refuses them, as the refusal then says wherever a file was there to leave,",
+    "So are, with exit code 2 and before the text is parsed, a text that is not UTF-8, anything but an object at its top, an object nested more than 8 levels deep, one of more than 64 members and one of more than 65,536 values in all, which no parameters reach;",
+    "but a refusal of the file of parameters or of its text, made before the object is read, goes to stderr only, as its `json` is not read then.",
+    "stdin is read to its end within 120 s and 64 MiB, and never from a terminal; a file only as a regular file of 64 MiB at most, not a link, owned by the user who runs easyscreenshotkit (on Windows the owner is not checked);",
+    "and a `--params-once` file that has a second name (a hard link), that is replaced or written anew while it is read, or that cannot be removed refuses the run, and is left as it was, or, where its name was taken again meanwhile, or on a disk without hard links (FAT, exFAT), where it cannot be linked back, beside it under the private name the refusal gives.",
+    "A file named `.<name>.params-` and 32 hex digits beside a file of parameters, `<name>` its name or the start of a long one, holds the parameters of a run killed in the instant of their removal, and is safe to remove;",
+    "\"has another name too\" means the file has a second name, a hard link elsewhere or, on NTFS, the short DOS name Windows gives a long name: write the parameters to a new file, or keep this one with `--params`.",
+  ]) assert.ok(readme.includes(words), words);
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "easyscreenshotkit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const sentences = [
+    '"is not JSON", "is not UTF-8 text", "holds a list", "is nested more than 8 levels deep", "holds more than 64 members" or "holds more than 65,536 values" means its text, to write again;',
+    '"is a link", "belongs to another user", "has another name too", "changed while it was read" or "could not be removed" means the file itself',
+    'Where a refusal of a `--params-once` run says the file "was left as it was" or "was removed", at its end or within it, that is what became of it:',
+    'one that says neither, as "no such file" or "was taken away while it was read", found no file there to leave, and one that says what was at its name "was left under the name" of a hidden file beside it gives where that is: tell the user.',
+    "A file named `.<name>.params-` and 32 hex digits beside a parameters file (`<name>` its name, or the start of a long one) holds the parameters of a run killed in the instant of their removal: it is safe to remove.",
+    '"has another name too" means the parameters file has a second name, a hard link elsewhere or, on NTFS, its short DOS name: write the parameters to a new file.',
+  ];
+  for (const words of sentences) assert.ok(skill.includes(words), words);
+  // Each refusal SKILL.md and README quote, as the code gives it: the three
+  // a parameters' text meets in words parsed() makes from its bounds, and
+  // the rest as params.js writes them.
+  const { parsed } = require(PARAMS);
+  const said = (text) => {
+    try {
+      parsed(text, "X");
+    } catch (err) {
+      return err.message;
+    }
+    return "";
+  };
+  const made = [said(`{"a": ${"[".repeat(9)}1${"]".repeat(9)}}`), said(`{${Array.from({ length: 65 }, (_, i) => `"m${i}": 1`).join(", ")}}`), said(`{"a": [${Array(65536).fill(1).join(",")}]}`)].join("\n");
+  const code = `${fs.readFileSync(PARAMS, "utf8")}\n${made}`;
+  const quotes = [...new Set([...sentences.join(" ").matchAll(/"([^"]+)"/g)].map((m) => m[1]))];
+  assert.equal(quotes.length, 16, quotes.join(" | "));
+  for (const quote of quotes) {
+    // The words of what was left aside: "was left under ${away}", where
+    // `away` begins with "the name".
+    const at = quote === "was left under the name" ? /was left under \$\{away\}/.test(code) && /const away = `the name /.test(code) : code.includes(quote);
+    assert.ok(at, `${quote}: not in the code`);
+  }
+});
+
 // Runs the kit with its stdout read slowly: nothing is read until the run
 // has said its words on stderr and half a second more, then a chunk every
 // 20 ms, as a reader busy with other work takes it. Resolves { status,
