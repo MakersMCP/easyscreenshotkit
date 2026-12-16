@@ -139,6 +139,62 @@ function runAsync(argv, { input, env, cwd, cli = CLI, command = null }) {
 // those names on PATH stand for, which note that they ran.
 const HANDLER_NAMES = ["xdg-open", "xdg-email", "xdg-settings", "xdg-mime", "x-www-browser", "www-browser", "sensible-browser", "gio"];
 
+// An exec of a stand-in as strace -f writes it, which ended with ELOOP. Its
+// pid is padded to five columns ("%-5d "), so one of four digits is followed
+// by two spaces: read with one, it failed the canary test in 0.2.0's release
+// suites with ffmpeg 9.0.2, once this machine's pids had wrapped to four
+// digits, as a fresh CI runner's are, where pids of seven digits never did.
+const STAND_IN_EXEC = /^\d+\s+execve\("[^"]*\/easyscreenshotkit-handlers\/(xdg-email|xdg-open|xdg-settings|xdg-mime|x-www-browser|www-browser|sensible-browser)", \[.*\)\s+= -1 ELOOP /;
+
+// The execs a strace -f file holds, one line each. An exec that another
+// traced process's exec came in the middle of is written in two lines, its
+// start ending in "<unfinished ...>" and, later, one of the same pid that
+// starts "<... execve resumed>" and ends with the result, put at column 40:
+// the two are joined, so the exec is read whole with its result.
+function execLines(text) {
+  const execs = [];
+  const started = new Map();
+  for (const line of String(text).split("\n")) {
+    const found = /^(\d+)(\s+)(.*)$/.exec(line);
+    if (!found) continue;
+    const [, pid, gap, rest] = found;
+    const resumed = /^<\.\.\. execve(?:at)? resumed>(.*)$/.exec(rest);
+    if (resumed) {
+      if (started.has(pid)) execs[started.get(pid)] += resumed[1];
+      started.delete(pid);
+      continue;
+    }
+    if (!/^execve(?:at)?\(/.test(rest)) continue;
+    const start = / <unfinished \.\.\.>$/.exec(rest);
+    if (start) started.set(pid, execs.length);
+    execs.push(`${pid}${gap}${start ? rest.slice(0, start.index) : rest}`);
+  }
+  return execs;
+}
+
+test("strace's execs are read whatever the width of their pid, and whole where another process's exec came in their middle", () => {
+  const settings = '"/t/easyscreenshotkit-chrome-a/easyscreenshotkit-handlers/xdg-settings", ["xdg-settings", "check", "default-url-scheme-handler", "news", "google-chrome.desktop"], 0x7ffd5a3c1e40 /* 21 vars */';
+  const email = '"/t/easyscreenshotkit-chrome-a/easyscreenshotkit-handlers/xdg-email", ["xdg-email", "mailto:a@example.com"], 0x7ffd5a3c1e40 /* 21 vars */';
+  const refused = "= -1 ELOOP (Too many levels of symbolic links)";
+  const text = [
+    // A pid of fewer than five digits is padded to five ("%-5d "): two
+    // spaces after 6712, one after 123456.
+    `6712  execve(${settings}) ${refused}`,
+    `123456 execve(${email}) ${refused}`,
+    // One that another process's exec came in the middle of: its start,
+    // then its end with the result, put at column 40.
+    `6713  execve(${email} <unfinished ...>`,
+    '123457 execve("/usr/bin/ffmpeg", ["ffmpeg", "-version"], 0x7ffd5a3c1e40 /* 21 vars */) = 0',
+    `6713  <... execve resumed>)            ${refused}`,
+    "",
+  ].join("\n");
+  const execs = execLines(text);
+  const standIns = execs.filter((line) => line.includes("/easyscreenshotkit-handlers/"));
+  for (const line of standIns) assert.match(line, STAND_IN_EXEC);
+  assert.equal(standIns.length, 3, standIns.join("\n"));
+  assert.equal(execs.length, 4, execs.join("\n"));
+});
+
 test("the canary of I9: the screenshots, a demo and the check, given through --params -, --params-once and --params, as SKILL.md runs one and as makersmcp starts one, with a canary in every value from outside and in the pages, put it on no command line but ffmpeg's absolute paths and in no environment, the outputs hold it only as data, and the browser starts no program for a page's mailto:, scheme of its own or news:", { skip: missing, timeout: 900_000 }, async (t) => {
   // Lower case, as a scheme is lowercased once read, so a page's scheme of
   // the canary's is matched as the browser hands it on.
@@ -177,15 +233,15 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
   };
   // Chrome asks xdg-settings which program opens mailto: first, and hands
   // the address to xdg-email only once that answer has come and only while
-  // the frame's tab is still open: on a loaded machine the run had taken
-  // the page and closed its tab first, and its strace held the stand-in
-  // xdg-settings alone (the release suite of 0.2.0 at d8a877c with ffmpeg
-  // 9.0.2). So the mail page's load is held, by a picture this server
-  // answers once the mail run's strace shows the stand-in xdg-email tried,
-  // looked for every 50 ms, or after 30 s, when the test then fails in its
-  // own words (kit lessons 8.18): the run waits for a page's load event up
-  // to 20 s (navigate() in chrome.js), and strace writes each line to its
-  // file as it comes.
+  // the frame's tab is still open, so a run that had taken the page and
+  // closed its tab first would leave no try of xdg-email to find. So the
+  // mail page's load is held, by a picture this server answers once the
+  // mail run's strace shows the stand-in xdg-email tried, looked for every
+  // 50 ms, or after 30 s, when the test then fails in its own words (kit
+  // lessons 8.18): the run waits for a page's load event up to 20 s
+  // (navigate() in chrome.js), and strace writes each line to its file as
+  // it comes. No run failed for want of it, none of 80; what failed 0.2.0's
+  // release suites here was the width of strace's pid (see STAND_IN_EXEC).
   const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5f0000000049454e44ae426082", "hex");
   const emailed = () => {
     try {
@@ -299,13 +355,13 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
   assert.equal(fs.existsSync(handled), false, fs.existsSync(handled) ? fs.readFileSync(handled, "utf8") : "");
   if (strace) {
     for (const name of ["mail", "scheme", "news"]) {
-      const lines = fs.readFileSync(traced(name), "utf8").split("\n").filter((line) => /execve/.test(line));
+      const lines = execLines(fs.readFileSync(traced(name), "utf8"));
       // Each exec of a stand-in failed as a link round a loop: no program
       // started, and none was tried past one, the test's own after it
       // neither.
       const standIns = lines.filter((line) => line.includes("/easyscreenshotkit-handlers/"));
       assert.ok(standIns.length >= 1, `${name}: the browser tried no stand-in`);
-      for (const line of standIns) assert.match(line, /^\d+ execve\("[^"]*\/easyscreenshotkit-handlers\/(xdg-email|xdg-open|xdg-settings|xdg-mime|x-www-browser|www-browser|sensible-browser)", \[.*\) = -1 ELOOP /, `${name}: ${line.replaceAll(canary, "<canary>")}`);
+      for (const line of standIns) assert.match(line, STAND_IN_EXEC, `${name}: ${line.replaceAll(canary, "<canary>")}`);
       assert.ok(!lines.some((line) => line.includes(`${handlers}/`)), `${name}: a program after the stand-ins was tried`);
       // Each exec with the canary on its command line is a stand-in's.
       for (const line of lines.filter((l) => l.includes(canary))) assert.ok(line.includes("/easyscreenshotkit-handlers/"), `${name}: ${line.replaceAll(canary, "<canary>")}`);
