@@ -1043,10 +1043,22 @@ test("every value the parameters give is a value, never an option: an address th
 // The hostile set of I8.
 const HOSTILE = ["$(id)", "`id`", ";id", "|id", "&&id", "$HOME", "${HOME}", "$$", "%h", "%n", "%%", "-h", "--help", "--out=/tmp/x", "-o/tmp/x", "-", "--", " -x", "\u{2212}x", "\u{ff0d}x", "a\nb", "a\rb", "a\tb", "'", '"', "\\", "{\\fs99}", "{\\p1}", "[Events]", "[Script Info]", "Dialogue:", "file '/etc/passwd'", "ffconcat version 1.0", "concat:/etc/passwd|x", "subfile,,start,0,end,0,,:/etc/passwd", "movie=/etc/passwd", "amovie=", "sendcmd=", "%d", "*", "?", "file:///etc/passwd", "javascript:", "data:", "chrome://", "about:", "<img src=x onerror=alert(1)>", "</script>", "../../etc/passwd", "\u{202e}"];
 
-test("the hostile set of I8 in every member of the parameters: none is taken for an option, none runs anything, none reaches the terminal raw or adds a line, in the words of a refusal and in its JSON", () => {
+// The hostile set of I8 as it would run a program: each would make the
+// marker where a shell read it, as the test first shows by giving each to
+// sh. The first build of 0.2.0 held only that no marker was made, while no
+// value of the set would have made one (its verify's should 6).
+test("the hostile set of I8 in every member of the parameters: none is taken for an option, none runs anything, none reaches the terminal raw or adds a line, in the words of a refusal and in its JSON", { skip: process.platform === "win32" && "sh and touch" }, () => {
   const RAW = /[\u{0}-\u{8}\u{b}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{202a}-\u{202e}]/u;
   const marker = path.join(dir, "ran");
-  for (const value of HOSTILE) {
+  assert.match(marker, /^[\w/.-]+$/, "a marker's path a shell reads as one word");
+  const RUNNING = [`$(touch ${marker})`, `\`touch ${marker}\``, `;touch ${marker}`, `|touch ${marker}`, `&&touch ${marker}`, `\ntouch ${marker}`, `$(touch\t${marker})`];
+  for (const value of RUNNING) {
+    // Read by a shell, as a command line it stood on would be, it runs.
+    const ran = spawnSync("sh", ["-c", `: ${value}`], { encoding: "utf8" });
+    assert.ok(fs.existsSync(marker), `${JSON.stringify(value)} makes no marker in sh: ${ran.stderr}`);
+    fs.rmSync(marker);
+  }
+  for (const value of [...HOSTILE, ...RUNNING]) {
     for (const object of [{ url: value }, { url: "acme.com", out: value }, { url: "acme.com", page: [value] }, { url: "acme.com", hide: [value] }, { url: "acme.com", sizes: value }, { url: "acme.com", lang: value }, { url: "acme.com", theme: value }, { url: "acme.com", pages: value }, { command: "demo", url: "acme.com", steps: value }, { command: "demo", url: "acme.com", background: value }, { "pwa-check": value }, { url: "acme.com", [value]: 1 }]) {
       const r = madeParams({ ...object, json: true });
       assert.ok([1, 2].includes(r.status), `${JSON.stringify(object)}: ${r.stderr}`);
