@@ -153,6 +153,13 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
     fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
     return file;
   };
+  // The browser's own starts, under strace where it is here: an exec it
+  // tries for a page's address is made with that address on its command
+  // line, which no 50 ms look at /proc is sure to see.
+  const strace = spawnSync("strace", ["-V"], { encoding: "utf8" }).status === 0;
+  if (!strace) t.diagnostic("no strace here: the browser's own starts are not traced");
+  const traced = (name) => path.join(dir, `strace-${name}.txt`);
+  const under = (name) => (strace ? ["strace", "-f", "-qq", "-s", "4096", "-e", "trace=execve,execveat", "-e", "signal=none", "-o", traced(name)] : null);
   // A site whose pages hold the canary in their titles, names, headings
   // and links, a page asked for by name and a view of its app, and three
   // pages whose only address of another kind is mailto:, a scheme of the
@@ -163,13 +170,41 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
     "/": html(`Acme ${canary} | Tools`, `<header><nav><a href="/pricing">Pricing ${canary}</a> <a href="/p-${canary}">Page ${canary}</a></nav></header><h1>Tools ${canary}</h1><p class="h-${canary}">Hidden ${canary}</p><input name="q-${canary}"><button>Go ${canary}</button>${tall}`, `<link rel="manifest" href="/m-${canary}.webmanifest">`),
     "/pricing": html(`Pricing ${canary} | Acme`, `<h1>Pricing ${canary}</h1>${tall}`),
     [`/p-${canary}`]: html(`Page ${canary} | Acme`, `<h1>Page ${canary}</h1>${tall}`),
-    "/mail": html("Mail | Acme", `<h1>Mail</h1><iframe src="mailto:${canary}@acme.example?subject=${canary}" style="width:1px;height:1px;border:0"></iframe>${tall}`),
+    "/mail": html("Mail | Acme", `<h1>Mail</h1><iframe src="mailto:${canary}@acme.example?subject=${canary}" style="width:1px;height:1px;border:0"></iframe><img src="/hold-mail.png" width="1" height="1" alt="">${tall}`),
     "/scheme": html("Scheme | Acme", `<h1>Scheme</h1><iframe src="${canary}:x-${canary}" style="width:1px;height:1px;border:0"></iframe>${tall}`),
     "/news": html("News | Acme", `<h1>News</h1><iframe src="news:${canary}" style="width:1px;height:1px;border:0"></iframe>${tall}`),
     [`/m-${canary}.webmanifest`]: JSON.stringify({ name: `Acme ${canary}`, description: `Tools ${canary}`, start_url: "/", display: "standalone", icons: [], screenshots: [{ src: `/s-${canary}.png`, sizes: "1920x1080", type: "image/png", form_factor: "wide", label: `Home ${canary}` }] }),
   };
+  // Chrome asks xdg-settings which program opens mailto: first, and hands
+  // the address to xdg-email only once that answer has come and only while
+  // the frame's tab is still open: on a loaded machine the run had taken
+  // the page and closed its tab first, and its strace held the stand-in
+  // xdg-settings alone (the release suite of 0.2.0 at d8a877c with ffmpeg
+  // 9.0.2). So the mail page's load is held, by a picture this server
+  // answers once the mail run's strace shows the stand-in xdg-email tried,
+  // looked for every 50 ms, or after 30 s, when the test then fails in its
+  // own words (kit lessons 8.18): the run waits for a page's load event up
+  // to 20 s (navigate() in chrome.js), and strace writes each line to its
+  // file as it comes.
+  const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5f0000000049454e44ae426082", "hex");
+  const emailed = () => {
+    try {
+      return fs.readFileSync(traced("mail"), "utf8").includes('/easyscreenshotkit-handlers/xdg-email"');
+    } catch {
+      return false;
+    }
+  };
   const server = http.createServer((req, res) => {
     const at = req.url.split("?")[0];
+    if (at === "/hold-mail.png") {
+      const began = Date.now();
+      const timer = setInterval(() => {
+        if (strace && !emailed() && Date.now() - began < 30_000) return;
+        clearInterval(timer);
+        res.writeHead(200, { "Content-Type": "image/png" }).end(PNG);
+      }, 50);
+      return;
+    }
     if (!Object.hasOwn(pages, at)) return res.writeHead(404, { "Content-Type": "text/plain" }).end("not found");
     res.writeHead(200, { "Content-Type": at.endsWith(".webmanifest") ? "application/manifest+json" : "text/html; charset=utf-8" }).end(pages[at]);
   });
@@ -214,13 +249,6 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
   // line as --lang= until 0.2.0.
   const once = write("once.json", { url: `${site}/?q=${canary}`, out: out("once"), pages: 1, sizes: "desktop,mobile", lang: `zz-${canary}`, theme: "dark", timeout: 240 });
   const kept = write("kept.json", { "pwa-check": manifestFile, json: true });
-  // The browser's own starts, under strace where it is here: an exec it
-  // tries for a page's address is made with that address on its command
-  // line, which no 50 ms look at /proc is sure to see.
-  const strace = spawnSync("strace", ["-V"], { encoding: "utf8" }).status === 0;
-  if (!strace) t.diagnostic("no strace here: the browser's own starts are not traced");
-  const traced = (name) => path.join(dir, `strace-${name}.txt`);
-  const under = (name) => (strace ? ["strace", "-f", "-qq", "-s", "4096", "-e", "trace=execve,execveat", "-e", "signal=none", "-o", traced(name)] : null);
   const before = files();
   const stop = watcher(canary);
   let watched;
