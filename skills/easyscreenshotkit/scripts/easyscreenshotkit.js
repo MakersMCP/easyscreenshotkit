@@ -56,7 +56,9 @@ each option by its flag's name without the two dashes, a switch as true:
 {"url": "acme.com", "pages": 3, "page": ["/pricing"], "no-clean": true}.
 A number comes as a number or a text, --page and --hide as a list or one
 text, and --sizes as a list or a comma text. A file it refuses, or whose
-parameters it refuses, is left as it was, and the refusal says so.
+parameters it refuses, is left as it was, and the refusal says so. A
+value of --pwa-check without a scheme, which names a file where one of
+that name is there, is judged once the file has gone.
 
 Sizes: desktop is 1600x900 at 2x, mobile 360x640 at 3x (1080x1920), iphone
 440x956 at 3x (1320x2868), full the whole page at 1x, mobile-full the whole
@@ -217,12 +219,21 @@ function manifestTarget(value) {
   return local ? { file: value } : { url: normalizeUrl(value) };
 }
 
+// The refusal of a --pwa-check of nothing but white space, which names no
+// manifest and no site, with the check's example, the parameters' object
+// after a run made with them: it was read as the address of a site, and
+// refused with the screenshots' example, easyscreenshotkit acme.com, after a
+// --params-once file had gone. null for any other value.
+const blankCheck = (value, example) => (String(value).trim() ? null : new Error(`--pwa-check takes the manifest's file or address, or the site's address, for example: ${example}`));
+
 // --pwa-check: a manifest file on this machine, else a web address. form:
 // the parameters' spelling the run was made with, as the words of a
 // failure say what became of a --params-once file.
 async function pwaCheck(options, form) {
   let report;
   let target = null;
+  const blank = blankCheck(options.pwaCheck, EXAMPLES.check[form ? 1 : 0]);
+  if (blank) return failed("easyscreenshotkit", removedWords(blank.message, form), options);
   try {
     target = manifestTarget(options.pwaCheck);
     report = await checkManifest(target, { timeLimit: options.timeout * 1000 });
@@ -308,10 +319,17 @@ function failed(name, message, { json }) {
 // background given as colours. What the world says, as whether a file is
 // there, the folder, the browser and the network, is the work's, after the
 // file has gone. An address of nothing but white space gives its example as
-// the parameters' object, where the work's words give a command line.
+// the parameters' object, where the work's words give a command line, and
+// so does a --pwa-check of nothing but white space, the check's (see
+// blankCheck()). Whether the check reads any other value as a file or as
+// an address is the disk's to say, where a file of that name may be, so a
+// value given without a scheme is judged once the file has gone; one with
+// a scheme is an address whatever the disk holds, and is judged here.
 function formOf(options) {
   try {
     if (options.command === "check") {
+      const blank = blankCheck(options.pwaCheck, EXAMPLES.check[1]);
+      if (blank) throw blank;
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(options.pwaCheck)) manifestTarget(options.pwaCheck);
       return;
     }

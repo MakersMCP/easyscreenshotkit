@@ -514,6 +514,59 @@ test("a --params-once run that fails once it took its parameters says the file w
   assert.equal(r.stderr, `easyscreenshotkit: MAKERSMCP_REFUSE_ADDRESSES takes IP addresses and CIDR ranges, separated by commas, such as 192.0.2.7,198.51.100.0/24, and "10.0.0.0/33" is neither. Correct it, or leave it empty to refuse no more addresses, and ${asNamed(file)} was removed.\n`);
 });
 
+// A --pwa-check of nothing but white space names no manifest and no site:
+// the first build of 0.2.0 judged it, as any value without a scheme, once
+// the --params-once file had gone, as an address, and refused it with the
+// screenshots' example, "Give a website address, for example:
+// easyscreenshotkit acme.com, and <file> was removed" (its verify's should
+// 5). It is refused before the file goes now, with the check's example.
+// Whether the check reads any other value without a scheme as a file or as
+// an address is the disk's to say, where a file of that name may stand, so
+// such a value is judged once the file has gone, and --help and the README
+// say so.
+test("a --pwa-check of nothing but white space is refused before a --params-once file goes, with the check's example, and one with no scheme is judged once the file has gone, as --help and the README say", () => {
+  const blank = "--pwa-check takes the manifest's file or address, or the site's address, for example:";
+  for (const value of ["   ", " \t\n "]) {
+    const file = write("check-blank.json", { "pwa-check": value });
+    const before = fs.readFileSync(file);
+    const r = made(["--params-once", file]);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stderr, `easyscreenshotkit: ${blank} {"pwa-check": "acme.com"}, and ${asNamed(file)} was left as it was\n`);
+    assert.ok(fs.readFileSync(file).equals(before));
+    assert.equal(r.call, null);
+    // A file of that name in the folder makes no difference.
+    fs.writeFileSync(path.join(dir, value), "{}");
+    const stdin = madeParams({ "pwa-check": value, json: true });
+    fs.rmSync(path.join(dir, value), { force: true });
+    assert.equal(stdin.status, 1, stdin.stderr);
+    assert.equal(stdin.stderr, `easyscreenshotkit: ${blank} {"pwa-check": "acme.com"}\n`);
+    assert.deepEqual(JSON.parse(stdin.stdout), { ok: false, error: `${blank} {"pwa-check": "acme.com"}` });
+    assert.equal(stdin.call, null);
+    // With flags, the check's command line is its example.
+    const flags = kit(["--pwa-check", value]);
+    assert.equal(flags.status, 1, flags.stderr);
+    assert.equal(flags.stderr, `easyscreenshotkit: ${blank} easyscreenshotkit --pwa-check acme.com\n`);
+  }
+  fs.rmSync(path.join(dir, "check-blank.json"), { force: true });
+  // A value with no scheme names the file of that name where one is there,
+  // so the check reads it, and an address where none is, judged once the
+  // file has gone.
+  const named = "a b";
+  fs.writeFileSync(path.join(dir, named), "{}");
+  const read = made(["--params-once", write("check-file.json", { "pwa-check": named })]);
+  fs.rmSync(path.join(dir, named), { force: true });
+  assert.deepEqual(read.call && read.call.first, { file: named }, read.stderr);
+  const file = write("check-schemeless.json", { "pwa-check": named });
+  const r = kit(["--params-once", file]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stderr, `easyscreenshotkit: Not a web address: a b, and ${asNamed(file)} was removed\n`);
+  assert.ok(!fs.existsSync(file));
+  const { USAGE } = require(CLI);
+  assert.ok(USAGE.replace(/\s+/g, " ").includes("A file it refuses, or whose parameters it refuses, is left as it was, and the refusal says so. A value of --pwa-check without a scheme, which names a file where one of that name is there, is judged once the file has gone."));
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(readme.includes("A `pwa-check` given without a scheme names a file where one of that name is there, so the check judges it once the file has gone, and a refusal of it says the file was removed; one of nothing but white space is refused before, with the check's example."));
+});
+
 test("a text nested more than 8 levels deep is refused before JSON.parse meets it, by one pass that skips each string with its escapes: 60 MB of brackets is refused in well under a second of the thread's time, where JSON.parse took 15 s and 3.2 GB, and as much inside a string passes that pass", () => {
   const { outOfBounds, DEEPEST } = require(PARAMS);
   assert.equal(DEEPEST, 8);
