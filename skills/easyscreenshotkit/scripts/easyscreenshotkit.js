@@ -4,7 +4,7 @@
 const fs = require("fs");
 const { takeShots, normalizeUrl, schemeHint, parseSizes, pagesAsked } = require("./lib/shots");
 const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, homeOf, fromStart, shownPath } = require("./lib/pick");
-const { stopOnSignals, endWith } = require("./lib/outdir");
+const { stopOnSignals } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
 const { backdropOf, PICTURE_FILE } = require("./lib/compose");
@@ -207,15 +207,19 @@ const parse = (argv) => build(readArgv(argv));
 // (manifest.json). Any other value with no scheme, such as acme.com,
 // acme.com/manifest.json or localhost:3000, is an address.
 function manifestTarget(value) {
-  if (fs.existsSync(value) && (fs.statSync(value).isFile() || fs.statSync(value).isFIFO())) return { file: value };
   const text = String(value);
-  let local = false;
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
-    const first = text.split("/")[0];
-    if (/^([/.~\\]|[a-z]:)/i.test(text) || text.includes("\\")) local = true;
-    else if (first === text) local = /\.(json|webmanifest)$/i.test(text);
-    else local = !first.includes(".") && !first.includes(":") && first.toLowerCase() !== "localhost";
-  }
+  // An address with its scheme is one by its form alone, whatever the disk
+  // holds, so the check of its form before a --params-once file goes looks
+  // at no name on the disk (lib/params.js, (c)): a file at the path such an
+  // address also reads as, under a folder named https:, was read in its
+  // place.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return { url: normalizeUrl(value) };
+  if (fs.existsSync(value) && (fs.statSync(value).isFile() || fs.statSync(value).isFIFO())) return { file: value };
+  const first = text.split("/")[0];
+  let local;
+  if (/^([/.~\\]|[a-z]:)/i.test(text) || text.includes("\\")) local = true;
+  else if (first === text) local = /\.(json|webmanifest)$/i.test(text);
+  else local = !first.includes(".") && !first.includes(":") && first.toLowerCase() !== "localhost";
   return local ? { file: value } : { url: normalizeUrl(value) };
 }
 
@@ -306,9 +310,15 @@ const { spellingAt, paramsForm, takeParams, removedWords } = require("./lib/para
 // A run that failed at its work: its last words on stderr, one line with
 // each character that acts on the terminal escaped (see lineOf() in
 // pick.js), and with --json the error on stdout, the process ending with 1
-// once both are taken (see endWith() in outdir.js).
+// by its exit code once both are taken, or 10 s after a reader that takes
+// none of them last took any (lib/params.js endInTime(), (h)), where it
+// ended by process.exit() once each write was done. A name still waiting
+// for its lookup is not asked.
 function failed(name, message, { json }) {
-  endWith(1, [...(json ? [[process.stdout, jsonText({ ok: false, error: message }) + "\n"]] : []), [process.stderr, printed(`${name}: ${lineOf(message)}\n`)]]);
+  stopLookups();
+  if (json) process.stdout.write(jsonText({ ok: false, error: message }) + "\n");
+  process.stderr.write(printed(`${name}: ${lineOf(message)}\n`));
+  process.exitCode = 1;
 }
 
 // The form of the values a run's work reads first, for a run made with the
@@ -349,6 +359,20 @@ function formOf(options) {
 }
 
 async function main() {
+  // First, before any write: when a write to stdout or stderr fails, as
+  // when whatever reads it went away (EPIPE: a pipe into head or true), a
+  // terminal was closed (EIO) or the disk is full (ENOSPC, /dev/full), the
+  // run goes on quietly to its end, and ends with its own exit code,
+  // instead of failing half way in Node's trace of an unhandled error.
+  // Touching both streams also makes a pipe's descriptor not wait, as
+  // writeAll() needs to give up on a reader that never reads
+  // (lib/params.js, (f)).
+  let quiet = false;
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", () => {
+      quiet = true;
+    });
+  }
   const argv = process.argv.slice(2);
   let options;
   let form = null;
@@ -407,7 +431,7 @@ async function main() {
   stopOnSignals({ name, json: options.json });
   // A line of the progress is one line, whatever a page or a steps file
   // wrote in it.
-  const log = options.json ? () => {} : (line) => process.stderr.write(`${printed(printable(oneLine(line)))}\n`);
+  const log = options.json ? () => {} : (line) => quiet || process.stderr.write(`${printed(printable(oneLine(line)))}\n`);
   try {
     const common = { dir: options.out, pages: options.pages, extra: options.extra, theme: options.theme, lang: options.lang, hide: options.hide, reducedMotion: options.reducedMotion, clean: options.clean, timeLimit: options.timeout * 1000, log };
     const result = isDemo
@@ -438,7 +462,9 @@ if (require.main === module) {
   // two names at once. 32 threads look up 16. Set before any of them
   // starts; a number the caller set is kept.
   if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = "32";
-  main();
+  // The process ends once main's last words are written, or 10 s after the
+  // reader last took any of them (lib/params.js endInTime()).
+  main().finally(() => require("./lib/params").endInTime());
 }
 
 module.exports = { parse, readArgv, readObject, build, summary, manifestTarget, USAGE };

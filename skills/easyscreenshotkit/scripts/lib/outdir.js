@@ -721,42 +721,6 @@ function say(fd, text) {
   }
 }
 
-// The most a failed run's end waits for its last words to be taken before
-// the process ends all the same (see endWith()).
-const LAST_WORDS_MS = 10_000;
-
-// For the command line: ends a failed run or demo with code once each
-// stream took what it was given, writes as [stream, text], and at most
-// LAST_WORDS_MS after it began, so a reader that never reads cannot hold
-// the process. A pipe takes a write only as its reader reads, past what it
-// holds, so a process that ended at once after its writes lost what the
-// pipe had not taken: a last line of 1,000,001 bytes reached its reader as
-// its first 146,176, ending inside an address with no reason after it,
-// and what --json printed for the same run was no JSON.
-function endWith(code, writes) {
-  let left = writes.length;
-  const done = () => {
-    left--;
-    if (left <= 0) process.exit(code);
-  };
-  setTimeout(() => process.exit(code), LAST_WORDS_MS);
-  if (!left) return void process.exit(code);
-  for (const [stream, text] of writes) {
-    let over = false;
-    const one = () => {
-      if (over) return;
-      over = true;
-      done();
-    };
-    stream.on("error", one);
-    try {
-      stream.write(text, one);
-    } catch {
-      one();
-    }
-  }
-}
-
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", ...(process.platform === "win32" ? ["SIGBREAK"] : [])];
 let stopping = false;
 
@@ -794,4 +758,4 @@ function stopOnSignals({ name, json = false }) {
   }
 }
 
-module.exports = { begin, checkDir, stopAll, stopOnSignals, endWith, LAST_WORDS_MS, sweep, toMake, realFolder, staleLock, takeOver, PART, STALE, LOCK };
+module.exports = { begin, checkDir, stopAll, stopOnSignals, sweep, toMake, realFolder, staleLock, takeOver, PART, STALE, LOCK };

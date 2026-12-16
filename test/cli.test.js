@@ -1865,7 +1865,9 @@ test("a browser or an ffmpeg that cannot be started stops a run before any work 
       refused({ FFMPEG_PATH: path.join(mount, "ffmpeg") }, DEMO, `easyscreenshotkit demo: The demo needs ffmpeg, and FFMPEG_PATH is ${path.join(mount, "ffmpeg")}, ${what}. ${FIX.FFMPEG_PATH}`, { spawn: inside("ffmpeg") });
     });
     // With no file descriptor left for the pipes of the program it starts:
-    // a node that has loaded the kit's code and then holds all it may but
+    // a node that has loaded the kit's code, listened for errors on stdout
+    // and stderr as main does first thing (lib/params.js (f)), where Node
+    // opens one more descriptor for a pipe, and then holds all it may but
     // one, two or three. The sockets of the browser's proxy are the first
     // files the start opens, and each is said as the limit it is, where the
     // run said a firewall kept this user from 127.0.0.1, or gave Node.js's
@@ -1879,7 +1881,7 @@ test("a browser or an ffmpeg that cannot be started stops a run before any work 
       const lib = path.join(__dirname, "..", "skills", "easyscreenshotkit", "scripts", "lib");
       for (const left of [1, 2, 3]) {
         const hold = at(`hold-fds-${left}.js`);
-        fs.writeFileSync(hold, `const fs = require("node:fs");\nconst path = require("node:path");\nconst lib = ${JSON.stringify(lib)};\nfor (const name of fs.readdirSync(lib)) require(path.join(lib, name));\nconst held = [];\ntry {\n  for (;;) held.push(fs.openSync(__filename, "r"));\n} catch {}\nfor (let i = 0; i < ${left}; i++) fs.closeSync(held.pop());\n`);
+        fs.writeFileSync(hold, `const fs = require("node:fs");\nconst path = require("node:path");\nconst lib = ${JSON.stringify(lib)};\nfor (const name of fs.readdirSync(lib)) require(path.join(lib, name));\nfor (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});\nconst held = [];\ntry {\n  for (;;) held.push(fs.openSync(__filename, "r"));\n} catch {}\nfor (let i = 0; i < ${left}; i++) fs.closeSync(held.pop());\n`);
         const limited = (args, options) => spawnSync("sh", ["-c", 'ulimit -n 256 && exec "$@"', "sh", process.execPath, "-r", hold, CLI, ...args], options);
         refused({ CHROME_PATH: findChrome() }, SHOTS, `easyscreenshotkit: ${path.basename(findChrome())} did not start: ${short}`, { spawn: limited });
         refused({ FFMPEG_PATH: findFfmpeg() }, DEMO, `easyscreenshotkit demo: The demo needs ffmpeg, and ${findFfmpeg()} could not be started: ${short}`, { spawn: limited });
@@ -2384,7 +2386,7 @@ test("an error that names a folder prints it escaped and writes it into --json w
 
 // A run, a demo and --pwa-check that fail end once what reads their last
 // line, and with --json their error, has taken them whole, or 10 s after
-// they wrote them where nothing reads them (see endWith() in outdir.js). A
+// they wrote them where nothing reads them (lib/params.js endInTime()). A
 // pipe takes a write only as its reader reads, past what it holds, and a
 // process that ended at once after its writes lost what the pipe had not
 // taken: a last line of 1,000,001 bytes reached its reader as its first
@@ -2471,8 +2473,8 @@ test("a command that fails ends once its last line and its --json error are take
       assert.ok(told.error.includes(address) && told.error.endsWith(`${KEPT_OUT}.`), `${name}: the error ends ${JSON.stringify(told.error.slice(-120))}`);
       assert.ok(read.stderr.endsWith(`${told.error.slice(-120)}\n`), `${name}: the last line ends ${JSON.stringify(read.stderr.slice(-120))}`);
     }
-    // Never read, each ends within 15 s: the kit's own 10 s (LAST_WORDS_MS in
-    // outdir.js) and what the command takes to start and refuse the address,
+    // Never read, each ends within 15 s: the kit's own 10 s (endInTime() in
+    // lib/params.js) and what the command takes to start and refuse the address,
     // 0.2 to 0.4 s here with the three at once, so a machine ten times
     // slower still ends inside it.
     const unread = await Promise.all(commands.map(([, args]) => run(args, null)));

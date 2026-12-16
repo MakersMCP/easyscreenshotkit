@@ -440,6 +440,31 @@ test("a --params-once file whose parameters the kit takes is gone before the run
     else assert.ok(lines.some((l) => l.includes(JSON.stringify(steps))), lines.join("\n"));
     assert.ok(lines.some((l) => spawns.test(l) && l.includes(JSON.stringify(ends))), lines.join("\n"));
   }
+  // The check: a manifest's address with its scheme is one by its form
+  // alone, so the check of its form before the file goes looks at no name
+  // on the disk (lib/params.js, (c)), where it asked the disk first whether
+  // a file stood at the path the address also reads as, and read a file
+  // there in its place; a value with no scheme names a file where one of
+  // that name is there, and is looked up once the file is gone.
+  const address = "http://127.0.0.1:9/app.webmanifest";
+  fs.mkdirSync(path.join(dir, "http:", "127.0.0.1:9"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "http:", "127.0.0.1:9", "app.webmanifest"), "{}");
+  // The path the address also reads as, from the run's folder.
+  assert.ok(fs.existsSync(path.join(dir, address)));
+  for (const value of [address, "once-missing.webmanifest"]) {
+    const file = write("once-check.json", { "pwa-check": value });
+    const log = path.join(dir, "once-check.log");
+    fs.rmSync(log, { force: true });
+    const r = kit(["--params-once", file], { preload: [looked], env: { LOOKED_WATCH: file, LOOKED_LOG: log } });
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(r.stderr.endsWith(`, and ${asNamed(file)} was removed.\n`), r.stderr);
+    assert.ok(!fs.existsSync(file));
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+    assert.deepEqual(lines.filter((l) => !l.startsWith("gone ")), [], value);
+    if (value !== address) assert.ok(lines.some((l) => l.includes(JSON.stringify(value))), lines.join("\n"));
+  }
+  assert.deepEqual(madeParams({ "pwa-check": address }).call.first, { url: address });
+  assert.deepEqual(made(["--pwa-check", address]).call.first, { url: address });
 });
 
 test("a file --params-once refuses is left as it was, byte for byte, and the refusal says so: the kit's own manifest.json and steps.json and a screenshot given there by mistake, a text that is no JSON, no object or nested too deep, a member no option has, a value out of bounds, and a value the work would refuse by its form, an address, a page or a size, with the work's words and exit code", () => {
@@ -567,7 +592,14 @@ test("a --pwa-check of nothing but white space is refused before a --params-once
   assert.ok(readme.includes("A `pwa-check` given without a scheme names a file where one of that name is there, so the check judges it once the file has gone, and a refusal of it says the file was removed; one of nothing but white space is refused before, with the check's example."));
 });
 
-test("a text nested more than 8 levels deep is refused before JSON.parse meets it, by one pass that skips each string with its escapes: 60 MB of brackets is refused in well under a second of the thread's time, where JSON.parse took 15 s and 3.2 GB, and as much inside a string passes that pass", () => {
+// The most of the thread's own time (kit lessons 8.17) a kit process may
+// take to refuse 60 MB of parameters before JSON.parse, where JSON.parse
+// took 9 s to 27 s: 0.35 s to 0.6 s on an EPYC 7453, and about 1.8 times
+// as much on GitHub's slowest runners, as the pass over escaped quotes
+// below took 0.27 s on ubuntu-22.04 against 0.15 s (reframekit 014c5e4).
+const REFUSAL_MS = 3000;
+
+test("a text nested more than 8 levels deep is refused before JSON.parse meets it, by one pass that skips each string with its escapes: 60 MB of brackets is refused within 3 s of the thread's time and a heap of 256 MB, where JSON.parse took 15 s and 3.2 GB, and as much inside a string passes that pass", () => {
   const { outOfBounds, DEEPEST } = require(PARAMS);
   assert.equal(DEEPEST, 8);
   for (const [text, deep] of [
@@ -577,6 +609,7 @@ test("a text nested more than 8 levels deep is refused before JSON.parse meets i
     [`{"a": "\\\\\\"${"[".repeat(20)}"}`, false],
     [`{"a\\"${"[".repeat(20)}": 1}`, false],
     [`{"a": "\\\\", "b": ${"[".repeat(8)}1${"]".repeat(8)}}`, true],
+    [`{"a": "x\\\\\\\\", "b": ${"[".repeat(8)}1${"]".repeat(8)}}`, true],
     [`[${"{}, ".repeat(100)}{}]`, false],
     [`{"a": "${"[".repeat(20)}`, false],
   ]) assert.equal(outOfBounds(text), deep ? "nested" : null, text);
@@ -584,7 +617,7 @@ test("a text nested more than 8 levels deep is refused before JSON.parse meets i
   const used = path.join(FIXTURES, "used.js");
   const log = path.join(dir, "deep-used.json");
   for (const [text, said] of [
-    [`${"[".repeat(30e6)}${"]".repeat(30e6)}`, "What --params - read on stdin is nested more than 8 levels deep, deeper than any parameters go"],
+    [`{"url": ${"[".repeat(30e6)}${"]".repeat(30e6)}}`, "What --params - read on stdin is nested more than 8 levels deep, deeper than any parameters go"],
     [JSON.stringify({ url: `${"[".repeat(30e6)}${"]".repeat(30e6)}` }), `The address given is 60000000 bytes, longer than the 8192 easyscreenshotkit reads: ${"[".repeat(100)}...`],
   ]) {
     fs.rmSync(log, { force: true });
@@ -593,12 +626,12 @@ test("a text nested more than 8 levels deep is refused before JSON.parse meets i
     assert.equal(r.status, 2, `${said}\n${r.stderr.slice(0, 600)}`);
     assert.equal(r.stderr, `easyscreenshotkit: ${said}\n`);
     const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    assert.ok(ms < 1000, `${said}: ${ms} ms`);
+    assert.ok(ms < REFUSAL_MS, `${said}: ${ms} ms`);
     assert.ok(rss < 512 * 1048576, `${said}: ${rss} bytes`);
   }
 });
 
-test("an object of more than 64 members is refused before JSON.parse meets it, by the same pass: 5.2 million members in 60 MB are refused in well under a second of the thread's time, where JSON.parse and the check of each member took 27 s and 1.56 GB, and an object of 64 members is still read", () => {
+test("an object of more than 64 members is refused before JSON.parse meets it, by the same pass, which counts the colons on its first level: 5.2 million members in 60 MB are refused within 3 s of the thread's time and a heap of 256 MB, where JSON.parse and the check of each member took 27 s and 1.56 GB, and an object of 64 members is still read", () => {
   const { outOfBounds, MEMBERS } = require(PARAMS);
   assert.equal(MEMBERS, 64);
   const object = (n) => `{${Array.from({ length: n }, (_, i) => `"m${i}": {"a": 1, "b": [1, 2], "c": "x:y"}`).join(", ")}}`;
@@ -616,7 +649,7 @@ test("an object of more than 64 members is refused before JSON.parse meets it, b
     assert.equal(r.status, 2, r.stderr.slice(0, 600));
     assert.equal(r.stderr, `easyscreenshotkit: --params ${asNamed(file)} holds more than 64 members, more than any parameters have\n`);
     const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
-    assert.ok(ms < 1000, `${ms} ms`);
+    assert.ok(ms < REFUSAL_MS, `${ms} ms`);
     assert.ok(rss < 512 * 1048576, `${rss} bytes`);
   } finally {
     fs.rmSync(file, { force: true });
@@ -630,6 +663,79 @@ test("an object of more than 64 members is refused before JSON.parse meets it, b
   const over = runParams(many(65));
   assert.equal(over.status, 2, over.stderr);
   assert.equal(over.stderr, "easyscreenshotkit: What --params - read on stdin holds more than 64 members, more than any parameters have\n");
+});
+
+// The first build of 0.2.0 parsed whatever came: a list at the top was
+// refused only once JSON.parse had made it, and a text of 20 million empty
+// objects took 22 s and 1.9 GB before its refusal (reframekit's verify). The
+// bounds are judged by the thread's own time with room for a slow runner,
+// and what the bound of 270 ms told apart, a pass that calls indexOf a
+// handful of times and one that called it for each quote, by the calls
+// themselves, as reframekit's test is since its first CI on main.
+test("anything but an object at the top of the parameters is refused at once, and the whole text holds at most 65,536 values, before JSON.parse: the verify's five shapes of 60 MB, a list of 20 million empty objects, an object holding 5.2 million members, one holding such a list, a list of 30 million numbers and an object holding one, and a string of 30 million escaped quotes, are each refused in words within 3 s of the thread's time and a heap of 256 MB, where they took up to 22 s and 1.9 GB, and the pass over the quotes walks them with a handful of calls of indexOf", () => {
+  const { outOfBounds, VALUES } = require(PARAMS);
+  assert.equal(VALUES, 65536);
+  // The values JSON.parse makes: 65,536 are taken, one more is not.
+  assert.equal(outOfBounds(`{"a": [${Array(65534).fill(1).join(",")}]}`), null);
+  assert.equal(outOfBounds(`{"a": [${Array(65535).fill(1).join(",")}]}`), "values");
+  assert.equal(outOfBounds(`{"a": [${Array(32766).fill("{}").join(",")}]}`), null);
+  assert.equal(outOfBounds(`{"a": [${Array(32767).fill("[1]").join(",")}]}`), null);
+  assert.equal(outOfBounds(`{"a": [${Array(32768).fill("[1]").join(",")}]}`), "values");
+  // A comma or a bracket in a string is none.
+  assert.equal(outOfBounds(`{"a": "${",".repeat(70000)}", "b": "${"[{".repeat(40000)}"}`), null);
+  const used = path.join(FIXTURES, "used.js");
+  const log = path.join(dir, "shapes-used.json");
+  const stdin = "What --params - read on stdin";
+  const list = `holds a list, not one JSON object: ${HOW}`;
+  const values = "holds more than 65,536 values, more than any parameters have";
+  for (const [name, make, words] of [
+    ["a list of 20 million empty objects", () => `[${"{},".repeat(20e6 - 1)}{}]`, list],
+    ["an object holding 5.2 million members", () => `{"url": {${Array.from({ length: 5.2e6 }, (_, i) => `"${i.toString(36)}":1`).join(",")}}}`, values],
+    ["an object holding a list of 20 million empty objects", () => `{"page": [${"{},".repeat(20e6 - 1)}{}]}`, values],
+    ["a list of 30 million numbers", () => `[${"1,".repeat(30e6 - 1)}1]`, list],
+    ["an object holding a list of 30 million numbers", () => `{"sizes": [${"1,".repeat(30e6 - 1)}1]}`, values],
+  ]) {
+    fs.rmSync(log, { force: true });
+    const r = kit(["--params", "-"], { node: ["--max-old-space-size=256"], preload: [used], input: make(), env: { USED_LOG: log } });
+    assert.equal(r.signal, null, name);
+    assert.equal(r.status, 2, `${name}\n${r.stderr.slice(0, 600)}`);
+    assert.equal(r.stderr, `easyscreenshotkit: ${stdin} ${words}\n`, name);
+    const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
+    assert.ok(ms < REFUSAL_MS, `${name}: ${ms} ms`);
+    assert.ok(rss < 512 * 1048576, `${name}: ${rss} bytes`);
+  }
+  // The pass itself over 30 million escaped quotes, in this process. It
+  // walks the string from its first backslash, where going from quote to
+  // quote by indexOf took a call for each quote and 0.4 s to 0.55 s: the
+  // calls are counted, as that work does not change with the machine, and
+  // the pass is held within a second of the thread's own time (0.15 s on
+  // an EPYC 7453, 0.27 s on GitHub's ubuntu-22.04 runner).
+  const quotes = `{"url": "${'\\"'.repeat(30e6)}"}`;
+  const before = process.threadCpuUsage();
+  assert.equal(outOfBounds(quotes), null);
+  const spent = process.threadCpuUsage(before);
+  assert.ok((spent.user + spent.system) / 1000 < 1000, `the pass: ${(spent.user + spent.system) / 1000} ms`);
+  const { indexOf } = String.prototype;
+  let calls = 0;
+  String.prototype.indexOf = function (...args) {
+    calls++;
+    return indexOf.apply(this, args);
+  };
+  try {
+    assert.equal(outOfBounds(quotes), null);
+  } finally {
+    String.prototype.indexOf = indexOf;
+  }
+  assert.ok(calls < 10, `the pass called indexOf ${calls} times`);
+  // 30 million escaped quotes in a string: passed over within the bound,
+  // and the value then refused as the address it cannot be.
+  fs.rmSync(log, { force: true });
+  const r = kit(["--params", "-"], { node: ["--max-old-space-size=256"], preload: [used], input: quotes, env: { USED_LOG: log } });
+  assert.equal(r.status, 2, r.stderr.slice(0, 600));
+  assert.equal(r.stderr, `easyscreenshotkit: The address given is 30000000 bytes, longer than the 8192 easyscreenshotkit reads: ${'"'.repeat(100)}...\n`);
+  const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
+  assert.ok(ms < REFUSAL_MS, `escaped quotes: ${ms} ms`);
+  assert.ok(rss < 512 * 1048576, `escaped quotes: ${rss} bytes`);
 });
 
 // Runs the kit with its stdout read slowly: nothing is read until the run
