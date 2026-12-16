@@ -734,6 +734,9 @@ const REFUSALS = [
   [["acme.com", "--timeout", "20"], "--timeout takes 30 to 900 seconds"],
   [["acme.com", "--timeout", "1".repeat(70)], "--timeout takes 30 to 900 seconds"],
   [["acme.com", "--hide", "a{b}"], '--hide takes a CSS selector, and "a{b}" is not one: it holds { outside quotes, where no selector has one'],
+  // A selector refused as it is read, ahead of a value after it that would
+  // read as an option, as 0.1.5 read the command line.
+  [["acme.com", "--hide", "b{", "--hide", "--x"], '--hide takes a CSS selector, and "b{" is not one: it holds { outside quotes, where no selector has one'],
   [["acme.com", "--zoom", "2"], null],
   [["acme.com", "--steps", "demo.yaml"], null],
   [["demo", "acme.com", "--sizes", "desktop"], "--sizes is an option of the screenshots, not of the demo; see easyscreenshotkit --help"],
@@ -963,4 +966,67 @@ test("the hostile set of I8 in every member of the parameters: none is taken for
       if (r.call && object.out !== undefined) assert.equal(r.call.dir, value);
     }
   }
+});
+
+// The words of a run stopped by a signal, which ends next, went out in one
+// write in 0.1.5: on a pipe that a reader had not emptied, as a full one, a
+// write that cannot wait fails with EAGAIN, and the words were lost. They go
+// through writeAll now (outdir.js say()), which writes on as the reader
+// takes what is there. Here the run's stdout is a named pipe the test fills
+// first, the run waits on a browser that never answers, and the test stops
+// it with SIGTERM, then reads the pipe: the JSON of the stop comes whole
+// after what filled it.
+test("the words of a run stopped by a signal reach stdout whole through a pipe that was full when they came, as the reader takes what is there", { skip: process.platform === "win32" && "named pipes and signals" }, async () => {
+  const fifo = path.join(dir, "stop-fifo");
+  assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+  const { O_RDONLY, O_WRONLY, O_NONBLOCK } = fs.constants;
+  const reader = fs.openSync(fifo, O_RDONLY | O_NONBLOCK);
+  const writer = fs.openSync(fifo, O_WRONLY | O_NONBLOCK);
+  let filled = 0;
+  for (;;) {
+    try {
+      filled += fs.writeSync(writer, Buffer.alloc(4096, 0x2e));
+    } catch (err) {
+      if (err.code !== "EAGAIN") throw err;
+      break;
+    }
+  }
+  // A browser that starts, notes it, and never answers.
+  const started = path.join(dir, "stop-started");
+  const mute = write("stop-browser", `#!/bin/sh\necho started > '${started}'\nexec sleep 60\n`);
+  fs.chmodSync(mute, 0o755);
+  const out = path.join(dir, "stop-out");
+  const child = spawn(process.execPath, [CLI, "--params", "-"], { cwd: dir, env: { ...env, CHROME_PATH: mute }, stdio: ["pipe", writer, "pipe"] });
+  fs.closeSync(writer);
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  child.stdin.end(JSON.stringify({ url: "http://127.0.0.1:9/", out, json: true }));
+  const ended = new Promise((resolve) => child.on("close", (status, signal) => resolve({ status, signal })));
+  for (let i = 0; i < 600 && !fs.existsSync(started); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(fs.existsSync(started), stderr);
+  child.kill("SIGTERM");
+  // The run is now writing into the full pipe; read it slowly.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const chunks = [];
+  const buf = Buffer.alloc(4096);
+  for (const until = Date.now() + 60000; Date.now() < until; ) {
+    let n;
+    try {
+      n = fs.readSync(reader, buf, 0, buf.length, null);
+    } catch (err) {
+      if (err.code !== "EAGAIN") throw err;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      continue;
+    }
+    if (!n) break;
+    chunks.push(Buffer.from(buf.subarray(0, n)));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  fs.closeSync(reader);
+  const end = await ended;
+  assert.equal(end.signal, "SIGTERM", stderr);
+  const read = Buffer.concat(chunks).toString("utf8");
+  assert.equal(read.slice(0, filled), ".".repeat(filled));
+  assert.deepEqual(JSON.parse(read.slice(filled)), { ok: false, error: "stopped. Nothing was saved." });
+  assert.equal(stderr, "easyscreenshotkit: stopped. Nothing was saved.\n");
 });
