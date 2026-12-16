@@ -1026,15 +1026,16 @@ test("a tour of a site whose words act on a terminal or show nothing: its files 
       assert.doesNotMatch(text, HIDES, name);
     }
     assert.ok(tour.stdout.includes('Click "Pricing Zeta%1B]0;OWNED%07%E2%80%AEevil…"'), tour.stdout);
-    // The poster's title and the video's: the site's name through the filter
-    // of a line of SCREENSHOTS.md, none of it raw, and so what ffmpeg was
-    // given (W43-1). 0.1.4 wrote the name raw into both.
+    // The poster's title: the site's name through the filter of a line of
+    // SCREENSHOTS.md, none of it raw (W43-1). 0.1.4 wrote the name raw into
+    // the poster and the video, and 0.1.5 filtered into the video's title,
+    // given to ffmpeg on its command line; since 0.2.0 the video has none.
     const titled = pngText(fs.readFileSync(path.join(dir, "poster.png"))).Title;
     assert.doesNotMatch(titled, ACTS);
     assert.doesNotMatch(titled, HIDES);
     assert.ok(titled.startsWith("Zeta?]0;OWNED??evilzw") && titled.endsWith(" demo"), JSON.stringify(titled));
     const video = fs.readFileSync(path.join(dir, "demo.mp4"));
-    assert.ok(video.includes(Buffer.from(titled)), "demo.mp4 holds the poster's title");
+    assert.ok(!video.includes(Buffer.from(titled)), "demo.mp4 holds no title of the site's");
     for (const raw of [bad.slice(0, 13), TAG("OBEY ME"), `${String.fromCodePoint(0x202e)}evil`]) assert.ok(!video.includes(Buffer.from(raw)), `demo.mp4 holds ${JSON.stringify(raw)} raw`);
     // Recorded again from demo.yaml: the click finds the menu link by its
     // words, which demo.yaml holds without the tag characters.

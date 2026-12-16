@@ -310,9 +310,16 @@ async function pickEncoder(binary, limit = VERSION_MS) {
 }
 
 // An MP4 written from JPEG frames piped in one after the other. The frames
-// are sRGB; the video is tagged BT.709, which players expect of HD.
-// Returns {write(buffer), end()}; both wait for ffmpeg.
-function startVideo(binary, file, { fps, encoder, title = "" }) {
+// are sRGB; the video is tagged BT.709, which players expect of HD. It has
+// no title: until 0.2.0 the site's name was its title, given to ffmpeg as
+// -metadata title=<name> demo, where every user of the machine could read
+// what the site wrote in its og:site_name or its title in /proc (the
+// injection audit's esk-ffmpeg-title, D8 of the I2 design), and an
+// ffmetadata file would be an input the hosted service's ffmpeg does not
+// take. Its comment is the kit's own words; steps.json's site and
+// poster.png's text name the site. Returns {write(buffer), end()}; both
+// wait for ffmpeg.
+function startVideo(binary, file, { fps, encoder }) {
   const child = track(spawn(
     binary,
     [
@@ -323,7 +330,6 @@ function startVideo(binary, file, { fps, encoder, title = "" }) {
       "-r", String(fps),
       "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
       "-movflags", "+faststart",
-      ...(title ? ["-metadata", `title=${title}`] : []),
       "-metadata", "comment=Recorded with easyscreenshotkit",
       file,
     ],

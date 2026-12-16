@@ -11,6 +11,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
+const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { serve, sh, tempProblem, missingOnCi } = require("./helpers");
 const { page, runCli, tempDir } = require("./shots-helpers");
 
@@ -60,6 +61,46 @@ test("the language a run or a demo asks for reaches the page and stands on no co
     // The run's browser, and a demo's two: its recording and its frames'.
     assert.equal(starts.length, noFfmpeg ? 1 : 3);
     for (const start of starts) assert.ok(!start.split("\n").some((arg) => arg.startsWith("--lang")), start);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A program for FFMPEG_PATH that writes its arguments, one a line and a
+// line of --- after them, to `log`, and is then the real ffmpeg.
+function notingFfmpeg(root, log) {
+  const wrapper = path.join(root, "noting-ffmpeg");
+  fs.writeFileSync(wrapper, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> ${sh(log)}\necho --- >> ${sh(log)}\nexec ${sh(findFfmpeg())} "$@"\n`, { mode: 0o755 });
+  return wrapper;
+}
+
+// The site's name was the demo's title until 0.2.0, given to ffmpeg as
+// -metadata title=<name> demo, where every user of the machine could read
+// what a site wrote in its og:site_name in /proc (the injection audit's
+// esk-ffmpeg-title). The video has no title now, and its comment is the
+// kit's; the poster names the site in its text, which the kit writes.
+test("a demo gives ffmpeg no word of the site's, and its video no title", { skip: noFfmpeg || (process.platform === "win32" && "the stand-in is a shell script"), timeout: 300_000 }, async () => {
+  const name = "Acme zqSITE";
+  const { server, origin } = await serve((req, res) => {
+    if (req.url !== "/") return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(`${name} | Tools`, '<h1>Tools for teams</h1><div style="height:600px"></div>', { head: `<meta property="og:site_name" content="${name}">` }));
+  });
+  const root = tempDir();
+  const log = path.join(root, "arguments.log");
+  try {
+    const out = path.join(root, "demo");
+    const run = await runCli(["demo", `${origin}/`, "--pages", "1", "--no-gif", "--timeout", "240", "--json", "--out", out], { env: { ...process.env, FFMPEG_PATH: notingFfmpeg(root, log) } });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(JSON.parse(run.stdout).site, name);
+    const starts = fs.readFileSync(log, "utf8").split("---\n").filter(Boolean);
+    // Its version, its encoders and the video.
+    assert.ok(starts.some((start) => start.split("\n").includes("-movflags")), starts.join("\n"));
+    for (const start of starts) assert.ok(!start.includes("zqSITE") && !start.split("\n").some((arg) => arg.startsWith("title=")), start);
+    const video = fs.readFileSync(path.join(out, "demo.mp4"));
+    assert.ok(!video.includes("zqSITE"));
+    assert.ok(video.includes("Recorded with easyscreenshotkit"));
+    assert.equal(pngText(fs.readFileSync(path.join(out, "poster.png"))).Title, `${name} demo`);
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

@@ -827,13 +827,14 @@ async function makeDemo(rawUrl, options = {}) {
     let drawn;
     let poster;
     const video = run.file("demo.mp4");
-    // The site's name in the video's title and the poster's, through the
-    // filter of a line of SCREENSHOTS.md (see shown() in pick.js): a name's
-    // escape sequence, its direction controls and the tag characters of
-    // hidden words reached both raw, and ffmpeg's arguments with them.
+    // The site's name in the poster's title, through the filter of a line
+    // of SCREENSHOTS.md (see shown() in pick.js): a name's escape sequence,
+    // its direction controls and the tag characters of hidden words reached
+    // it raw. The video has no title, as the name would stand on ffmpeg's
+    // command line (see startVideo() in ffmpeg.js).
     const titled = shown(`${name} demo`);
     try {
-      const sink = startVideo(ffmpeg, video, { fps, encoder, title: titled });
+      const sink = startVideo(ffmpeg, video, { fps, encoder });
       try {
         drawn = await renderVideo(composer, take, { layout, look, zoom, dir: frames, sink, log });
         log("Encoding demo.mp4");
