@@ -2392,7 +2392,9 @@ test("an error that names a folder prints it escaped and writes it into --json w
 // --json, its stdout a named pipe of the system's: read a second after the
 // start, the JSON comes whole and parses, its error ending as the message
 // does, and the last line on stderr ends so too; never read, the command
-// ends within 15 s all the same.
+// ends within 15 s all the same. An address given is held to 8192 bytes
+// since 0.2.0, so the run's and the check's are of that length, and the
+// demo's, which its steps file gives, of 1,000,000 characters.
 test("a command that fails ends once its last line and its --json error are taken whole, and within 15 s where nothing reads them", { skip: process.platform === "win32" && "the stand-ins are shell scripts, and no named pipes of that kind", timeout: 120_000 }, async () => {
   const { KEPT_OUT } = require("../skills/easyscreenshotkit/scripts/lib/address");
   const { execFileSync } = require("node:child_process");
@@ -2405,8 +2407,8 @@ test("a command that fails ends once its last line and its --json error are take
     const chrome = path.join(root, "chrome");
     fs.writeFileSync(chrome, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const env = { ...base, CHROME_PATH: chrome, FFMPEG_PATH: ffmpeg };
-    // An argument holds 128 KB at most on Linux; a steps file holds more.
-    const given = `https://update.googleapis.com/${"a".repeat(130_000)}`;
+    // An address given is held to 8192 bytes; a steps file's is not.
+    const given = `https://update.googleapis.com/${"a".repeat(8192 - 30)}`;
     const far = `https://update.googleapis.com/${"a".repeat(1_000_000)}`;
     const steps = path.join(root, "steps.yaml");
     fs.writeFileSync(steps, `url: ${far}\nsteps:\n  - visit: /\n`);

@@ -1,28 +1,21 @@
 #!/usr/bin/env node
 "use strict";
 
-// The run looks names up with the system's lookup, on libuv's threads, at
-// most half of them at once (see lib/address.js addressesOf()), and its
-// proxy looks up the name of every request the browser makes but one for
-// update.googleapis.com, which ends inside the browser: a name whose DNS
-// gives no answer holds a thread for as long as the system waits, 10 s
-// with glibc's own settings, and the 4 threads Node starts with looked up
-// two names at once. 32 threads look up 16. Set before any of them starts;
-// a number the caller set is kept.
-if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = "32";
-
 const fs = require("fs");
-const { takeShots, normalizeUrl, schemeHint } = require("./lib/shots");
-const { pathOf, readable, printable, oneLine, printed, jsonText } = require("./lib/pick");
-const { hideRefusal } = require("./lib/steps");
+const { takeShots, normalizeUrl, schemeHint, parseSizes, pagesAsked } = require("./lib/shots");
+const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, homeOf } = require("./lib/pick");
 const { stopOnSignals, endWith } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
+const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
+const { backdropOf, PICTURE_FILE } = require("./lib/compose");
 const { refusalsProblem, stopLookups, throughNoProxy } = require("./lib/address");
+const { readArgv, readObject, build, VALUED, EXAMPLES } = require("./lib/options");
 const version = require("./lib/version");
 
 const USAGE = `Usage: easyscreenshotkit <url> [options]
        easyscreenshotkit --pwa-check <manifest>
        easyscreenshotkit demo <url> [options]
+       easyscreenshotkit --params - | --params-once <file> | --params <file>
 
 Opens a website the way a browser draws it, picks the pages worth showing
 (home, pricing, features and the like), hides cookie banners, chat bubbles
@@ -53,6 +46,17 @@ Options:
   --timeout <s>     give up after this many seconds (default: 300)
   -h, --help        show this help
   -v, --version     show the version
+
+The options can come as one JSON object instead, alone on the command
+line, as a program or an assistant gives them: --params - reads it from
+stdin, --params-once <file> from a file it removes once it has taken the
+parameters, before any other work, and --params <file> from a file it
+keeps. Its members are url, the address, command, demo for a demo, and
+each option by its flag's name without the two dashes, a switch as true:
+{"url": "acme.com", "pages": 3, "page": ["/pricing"], "no-clean": true}.
+A number comes as a number or a text, --page and --hide as a list or one
+text, and --sizes as a list or a comma text. A file it refuses, or whose
+parameters it refuses, is left as it was, and the refusal says so.
 
 Sizes: desktop is 1600x900 at 2x, mobile 360x640 at 3x (1080x1920), iphone
 440x956 at 3x (1320x2868), full the whole page at 1x, mobile-full the whole
@@ -187,49 +191,10 @@ the run's switches or with its own after them. The run drives it over a
 pipe, so the browser opens no port; the run's one port is that proxy's, on
 127.0.0.1.`;
 
-function parse(argv) {
-  const options = { pages: 5, extra: [], hide: [], sizes: "desktop,mobile,full", theme: "light", lang: "", reducedMotion: false, clean: true, pwa: false, pwaCheck: "", json: false, timeout: 300 };
-  const rest = [];
-  const VALUED = new Set(["--out", "--pages", "--page", "--sizes", "--theme", "--lang", "--hide", "--pwa-check", "--timeout"]);
-  const set = (name, value) => {
-    if (name === "--out") options.out = value;
-    else if (name === "--pwa-check") options.pwaCheck = value;
-    else if (name === "--pages") options.pages = Number(value);
-    else if (name === "--page") options.extra.push(value);
-    else if (name === "--sizes") options.sizes = value;
-    else if (name === "--theme") options.theme = value.toLowerCase();
-    else if (name === "--lang") options.lang = value;
-    else if (name === "--hide") {
-      const refused = hideRefusal(value.trim(), "--hide takes a CSS selector");
-      if (refused) throw new Error(refused);
-      options.hide.push(value);
-    } else if (name === "--timeout") options.timeout = Number(value);
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const eq = arg.indexOf("=");
-    const name = arg.startsWith("--") && eq > 0 ? arg.slice(0, eq) : arg;
-    if (arg === "-h" || arg === "--help") options.help = true;
-    else if (arg === "-v" || arg === "--version") options.version = true;
-    else if (arg === "--json") options.json = true;
-    else if (arg === "--no-clean") options.clean = false;
-    else if (arg === "--reduced-motion") options.reducedMotion = true;
-    else if (arg === "--pwa") options.pwa = true;
-    else if (VALUED.has(name)) {
-      const value = name !== arg ? arg.slice(eq + 1) : argv[++i];
-      if (value === undefined || value === "" || (name === arg && value.startsWith("--"))) throw new Error(`${name} needs a value`);
-      set(name, value);
-    } else if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}`);
-    else rest.push(arg);
-  }
-  if (!(Number.isInteger(options.pages) && options.pages >= 1 && options.pages <= 12)) throw new Error("--pages takes 1 to 12");
-  if (!(options.timeout >= 30 && options.timeout <= 900)) throw new Error("--timeout takes 30 to 900 seconds");
-  if (!["light", "dark", "both"].includes(options.theme)) throw new Error("--theme takes light, dark or both");
-  if (options.lang && !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(options.lang)) throw new Error(`--lang takes a language code such as tr or pt-BR, not ${options.lang}`);
-  if (options.pwaCheck && (rest.length || options.pwa)) throw new Error("--pwa-check takes the manifest, or the site's address, as its value and runs on its own, for example: easyscreenshotkit --pwa-check acme.com");
-  if (!options.help && !options.version && !options.pwaCheck && rest.length !== 1) throw new Error("Give one website address, for example: easyscreenshotkit acme.com");
-  return { ...options, url: rest[0] };
-}
+// The options a command line gives, read as the command line and the
+// parameters are (see lib/options.js), for the kit's tests and those of
+// MakersMCP-Api, which call it with a command line makersmcp built.
+const parse = (argv) => build(readArgv(argv));
 
 // What --pwa-check reads: a manifest file on this machine, a named pipe
 // among them (see pwa.js readGiven()), else a web address. A path whose
@@ -252,8 +217,10 @@ function manifestTarget(value) {
   return local ? { file: value } : { url: normalizeUrl(value) };
 }
 
-// --pwa-check: a manifest file on this machine, else a web address.
-async function pwaCheck(options) {
+// --pwa-check: a manifest file on this machine, else a web address. form:
+// the parameters' spelling the run was made with, as the words of a
+// failure say what became of a --params-once file.
+async function pwaCheck(options, form) {
   let report;
   let target = null;
   try {
@@ -261,9 +228,7 @@ async function pwaCheck(options) {
     report = await checkManifest(target, { timeLimit: options.timeout * 1000 });
   } catch (caught) {
     const err = target && target.url ? schemeHint(caught, options.pwaCheck, target.url) : caught;
-    const message = throughNoProxy(err.message);
-    // Ended once the last words are taken (see endWith() in outdir.js).
-    return endWith(1, [...(options.json ? [[process.stdout, jsonText({ ok: false, error: message }) + "\n"]] : []), [process.stderr, printed(`easyscreenshotkit: ${printable(message)}\n`)]]);
+    return failed("easyscreenshotkit", removedWords(throughNoProxy(err.message), form), options);
   }
   process.stdout.write(options.json ? jsonText(report, 2) + "\n" : printed(printable(describeCheck(report))) + "\n");
   process.exitCode = report.ok ? 0 : 1;
@@ -318,55 +283,137 @@ function summary({ dir, manifest }) {
   return lines.map(oneLine).join("\n");
 }
 
-async function main() {
-  if (process.argv[2] === "demo") return require("./lib/demo").main(process.argv.slice(3));
-  let options;
+const { spellingAt, paramsForm, takeParams, removedWords } = require("./lib/params");
+
+// A run that failed at its work: its last words on stderr, one line with
+// each character that acts on the terminal escaped (see lineOf() in
+// pick.js), and with --json the error on stdout, the process ending with 1
+// once both are taken (see endWith() in outdir.js).
+function failed(name, message, { json }) {
+  endWith(1, [...(json ? [[process.stdout, jsonText({ ok: false, error: message }) + "\n"]] : []), [process.stderr, printed(`${name}: ${lineOf(message)}\n`)]]);
+}
+
+// The form of the values a run's work reads first, for a run made with the
+// parameters, checked with the work's own functions before a --params-once
+// file goes, so a value its work would refuse leaves the file, and the
+// refusal has the work's words and its exit code, 1 (the lead's PARAMS-FIX
+// 1b): the sizes, the address and each page of the site, and a demo's
+// background given as colours. What the world says, as whether a file is
+// there, the folder, the browser and the network, is the work's, after the
+// file has gone. An address of nothing but white space gives its example as
+// the parameters' object, where the work's words give a command line.
+function formOf(options) {
   try {
-    options = parse(process.argv.slice(2));
+    if (options.command === "check") {
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(options.pwaCheck)) manifestTarget(options.pwaCheck);
+      return;
+    }
+    if (options.command === "screenshots") parseSizes(options.sizes);
+    const demo = options.command === "demo";
+    // A demo given no address takes its steps file's, which the work reads.
+    if (!(demo && !options.url && options.steps !== undefined)) {
+      if (!String(options.url).trim()) throw new Error(`Give a website address, for example: ${EXAMPLES[options.command][1]}`);
+      const asked = normalizeUrl(options.url);
+      const text = String(options.background || "").trim();
+      if (demo && text && !PICTURE_FILE.test(text)) backdropOf(text);
+      if (!(demo && options.steps !== undefined)) pagesAsked(options.extra, asked, homeOf(asked));
+    }
   } catch (err) {
-    process.stderr.write(printed(`easyscreenshotkit: ${err.message}\n\n${USAGE}\n`));
-    process.exit(2);
+    throw Object.assign(err, { exitCode: 1 });
   }
-  if (options.help) return void process.stdout.write(`${USAGE}\n`);
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  let options;
+  let form = null;
+  // Asked for JSON by --json, or by json in the parameters.
+  let json = argv.includes("--json");
+  // A run made with one of the parameters' spellings, which a program or an
+  // assistant writes: its refusals come on one line, without the usage of
+  // the flags. demo: the command whose words and usage a refusal has.
+  const params = spellingAt(argv, VALUED) >= 0;
+  let demo = !params && argv[0] === "demo";
+  try {
+    // The parameters as one JSON object, read and taken before any other
+    // work: a --params-once file goes once they are taken, before any
+    // folder is looked at and before any program starts, and stays where
+    // the kit refuses them (lib/params.js takeParams()).
+    form = paramsForm(argv, VALUED);
+    if (form) {
+      options = await takeParams(form, (object) => {
+        json = object.json === true;
+        demo = object.command === "demo";
+        const built = build(readObject(object));
+        formOf(built);
+        return built;
+      });
+    } else options = build(readArgv(argv));
+  } catch (err) {
+    // A wrong argument: one line, after which the usage of the flags comes
+    // for the person who typed them, and with JSON asked for, the error on
+    // stdout too, as for any other failure. The process ends once both are
+    // written, as a reader that reads slowly gets all of a refusal (an exit
+    // here cut stdout at 64 KiB). A value the work would refuse, found for a
+    // run made with the parameters before its file went, ends with the
+    // work's exit code, 1.
+    const name = demo ? "easyscreenshotkit demo" : "easyscreenshotkit";
+    if (json) process.stdout.write(jsonText({ ok: false, error: err.message }) + "\n");
+    const line = err.exitCode === 1 ? `${name}: ${lineOf(err.message)}` : oneLine(`${name}: ${err.message}`);
+    process.stderr.write(`${printed(line)}\n${params || err.exitCode === 1 ? "" : `\n${demo ? DEMO_USAGE : USAGE}\n`}`);
+    process.exitCode = err.exitCode === 1 ? 1 : 2;
+    return;
+  }
+  const isDemo = options.command === "demo";
+  if (options.help) return void process.stdout.write(`${isDemo ? DEMO_USAGE : USAGE}\n`);
   if (options.version) return void process.stdout.write(`${version}\n`);
+  const name = isDemo ? "easyscreenshotkit demo" : "easyscreenshotkit";
   // A MAKERSMCP_REFUSE_ADDRESSES that does not parse is refused as an
   // argument is, before any work.
   const unread = refusalsProblem();
   if (unread) {
-    if (options.json) process.stdout.write(jsonText({ ok: false, error: unread }) + "\n");
-    process.stderr.write(printed(`easyscreenshotkit: ${printable(unread)}\n`));
-    process.exit(2);
+    const message = removedWords(unread, form);
+    if (options.json) process.stdout.write(jsonText({ ok: false, error: message }) + "\n");
+    process.stderr.write(printed(`${name}: ${lineOf(message)}\n`));
+    process.exitCode = 2;
+    return;
   }
-  if (options.pwaCheck) return pwaCheck(options);
-  stopOnSignals({ name: "easyscreenshotkit", json: options.json });
+  if (options.command === "check") return pwaCheck(options, form);
+  stopOnSignals({ name, json: options.json });
+  // A line of the progress is one line, whatever a page or a steps file
+  // wrote in it.
+  const log = options.json ? () => {} : (line) => process.stderr.write(`${printed(printable(oneLine(line)))}\n`);
   try {
-    const result = await takeShots(options.url, {
-      dir: options.out,
-      pages: options.pages,
-      extra: options.extra,
-      sizes: options.sizes,
-      theme: options.theme,
-      lang: options.lang,
-      hide: options.hide,
-      reducedMotion: options.reducedMotion,
-      clean: options.clean,
-      pwa: options.pwa,
-      timeLimit: options.timeout * 1000,
-      // A line of the progress is one line, whatever a page wrote in it.
-      log: options.json ? () => {} : (line) => process.stderr.write(`${printed(printable(oneLine(line)))}\n`),
-    });
+    const common = { dir: options.out, pages: options.pages, extra: options.extra, theme: options.theme, lang: options.lang, hide: options.hide, reducedMotion: options.reducedMotion, clean: options.clean, timeLimit: options.timeout * 1000, log };
+    const result = isDemo
+      ? await makeDemo(options.url, { ...common, steps: options.steps, zoom: options.zoom, frame: options.frame, background: options.background, fps: options.fps, gif: options.gif })
+      : await takeShots(options.url, { ...common, sizes: options.sizes, pwa: options.pwa });
     // The run is over: a name still waiting for its lookup is not asked.
     stopLookups();
-    process.stdout.write(options.json ? jsonText(result.manifest, 2) + "\n" : printed(printable(summary(result))) + "\n");
+    process.stdout.write(options.json ? jsonText(result.manifest, 2) + "\n" : printed(printable(isDemo ? demoSummary(result) : summary(result))) + "\n");
   } catch (err) {
     // The address given, for the words that name it, or its home page, by
-    // their first 200 characters (see throughNoProxy() in address.js).
-    const message = throughNoProxy(err.message, options.url);
-    // Ended once the last words are taken (see endWith() in outdir.js).
-    endWith(1, [...(options.json ? [[process.stdout, jsonText({ ok: false, error: message }) + "\n"]] : []), [process.stderr, printed(`easyscreenshotkit: ${printable(message)}\n`)]]);
+    // their first 200 characters (see throughNoProxy() in address.js); a
+    // --params-once file was removed once its parameters were taken, and
+    // the words say so.
+    failed(name, removedWords(throughNoProxy(err.message, options.url), form), options);
   }
 }
 
-if (require.main === module) main();
+// Run as a program; required, it gives its readers of options and the check
+// that builds them, as makersmcp's and MakersMCP-Api's tests read them, and
+// sets nothing in the process that required it.
+if (require.main === module) {
+  // The run looks names up with the system's lookup, on libuv's threads, at
+  // most half of them at once (see lib/address.js addressesOf()), and its
+  // proxy looks up the name of every request the browser makes but one for
+  // update.googleapis.com, which ends inside the browser: a name whose DNS
+  // gives no answer holds a thread for as long as the system waits, 10 s
+  // with glibc's own settings, and the 4 threads Node starts with looked up
+  // two names at once. 32 threads look up 16. Set before any of them
+  // starts; a number the caller set is kept.
+  if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = "32";
+  main();
+}
 
-module.exports = { parse, summary, manifestTarget };
+module.exports = { parse, readArgv, readObject, build, summary, manifestTarget, USAGE };

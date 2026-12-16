@@ -1322,9 +1322,10 @@ test("an error of --pwa-check names its file escaped, and with --json as u escap
 // characters in its errors (see loadManifest() in pwa.js): the one a redirect
 // of the address it was given led to that is not JSON, and the one a
 // redirect of the page's link to its manifest led to; the address it was
-// given, the user's own, it names whole. Here each long address
-// has a query of 10,000 characters. Named whole, the last line of
-// --pwa-check held the whole address the redirect led to.
+// given, the user's own, it names whole. Here each long address a
+// redirect gives has a query of 10,000 characters, and the address given
+// one of 8,000, as an address given is held to 8192 bytes. Named whole,
+// the last line of --pwa-check held the whole address the redirect led to.
 test("--pwa-check names a long address in its errors by its first 200 characters", { timeout: 60_000 }, async () => {
   const { spawn } = require("node:child_process");
   const far = (at, letter) => `${at}?${letter.repeat(10_000)}`;
@@ -1350,7 +1351,7 @@ test("--pwa-check names a long address in its errors by its first 200 characters
   try {
     for (const [given, words] of [
       [`${origin}/mr`, `${cut("/n", "n")} is not JSON, so it is not a web app manifest.`],
-      [`${origin}${far("/m", "m")}`, `Could not read ${origin}${far("/m", "m")}: answered 404.`],
+      [`${origin}/m?${"m".repeat(8000)}`, `Could not read ${origin}/m?${"m".repeat(8000)}: answered 404.`],
       [`${origin}/page`, `${cut("/k", "k")} is not JSON, so it is not a web app manifest.`],
     ]) {
       const got = await run([given]);

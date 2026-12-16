@@ -18,7 +18,7 @@ const fs = require("fs");
 const path = require("path");
 const { launch, browserProblem, busy, storedWords, CRASHED } = require("./chrome");
 const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, folderFor, LOSS } = require("./shots");
-const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, printable, oneLine, HIDDEN, shown, printed, jsonText, ROUTE_ELSEWHERE } = require("./pick");
+const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, ROUTE_ELSEWHERE } = require("./pick");
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
 const { pickPages, tourSteps } = require("./tour");
@@ -27,8 +27,9 @@ const { cameraAt } = require("./motion");
 const { ffmpegReady, pickEncoder, startVideo, makeGif } = require("./ffmpeg");
 const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
-const { guardFor, hostRefusals, refusalsProblem, unresolvedError, refusedError, stopLookups, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
-const { begin, checkDir, stopOnSignals, endWith } = require("./outdir");
+const { guardFor, hostRefusals, unresolvedError, refusedError, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
+const { begin, checkDir } = require("./outdir");
+const { readArgv, build } = require("./options");
 const programs = require("./programs");
 const version = require("./version");
 
@@ -67,6 +68,10 @@ Options:
   --json              print steps.json instead of a summary
   --timeout <s>       give up after this many seconds (default: 900)
   -h, --help          show this help
+
+The options can come as one JSON object instead, alone on the command
+line, with "command": "demo" in it, as easyscreenshotkit --help says:
+{"command": "demo", "url": "acme.com", "steps": "demo.yaml"}.
 
 --hide takes a CSS selector, as .cookie-bar or '#chat, .promo', and so does
 each item of a steps file's hide: each is a rule of its own on the page,
@@ -194,55 +199,11 @@ on Linux runs without the demo's switches or with its own after them. The
 demo drives the browser over a pipe, so the browser opens no port; the
 demo's one port is that proxy's, on 127.0.0.1.`;
 
-function parseDemo(argv) {
-  const options = { pages: 4, extra: [], hide: [], zoom: 1.5, frame: true, background: "", fps: 30, theme: "light", lang: "", reducedMotion: false, clean: true, gif: true, json: false, timeout: 900 };
-  const rest = [];
-  const VALUED = new Set(["--steps", "--out", "--pages", "--page", "--zoom", "--background", "--fps", "--theme", "--lang", "--hide", "--timeout"]);
-  const set = (name, value) => {
-    if (name === "--steps") options.steps = value;
-    else if (name === "--out") options.out = value;
-    else if (name === "--pages") options.pages = Number(value);
-    else if (name === "--page") options.extra.push(value);
-    else if (name === "--zoom") options.zoom = Number(value);
-    else if (name === "--background") options.background = value;
-    else if (name === "--fps") options.fps = Number(value);
-    else if (name === "--theme") options.theme = value.toLowerCase();
-    else if (name === "--lang") options.lang = value;
-    else if (name === "--hide") {
-      const refused = hideRefusal(value.trim(), "--hide takes a CSS selector");
-      if (refused) throw new Error(refused);
-      options.hide.push(value);
-    } else if (name === "--timeout") options.timeout = Number(value);
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const eq = arg.indexOf("=");
-    const name = arg.startsWith("--") && eq > 0 ? arg.slice(0, eq) : arg;
-    if (arg === "-h" || arg === "--help") options.help = true;
-    else if (arg === "-v" || arg === "--version") options.version = true;
-    else if (arg === "--json") options.json = true;
-    else if (arg === "--no-zoom") options.zoom = 1;
-    else if (arg === "--no-frame") options.frame = false;
-    else if (arg === "--no-gif") options.gif = false;
-    else if (arg === "--no-clean") options.clean = false;
-    else if (arg === "--reduced-motion") options.reducedMotion = true;
-    else if (VALUED.has(name)) {
-      const value = name !== arg ? arg.slice(eq + 1) : argv[++i];
-      if (value === undefined || value === "" || (name === arg && value.startsWith("--"))) throw new Error(`${name} needs a value`);
-      set(name, value);
-    } else if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}`);
-    else rest.push(arg);
-  }
-  if (!(Number.isInteger(options.pages) && options.pages >= 1 && options.pages <= 8)) throw new Error("--pages takes 1 to 8");
-  if (!(options.zoom >= 1 && options.zoom <= 2.5)) throw new Error("--zoom takes 1 to 2.5");
-  if (!(Number.isInteger(options.fps) && options.fps >= 24 && options.fps <= 60)) throw new Error("--fps takes 24 to 60");
-  if (!(options.timeout >= 60 && options.timeout <= 1800)) throw new Error("--timeout takes 60 to 1800 seconds");
-  if (!["light", "dark"].includes(options.theme)) throw new Error("--theme takes light or dark");
-  if (options.lang && !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(options.lang)) throw new Error(`--lang takes a language code such as tr or pt-BR, not ${options.lang}`);
-  if (options.steps && (options.extra.length || argv.some((arg) => arg === "--pages" || arg.startsWith("--pages=")))) throw new Error("--pages and --page are for the tour; a steps file says which pages to visit");
-  if (!options.help && !options.version && (rest.length > 1 || (!rest.length && !options.steps))) throw new Error("Give one website address, for example: easyscreenshotkit demo acme.com");
-  return { ...options, url: rest[0] || "" };
-}
+// The demo's options a command line after the word demo gives, read as the
+// command line and the parameters are (see options.js), for the kit's tests
+// and those of MakersMCP-Api, which call it with a command line makersmcp
+// built.
+const parseDemo = (argv) => build(readArgv(["demo", ...argv]));
 
 // Files a demo run writes, by name. demo.yaml is a tour's: a run from a
 // steps file never touches it, since that may be the very file it follows.
@@ -931,57 +892,4 @@ function summary({ dir, manifest, tour = false }) {
   return lines.map(oneLine).join("\n");
 }
 
-async function main(argv) {
-  let options;
-  try {
-    options = parseDemo(argv);
-  } catch (err) {
-    process.stderr.write(printed(`easyscreenshotkit demo: ${err.message}\n\n${USAGE}\n`));
-    process.exit(2);
-  }
-  if (options.help) return void process.stdout.write(`${USAGE}\n`);
-  if (options.version) return void process.stdout.write(`${version}\n`);
-  // A MAKERSMCP_REFUSE_ADDRESSES that does not parse is refused as an
-  // argument is, before any work.
-  const unread = refusalsProblem();
-  if (unread) {
-    if (options.json) process.stdout.write(jsonText({ ok: false, error: unread }) + "\n");
-    process.stderr.write(printed(`easyscreenshotkit demo: ${printable(unread)}\n`));
-    process.exit(2);
-  }
-  stopOnSignals({ name: "easyscreenshotkit demo", json: options.json });
-  try {
-    const result = await makeDemo(options.url, {
-      dir: options.out,
-      steps: options.steps,
-      pages: options.pages,
-      extra: options.extra,
-      zoom: options.zoom,
-      frame: options.frame,
-      background: options.background,
-      fps: options.fps,
-      theme: options.theme,
-      lang: options.lang,
-      hide: options.hide,
-      reducedMotion: options.reducedMotion,
-      clean: options.clean,
-      gif: options.gif,
-      timeLimit: options.timeout * 1000,
-      // A line of the progress is one line, whatever a page or a steps
-      // file wrote in it.
-      log: options.json ? () => {} : (line) => process.stderr.write(`${printed(printable(oneLine(line)))}\n`),
-    });
-    // The demo is over: a name still waiting for its lookup is not asked.
-    stopLookups();
-    process.stdout.write(options.json ? jsonText(result.manifest, 2) + "\n" : printed(printable(summary(result))) + "\n");
-  } catch (err) {
-    // The address given, for the words of a tour that could not open it, or
-    // its home page, which name it by their first 200 characters (see
-    // throughNoProxy() in address.js).
-    const message = throughNoProxy(err.message, options.url);
-    // Ended once the last words are taken (see endWith() in outdir.js).
-    endWith(1, [...(options.json ? [[process.stdout, jsonText({ ok: false, error: message }) + "\n"]] : []), [process.stderr, printed(`easyscreenshotkit demo: ${printable(message)}\n`)]]);
-  }
-}
-
-module.exports = { main, makeDemo, parseDemo, ledNote, prepareDemoDir, openDemo, routesNote, tourNotes, barredNote, refusalNotes, what, frameAt, stepEntries, pageEntries, summary, USAGE };
+module.exports = { makeDemo, parseDemo, ledNote, prepareDemoDir, openDemo, routesNote, tourNotes, barredNote, refusalNotes, what, frameAt, stepEntries, pageEntries, summary, USAGE };

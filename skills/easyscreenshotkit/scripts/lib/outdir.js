@@ -22,7 +22,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { killBrowsers, removeProfiles } = require("./chrome");
 const { killChildren } = require("./ffmpeg");
-const { printed, jsonText } = require("./pick");
+const { printed, jsonText, lineOf } = require("./pick");
 
 // A run's part folder, named by the process that made it.
 const PART = /^\.easyscreenshotkit-part-(\d+)-[0-9a-f]{8}$/;
@@ -708,10 +708,14 @@ function sweep(target, spec) {
   }
 }
 
-// Written at once: a pipe can be asynchronous, and the process ends next.
+// Written whole at once, as the process ends next, where a signal stops the
+// run: a pipe a reader reads slowly refuses a write when it is full, and
+// writeAll writes on until all of it went (see params.js), where one
+// write of 0.1.5 lost what the pipe could not take. An error but EAGAIN,
+// as when nobody reads any more, ends the writing.
 function say(fd, text) {
   try {
-    fs.writeSync(fd, text);
+    require("./params").writeAll(fd, text);
   } catch {
     // Nobody is reading.
   }
@@ -773,7 +777,9 @@ function stopOnSignals({ name, json = false }) {
       if (stopped.length) message = stopped.map(({ dir, existed }) => (existed ? `stopped. ${dir} is as it was before this run.` : "stopped. Nothing was saved.")).join(" ");
       else if (saved) message = `stopped after the run had saved its files in ${saved}.`;
       if (json) say(1, jsonText({ ok: false, error: message }) + "\n");
-      say(2, printed(`${name}: ${message}\n`));
+      // On one line, the folder's name escaped as in an address (see
+      // lineOf() in pick.js).
+      say(2, printed(`${name}: ${lineOf(message)}\n`));
       for (const other of SIGNALS) process.removeAllListeners(other);
       const code = 128 + (os.constants.signals[signal] || 1);
       try {

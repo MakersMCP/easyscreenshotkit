@@ -533,6 +533,13 @@ function quotedWords(text) {
   return `"${String(text).replace(/[\\`"]/g, "\\$&")}"`;
 }
 
+// One line the kit prints with a value from outside in it, as an error or
+// the last words of a run that was stopped: each character that would act
+// on the terminal written as in an address (see printable()), the line feed
+// too, so a folder's name with a line break in it starts no line of its
+// own (kit lessons 3.18), as it did in 0.1.5.
+const lineOf = (text) => printable(text).replace(/\n/g, "%0A");
+
 // What the kit prints, the summary, the progress, the log and every error,
 // each line passed through shown() as a line of SCREENSHOTS.md is: a line
 // that printable() made has nothing left for it to change, and one that did
@@ -1425,6 +1432,7 @@ function indexNotes(refused = []) {
 }
 
 module.exports = {
+  lineOf,
   fold,
   wordsOf,
   KINDS,

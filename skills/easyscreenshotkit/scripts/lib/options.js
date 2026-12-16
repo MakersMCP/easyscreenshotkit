@@ -1,0 +1,281 @@
+"use strict";
+
+// The options of the kit's three commands, the screenshots, the check of a
+// web app manifest (--pwa-check) and the demo, as the command line's words
+// (readArgv) and the parameters' JSON object (readObject, see params.js)
+// give them. Both fill one record, and one check (build) makes from it the
+// options each command runs with, so a value meets the same checks and the
+// same words whichever way it came, and a value from the parameters never
+// goes back through a reader of words: an address or a folder named --help
+// or --out=/x is that value.
+
+const { cut, cutJson } = require("./params");
+const { hideRefusal } = require("./steps");
+
+// Each option by its flag's name without the two dashes, as the parameters
+// name it too: the screenshots' (and the check's) and the demo's.
+const SHOTS_VALUED = ["out", "pages", "page", "sizes", "theme", "lang", "hide", "pwa-check", "timeout"];
+const SHOTS_SWITCHES = ["json", "no-clean", "reduced-motion", "pwa"];
+const DEMO_VALUED = ["steps", "out", "pages", "page", "zoom", "background", "fps", "theme", "lang", "hide", "timeout"];
+const DEMO_SWITCHES = ["json", "no-zoom", "no-frame", "no-gif", "no-clean", "reduced-motion"];
+const VALUED_NAMES = [...new Set([...SHOTS_VALUED, ...DEMO_VALUED])];
+const SWITCH_NAMES = [...new Set([...SHOTS_SWITCHES, ...DEMO_SWITCHES])];
+// The flags that take the next word as their value, of either command, as
+// params.js finds a spelling of the parameters past them.
+const VALUED = new Set(VALUED_NAMES.map((name) => `--${name}`));
+const SWITCHES = new Set(SWITCH_NAMES.map((name) => `--${name}`));
+// Given again, each adds one more; the others keep the last.
+const REPEATS = new Set(["page", "hide"]);
+// Numbers, as a text Number() reads, as the flags' values are read, or a
+// finite JSON number.
+const NUMBERS = new Set(["pages", "timeout", "zoom", "fps"]);
+// The options each command takes, by name.
+const ONLY = {
+  screenshots: new Set([...SHOTS_VALUED.filter((name) => name !== "pwa-check"), ...SHOTS_SWITCHES]),
+  check: new Set(["pwa-check", "timeout", "json"]),
+  demo: new Set([...DEMO_VALUED, ...DEMO_SWITCHES]),
+};
+
+// The bounds the command line gave each value for free, at 128 KiB a
+// word, and the parameters, at 64 MiB in all, do not: held before any other
+// check, as a value is read several times, and Node's URL took seconds for
+// a host of megabytes. An address, the page given and a page asked for, to
+// 8192 bytes, as launch-film keeps a page's address (its src/plan.js
+// ADDRESS_MOST) and easyscreenshotkit reads a link of a page (pick.js
+// LONG_LINK); a path, to 4096, as no path is longer; a selector to hide and
+// the list of sizes, to 4096; a language code, to 35 characters, the most
+// RFC 5646 asks a reader of one to take; a number's text, to 64 characters;
+// and --page and --hide, each to 1000 items.
+const ADDRESS_MOST = 8192;
+const PATH_MOST = 4096;
+const SELECTOR_MOST = 4096;
+const SIZES_MOST = 4096;
+const LANG_MOST = 35;
+const NUMBER_MOST = 64;
+const ITEMS_MOST = 1000;
+
+const bytes = (value) => Buffer.byteLength(String(value));
+
+// The two readers fill one record: the command (screenshots, or demo, the
+// first word), the raw values by option name in a Map, a list for a
+// repeat, the switches, the address and the flags given, in order.
+const record = (from) => ({ from, command: "screenshots", raw: new Map(), switches: new Set(), inputs: [], given: [], help: false, version: false });
+
+// The command line's words, as easyscreenshotkit 0.1.5's two readers took
+// them: demo as the first word, -h, -v, the switches, the valued options as
+// --name value or --name=value, and any other word as the address.
+function readArgv(argv) {
+  const r = record("argv");
+  let words = argv;
+  if (argv[0] === "demo") {
+    r.command = "demo";
+    words = argv.slice(1);
+  }
+  for (let i = 0; i < words.length; i++) {
+    const arg = words[i];
+    const eq = arg.indexOf("=");
+    const name = arg.startsWith("--") && eq > 0 ? arg.slice(0, eq) : arg;
+    if (arg === "-h" || arg === "--help") r.help = true;
+    else if (arg === "-v" || arg === "--version") r.version = true;
+    else if (SWITCHES.has(arg)) {
+      r.switches.add(arg.slice(2));
+      r.given.push(arg);
+    } else if (VALUED.has(name)) {
+      const value = name !== arg ? arg.slice(eq + 1) : words[++i];
+      if (value === undefined || value === "" || (name === arg && value.startsWith("--"))) throw new Error(`${name} needs a value`);
+      const key = name.slice(2);
+      // A selector to hide is refused as it is read, ahead of the words
+      // after it, as 0.1.5 read it.
+      if (key === "hide" && bytes(value) <= SELECTOR_MOST) {
+        const refused = hideRefusal(value.trim(), "--hide takes a CSS selector");
+        if (refused) throw new Error(refused);
+      }
+      if (REPEATS.has(key)) r.raw.set(key, [...(r.raw.get(key) || []), value]);
+      else r.raw.set(key, value);
+      r.given.push(name);
+    } else if (arg.startsWith("-")) throw new Error(`Unknown option: ${cut(arg)}`);
+    else r.inputs.push(arg);
+  }
+  return r;
+}
+
+// What each member of the parameters takes. A Map, so __proto__,
+// constructor and toString are no members (kit lessons 3.5).
+const MEMBERS = new Map([["command", "command"], ["url", "url"], ...VALUED_NAMES.map((name) => [name, REPEATS.has(name) ? "repeat" : NUMBERS.has(name) ? "number" : name === "sizes" ? "list" : "valued"]), ...SWITCH_NAMES.map((name) => [name, "switch"])]);
+
+// A value of the parameters as a message shows it: as JSON writes it, a
+// number as JavaScript writes it, cut.
+const shown = (value) => (typeof value === "number" ? cut(String(value), 60) : cutJson(value, 60));
+
+const texts = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+function readObject(object) {
+  const r = record("params");
+  for (const [name, value] of Object.entries(object)) {
+    if (name === "help" || name === "version") throw new Error(`--${name} is not an option of the parameters; see easyscreenshotkit --${name}`);
+    const kind = MEMBERS.get(name);
+    if (!kind) throw new Error(/^-/.test(name) ? `Unknown option: ${cut(name)}; the parameters name each option by its flag without the two dashes` : `Unknown option: --${cut(name)}`);
+    const label = kind === "command" || kind === "url" ? name : `--${name}`;
+    // A NUL ends a name for the system and is in no address or value.
+    const strings = typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+    if (strings.some((text) => text.includes("\0"))) throw new Error(`${label} holds a NUL character, which no address, no path and no option's value holds`);
+    if (kind === "command") {
+      if (value !== "demo") throw new Error(`command takes demo, or is left out for the screenshots and for --pwa-check, not ${shown(value)}`);
+      r.command = "demo";
+    } else if (kind === "url") {
+      if (typeof value !== "string") throw new Error(`url takes the website's address as a text, not ${shown(value)}`);
+      r.inputs = [value];
+    } else if (kind === "switch") {
+      if (typeof value !== "boolean") throw new Error(`${label} takes true or false, not ${shown(value)}`);
+      if (value) {
+        r.switches.add(name);
+        r.given.push(label);
+      }
+    } else if (kind === "repeat") {
+      // One text, or a list of texts, each one value of the flag.
+      const list = typeof value === "string" ? [value] : texts(value) ? value : null;
+      if (!list) throw new Error(`${label} takes a text or a list of texts, not ${shown(value)}`);
+      if (list.some((item) => item === "")) throw new Error(`${label} needs a value`);
+      if (!list.length) continue;
+      r.raw.set(name, [...list]);
+      r.given.push(label);
+    } else if (kind === "list") {
+      // A comma text, or a list of texts, each one item of it.
+      if (typeof value !== "string" && !texts(value)) throw new Error(`${label} takes a text or a list of texts, not ${shown(value)}`);
+      if (value === "" || (Array.isArray(value) && !value.length)) throw new Error(`${label} needs a value`);
+      r.raw.set(name, Array.isArray(value) ? [...value] : value);
+      r.given.push(label);
+    } else {
+      if (value === "") throw new Error(`${label} needs a value`);
+      const number = kind === "number" && typeof value === "number" && Number.isFinite(value);
+      if (typeof value !== "string" && !number) throw new Error(`${label} takes ${kind === "number" ? "a text or a finite number" : "a text"}, not ${shown(value)}`);
+      // A number as JavaScript writes it, which Number() reads back as that
+      // number, as a flag's value is read.
+      r.raw.set(name, number ? String(value) : value);
+      r.given.push(label);
+    }
+  }
+  return r;
+}
+
+// The example run of a refusal: a command line after a run made with
+// flags, the parameters' object after one made with the parameters, which
+// a reader writes to a file.
+const EXAMPLES = {
+  screenshots: ["easyscreenshotkit acme.com", '{"url": "acme.com"}'],
+  demo: ["easyscreenshotkit demo acme.com", '{"command": "demo", "url": "acme.com"}'],
+  check: ["easyscreenshotkit --pwa-check acme.com", '{"pwa-check": "acme.com"}'],
+};
+const exampleOf = (r, command) => EXAMPLES[command][r.from === "params" ? 1 : 0];
+
+// The bytes of a list's items, with a comma between them, counted only as
+// far as `most` and one more.
+function listBytes(items, most) {
+  let n = -1;
+  for (const item of items) {
+    n += bytes(item) + 1;
+    if (n > most) break;
+  }
+  return Math.max(n, 0);
+}
+
+function build(r) {
+  const demo = r.command === "demo";
+  const raw = Object.assign(Object.create(null), Object.fromEntries(r.raw));
+  const check = !demo && raw["pwa-check"] !== undefined;
+  const command = demo ? "demo" : check ? "check" : "screenshots";
+  const rest = r.inputs;
+
+  // Bounded first, before any other check reads a value.
+  for (const input of rest) if (bytes(input) > ADDRESS_MOST) throw new Error(`The address given is ${bytes(input)} bytes, longer than the ${ADDRESS_MOST} easyscreenshotkit reads: ${cut(input)}`);
+  if (raw["pwa-check"] !== undefined && bytes(raw["pwa-check"]) > ADDRESS_MOST) throw new Error(`--pwa-check takes a manifest's file or address, and was given ${bytes(raw["pwa-check"])} bytes, longer than the ${ADDRESS_MOST} easyscreenshotkit reads: ${cut(raw["pwa-check"])}`);
+  for (const [key, what] of [["out", "a folder's path"], ["steps", "a file's path"], ["background", "a colour, two colours for a gradient, or a picture file"]]) {
+    if (raw[key] !== undefined && bytes(raw[key]) > PATH_MOST) throw new Error(`--${key} takes ${what}, and was given ${bytes(raw[key])} bytes, longer than any path: ${cut(raw[key])}`);
+  }
+  for (const [key, most, what] of [["page", ADDRESS_MOST, "a page's path or address"], ["hide", SELECTOR_MOST, "a CSS selector"]]) {
+    const items = raw[key] || [];
+    if (items.length > ITEMS_MOST) throw new Error(`--${key} is given ${items.length} times, more than the ${ITEMS_MOST} a run takes`);
+    for (const item of items) if (bytes(item) > most) throw new Error(`--${key} takes ${what}, and was given ${bytes(item)} bytes, longer than the ${most} easyscreenshotkit reads: ${cut(item)}`);
+  }
+  if (raw.sizes !== undefined) {
+    const n = Array.isArray(raw.sizes) ? listBytes(raw.sizes, SIZES_MOST) : bytes(raw.sizes);
+    if (n > SIZES_MOST) throw new Error(`--sizes takes a list of sizes, and was given ${Array.isArray(raw.sizes) ? "more than" : ""}${Array.isArray(raw.sizes) ? ` ${SIZES_MOST}` : n} bytes${Array.isArray(raw.sizes) ? "" : `, more than the ${SIZES_MOST} it may hold`}: ${cut(Array.isArray(raw.sizes) ? raw.sizes.slice(0, 20).join(",") : raw.sizes)}`);
+  }
+
+  // Each command takes its own options, the check none but its time and
+  // JSON: in 0.1.5 an option of the other command was unknown, and the
+  // check left any other out with no word.
+  for (const given of r.given) {
+    const name = given.slice(2);
+    if (ONLY[command].has(name)) continue;
+    if (command === "demo") throw new Error(`${given} is an option of the screenshots, not of the demo; see easyscreenshotkit --help`);
+    if (!ONLY.screenshots.has(name)) throw new Error(r.from === "params" ? `${given} is an option of the demo, which "command": "demo" asks for, not of the screenshots` : `${given} is an option of easyscreenshotkit demo, not of the screenshots; see easyscreenshotkit demo --help`);
+  }
+
+  const options = demo
+    ? { pages: 4, extra: [], hide: [], zoom: 1.5, frame: true, background: "", fps: 30, theme: "light", lang: "", reducedMotion: false, clean: true, gif: true, json: false, timeout: 900 }
+    : { pages: 5, extra: [], hide: [], sizes: "desktop,mobile,full", theme: "light", lang: "", reducedMotion: false, clean: true, pwa: false, pwaCheck: "", json: false, timeout: 300 };
+  options.command = command;
+  if (r.help) options.help = true;
+  if (r.version) options.version = true;
+  options.json = r.switches.has("json");
+  options.clean = !r.switches.has("no-clean");
+  options.reducedMotion = r.switches.has("reduced-motion");
+  if (demo) {
+    options.frame = !r.switches.has("no-frame");
+    options.gif = !r.switches.has("no-gif");
+  } else options.pwa = r.switches.has("pwa");
+  // A number's text past its bound is no number of its own.
+  const number = (key) => (bytes(raw[key]) > NUMBER_MOST ? NaN : Number(raw[key]));
+  if (raw.out !== undefined) options.out = raw.out;
+  if (raw.steps !== undefined) options.steps = raw.steps;
+  if (raw["pwa-check"] !== undefined) options.pwaCheck = raw["pwa-check"];
+  if (raw.pages !== undefined) options.pages = number("pages");
+  if (raw.page !== undefined) options.extra = [...raw.page];
+  if (raw.sizes !== undefined) options.sizes = Array.isArray(raw.sizes) ? raw.sizes.join(",") : raw.sizes;
+  if (raw.theme !== undefined) options.theme = bytes(raw.theme) > 16 ? "" : raw.theme.toLowerCase();
+  if (raw.lang !== undefined) options.lang = raw.lang;
+  if (raw.hide !== undefined) {
+    for (const selector of raw.hide) {
+      const refused = hideRefusal(selector.trim(), "--hide takes a CSS selector");
+      if (refused) throw new Error(refused);
+    }
+    options.hide = [...raw.hide];
+  }
+  if (raw.timeout !== undefined) options.timeout = number("timeout");
+  if (demo) {
+    // --no-zoom sets the zoom to 1 and --zoom sets it too, so on the
+    // command line the last of the two wins, as it did; the parameters
+    // give no order, and take one of them.
+    const zooms = r.given.filter((given) => given === "--zoom" || given === "--no-zoom");
+    if (r.from === "params" && zooms.length > 1) throw new Error("--zoom and --no-zoom are given together: give one of them");
+    if (zooms.length) options.zoom = zooms[zooms.length - 1] === "--no-zoom" ? 1 : number("zoom");
+    if (raw.background !== undefined) options.background = raw.background;
+    if (raw.fps !== undefined) options.fps = number("fps");
+  }
+
+  // The checks of 0.1.5, in its order and in its words.
+  const most = demo ? 8 : 12;
+  if (!(Number.isInteger(options.pages) && options.pages >= 1 && options.pages <= most)) throw new Error(`--pages takes 1 to ${most}`);
+  if (demo) {
+    if (!(options.zoom >= 1 && options.zoom <= 2.5)) throw new Error("--zoom takes 1 to 2.5");
+    if (!(Number.isInteger(options.fps) && options.fps >= 24 && options.fps <= 60)) throw new Error("--fps takes 24 to 60");
+  }
+  const [least, longest] = demo ? [60, 1800] : [30, 900];
+  if (!(options.timeout >= least && options.timeout <= longest)) throw new Error(`--timeout takes ${least} to ${longest} seconds`);
+  if (demo ? !["light", "dark"].includes(options.theme) : !["light", "dark", "both"].includes(options.theme)) throw new Error(demo ? "--theme takes light or dark" : "--theme takes light, dark or both");
+  if (options.lang && (options.lang.length > LANG_MOST || !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(options.lang))) throw new Error(`--lang takes a language code such as tr or pt-BR, not ${cut(options.lang)}`);
+  if (check) {
+    if (rest.length || options.pwa) throw new Error(`--pwa-check takes the manifest, or the site's address, as its value and runs on its own, for example: ${exampleOf(r, "check")}`);
+    // The check saves nothing and opens no browser: in 0.1.5 it left any
+    // other option out with no word.
+    const other = r.given.find((given) => !ONLY.check.has(given.slice(2)));
+    if (other) throw new Error(`${other} is not an option of --pwa-check, which checks a manifest and saves nothing: it takes --timeout and --json alone`);
+  }
+  if (demo && options.steps !== undefined && r.given.some((given) => given === "--page" || given === "--pages")) throw new Error("--pages and --page are for the tour; a steps file says which pages to visit");
+  if (!options.help && !options.version && !check && (demo ? rest.length > 1 || (!rest.length && options.steps === undefined) : rest.length !== 1)) throw new Error(`Give one website address, for example: ${exampleOf(r, command)}`);
+  options.url = demo ? rest[0] || "" : rest[0];
+  return options;
+}
+
+module.exports = { readArgv, readObject, build, record, VALUED, MEMBERS, EXAMPLES, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST };

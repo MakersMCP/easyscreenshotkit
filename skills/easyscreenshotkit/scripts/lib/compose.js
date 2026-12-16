@@ -501,4 +501,4 @@ async function renderStill(chrome, take, { layout, look, zoom, dir, t }) {
   }
 }
 
-module.exports = { pictureIsWhole, layoutOf, LOOKS, backdropOf, checkBackdrop, lightnessOf, composeHtml, addressOf, frameAt, stateAt, renderVideo, renderStill, WIDTH, HEIGHT };
+module.exports = { pictureIsWhole, layoutOf, LOOKS, backdropOf, PICTURE_FILE, checkBackdrop, lightnessOf, composeHtml, addressOf, frameAt, stateAt, renderVideo, renderStill, WIDTH, HEIGHT };

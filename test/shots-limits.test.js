@@ -466,7 +466,7 @@ test("a stopped run names its folder with no character that acts on the terminal
       const stopped = await stopCli([origin, "--out", dir, "--sizes", "desktop,mobile", ...(json ? ["--json"] : [])], { stopAt: json ? pictureMade : (stderr) => /^01 home {2}\/$/m.test(stderr) });
       assert.ok(stopped.sent, stopped.stderr);
       assert.equal(stopped.signal, "SIGTERM", `${stopped.status} ${stopped.stderr}`);
-      assert.ok(stopped.stderr.endsWith(`easyscreenshotkit: stopped. ${root}/shots?  x is as it was before this run.\n`), stopped.stderr);
+      assert.ok(stopped.stderr.endsWith(`easyscreenshotkit: stopped. ${root}/shots%E2%80%AE%C2%85%E2%80%A8x is as it was before this run.\n`), stopped.stderr);
       assert.doesNotMatch(stopped.stderr, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/);
       if (json) {
         assert.ok(stopped.stdout.includes("shots\\u202e\\u0085\\u2028x is as it was"), stopped.stdout);
