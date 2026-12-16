@@ -31,7 +31,9 @@ screenshots in one folder. manifest.json is for tools, SCREENSHOTS.md for
 people and coding agents, sheet.png shows every page on one picture.
 
 Options:
-  --out <dir>       where to save (default: ./easyscreenshotkit-<host>)
+  --out <dir>       where to save (default: ./easyscreenshotkit-<host>, each
+                    character of the host but a to z, 0 to 9, a dot and a
+                    hyphen as a hyphen)
   --pages <n>       how many pages, the home page included (default: 5, at
                     most 12); each --page is taken even past it
   --page <path>     take this page too, e.g. --page /pricing, or a view of an

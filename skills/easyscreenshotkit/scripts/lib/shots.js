@@ -167,6 +167,15 @@ function schemeHint(err, raw, asked) {
   return Object.assign(new Error(said), { reason: err.reason, refused: err.refused });
 }
 
+// The folder a run saves in where none is given: the kit's name, a hyphen
+// and the site's host, its www. left out, with a hyphen for each character
+// but a to z, 0 to 9, a dot and a hyphen, as makersmcp names the folders it
+// gives (its hostOf) and easybrandkit and launch-film name theirs. A host
+// can hold what a shell acts on, as x$(id).localhost does, which is this
+// machine's and opens: its folder was named so, which the summary's path
+// to read and a demo's ffmpeg held.
+const folderFor = (kit, asked) => `${kit}-${siteOf(asked).replace(/[^a-z0-9.-]/g, "-")}`;
+
 // The address to open. A #route stays: it opens a view of a single page
 // app. Any other fragment goes, as it always did: an anchor is a place on
 // the page, and what a sign-in leaves there (#access_token=…) is not for
@@ -1832,7 +1841,7 @@ async function takeShots(rawUrl, options = {}) {
   const given = viewKey(asked) !== viewKey(home) ? asked : "";
   const asks = pagesAsked(extra, asked, home);
   const fragments = fragmentNotes(rawUrl, extra, asked, home);
-  const target = dir || `easyscreenshotkit-${siteOf(asked)}`;
+  const target = dir || folderFor("easyscreenshotkit", asked);
   // Every file is made in the run's part folder and put in place once the
   // run has ended well (see outdir.js). A folder the run may not save in is
   // refused first, as it was before the browser and the name of the
@@ -2543,4 +2552,4 @@ async function othersToTake(queue, refuses, left = new Set()) {
   return { leftover, refused, more };
 }
 
-module.exports = { takeShots, unreachedNotes, othersToTake, watchFailedMoves, watchRefused, downloadNotes, unreadNote, schemeHint, parseSizes, addPwaShots, normalizeUrl, fragmentNotes, prepareDir, openShots, slugOf, identity, movedOn, pagesAsked, waitForView, leftOut, siteName, readInfo, readLinks, readHeadings, readSections, READ_INFO_MOST, READ_LINKS_MOST, rejectAtOnce, rejectReason, notOpened, alternateNote, barredNote, barredNotes, fileNotes, pictureNotes, captureNote, lostFile, lostFiles, moreOf, writeMarkdown, SITE_WORDS, DEVICES, LOSS, MAX_HEIGHT, LONG_WORDS, CUT_WORDS, MANY_LINKS, LINK_CHARACTERS, cutWords, watchDocuments, checkSite };
+module.exports = { takeShots, folderFor, unreachedNotes, othersToTake, watchFailedMoves, watchRefused, downloadNotes, unreadNote, schemeHint, parseSizes, addPwaShots, normalizeUrl, fragmentNotes, prepareDir, openShots, slugOf, identity, movedOn, pagesAsked, waitForView, leftOut, siteName, readInfo, readLinks, readHeadings, readSections, READ_INFO_MOST, READ_LINKS_MOST, rejectAtOnce, rejectReason, notOpened, alternateNote, barredNote, barredNotes, fileNotes, pictureNotes, captureNote, lostFile, lostFiles, moreOf, writeMarkdown, SITE_WORDS, DEVICES, LOSS, MAX_HEIGHT, LONG_WORDS, CUT_WORDS, MANY_LINKS, LINK_CHARACTERS, cutWords, watchDocuments, checkSite };

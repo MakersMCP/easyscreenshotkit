@@ -13,7 +13,7 @@ const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome")
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { serve, sh, tempProblem, missingOnCi } = require("./helpers");
-const { page, runCli, tempDir } = require("./shots-helpers");
+const { CLI, page, runCli, tempDir } = require("./shots-helpers");
 
 // On CI a runner without the browser or ffmpeg fails the file here.
 missingOnCi();
@@ -103,6 +103,47 @@ test("a demo gives ffmpeg no word of the site's, and its video no title", { skip
     assert.equal(pngText(fs.readFileSync(path.join(out, "poster.png"))).Title, `${name} demo`);
   } finally {
     server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The folder a run saves in where none is given was named from the host as
+// it was, so x$(id).localhost, a name of this machine that opens, gave a
+// folder easyscreenshotkit-x$(id).localhost, which the summary named as a
+// path to read and a demo put on ffmpeg's command line. It takes from the
+// host only a to z, 0 to 9, dots and hyphens now, as makersmcp names the
+// folders it gives, a hyphen for any other character, for a demo whose
+// address a steps file gives too. A file where the folder would go stops
+// the run there, with words that name the folder.
+test("the folder a run saves in by default takes from the host only a to z, 0 to 9, dots and hyphens", { skip: (process.platform === "win32" && "the hosts are Linux's names") || noTemp, timeout: 120_000 }, () => {
+  const { spawnSync } = require("node:child_process");
+  const root = tempDir();
+  const env = { ...process.env, CHROME_PATH: path.join(root, "no-chrome") };
+  delete env.MAKERSMCP_REFUSE_ADDRESSES;
+  try {
+    const cases = [
+      [["http://x$(id).localhost:9/"], "easyscreenshotkit-x--id-.localhost"],
+      [["http://www.a_b.localhost:9/"], "easyscreenshotkit-a-b.localhost"],
+      [["http://[::1]:9/"], "easyscreenshotkit----1-"],
+      [["http://127.0.0.1:9/"], "easyscreenshotkit-127.0.0.1"],
+      [["http://A`b`.LocalHost:9/x"], "easyscreenshotkit-a-b-.localhost"],
+    ];
+    if (findFfmpeg()) {
+      cases.push([["demo", "http://x$(id).localhost:9/"], "easyscreenshotkit-demo-x--id-.localhost"]);
+      // A steps file's url, which names the folder where the command line
+      // gives no address.
+      fs.writeFileSync(path.join(root, "steps.yaml"), 'url: "http://y;$(id)&.localhost:9/"\nsteps:\n  - visit: /\n');
+      cases.push([["demo", "--steps", path.join(root, "steps.yaml")], "easyscreenshotkit-demo-y---id--.localhost"]);
+    }
+    for (const [args, folder] of cases) {
+      const cwd = fs.mkdtempSync(path.join(root, "cwd-"));
+      fs.writeFileSync(path.join(cwd, folder), "mine");
+      const run = spawnSync(process.execPath, [CLI, ...args], { cwd, env, encoding: "utf8", timeout: 60_000 });
+      assert.equal(run.status, 1, run.stderr);
+      assert.equal(run.stderr, `easyscreenshotkit${args[0] === "demo" ? " demo" : ""}: ${folder} is a file, and this run saves its files in a folder of that name. Move it, or pick another folder with --out.\n`, args.join(" "));
+      assert.deepEqual(fs.readdirSync(cwd), [folder]);
+    }
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

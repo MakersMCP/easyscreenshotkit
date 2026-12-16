@@ -17,8 +17,8 @@
 const fs = require("fs");
 const path = require("path");
 const { launch, browserProblem, busy, storedWords, CRASHED } = require("./chrome");
-const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, LOSS } = require("./shots");
-const { homeOf, siteOf, routeOf, viewKey, viewOf, pathOf, readable, printable, oneLine, HIDDEN, shown, printed, jsonText, ROUTE_ELSEWHERE } = require("./pick");
+const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, folderFor, LOSS } = require("./shots");
+const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, printable, oneLine, HIDDEN, shown, printed, jsonText, ROUTE_ELSEWHERE } = require("./pick");
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
 const { pickPages, tourSteps } = require("./tour");
@@ -44,7 +44,9 @@ says where every step starts and ends, in seconds and in frames.
 Options:
   --steps <file>      follow the steps in this YAML or JSON file instead of
                       a tour: visit, scroll, click, type, wait, hover, key
-  --out <dir>         where to save (default: ./easyscreenshotkit-demo-<host>)
+  --out <dir>         where to save (default: ./easyscreenshotkit-demo-<host>,
+                      each character of the host but a to z, 0 to 9, a
+                      dot and a hyphen as a hyphen)
   --pages <n>         pages in the tour, the home page included (default: 4,
                       at most 8)
   --page <path>       take this page in the tour, e.g. --page /pricing, or a
@@ -678,7 +680,7 @@ async function makeDemo(rawUrl, options = {}) {
   const ffmpeg = await ffmpegReady();
   const encoder = await pickEncoder(ffmpeg);
   if (!encoder) throw new Error(`${ffmpeg} has no H.264 encoder (x264, VideoToolbox, OpenH264 or Media Foundation). Install a full build of ffmpeg.`);
-  const target = dir || `easyscreenshotkit-demo-${siteOf(asked)}`;
+  const target = dir || folderFor("easyscreenshotkit-demo", asked);
   // Every file is made in the run's part folder, the frames too, and put in
   // place once the run has ended well (see outdir.js). A folder the demo may
   // not save in is refused before the browser and the name of the address's
