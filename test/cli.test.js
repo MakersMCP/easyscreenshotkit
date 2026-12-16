@@ -32,6 +32,8 @@ test("the skill folder carries its own version, the same as the package's, the l
   assert.equal(version, require("../.claude-plugin/marketplace.json").plugins[0].version);
   assert.equal(version, require("../.codex-plugin/plugin.json").version);
   assert.equal(version, require("../plugin.json").version);
+  assert.equal(version, require("../.claude-plugin/plugin.json").version);
+  assert.equal(version, require("../gemini-extension.json").version);
 });
 
 // A test that needs the browser or ffmpeg is skipped where the machine has
