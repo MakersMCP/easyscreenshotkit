@@ -399,3 +399,15 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
   assert.deepEqual(holders, []);
   for (const file of ["demo.mp4", "demo.gif"]) assert.ok(!fs.readFileSync(path.join(demoDir, file)).includes(canary), file);
 });
+
+// What the strace above sees, in the README's security notes: the browser
+// still asks the system to start a stand-in with a page's mailto: address,
+// or the name of a scheme of the page's, on its command line, and the
+// system refuses at once. A tool that records the execs that fail sees it
+// there, so a machine that runs the kit for others must not log execve for
+// the users the kit runs as (D6 of the I2 design). Chrome's own stderr then
+// says only "LaunchProcess: failed to execvp:" and the stand-in's name.
+test("the README says a stand-in is still tried with the page's address on its command line, which a record of the execs that fail would see", () => {
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(readme.includes("When a page's `mailto:` link, a scheme of its own or `news:` is clicked or framed, the browser still tries the stand-in with that address, or the scheme's name, on its command line; the start fails at once, so no program runs, no process holds it and no other user can see it, but a tool that records the starts that fail, as strace or an audit rule on execve does, would see it, so a machine that runs the kit for others must not log execve for the users the kit runs as."), "README");
+});
