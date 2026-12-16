@@ -2,3 +2,4 @@ node_modules/
 easyscreenshotkit-*/
 screenshots/
 .DS_Store
+.t/

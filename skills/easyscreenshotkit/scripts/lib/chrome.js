@@ -1637,49 +1637,58 @@ function browserEnv(profile, more) {
 // So the browser starts with a session bus where nothing listens, a socket
 // in its profile that is never made (unset, a bus can be looked for in
 // XDG_RUNTIME_DIR, where the desktop's is, as libdbus does), with no
-// display (see browserEnv), and with programs of those names first on its
-// PATH, in a folder of its profile: links to true, which start nothing, in
-// the place of the programs it hands an address to (HANDED_TO), and links
-// to false, which find no program, in the place of those it asks (ASKED),
-// or scripts that exit at once where there is no true or false. The rest
-// of PATH stays as it was. Returns the browser's PATH and bus, once each
-// of those names on that PATH leads to its stand-in, or { problem }: why it
-// cannot, as the temp folder is on a disk that takes no symbolic links,
+// display (see browserEnv), and with stand-ins first on its PATH for the
+// programs it hands an address to (HANDED_TO) and for those it asks
+// (ASKED), in a folder of its profile: each a link to itself, which the
+// system cannot follow. The browser starts such a program by its name
+// through glibc's execvp, which ends its search of PATH at a name it
+// cannot follow (ELOOP) and starts nothing, so no process is started at
+// all, from a temp folder mounted noexec too, as the link is never
+// followed to a file. Until 0.2.0 each was a link to true, or to false for
+// those it asks, which started nothing more but was started with the
+// page's address, or the name of a scheme of the page's, on its command
+// line, which every user of the machine can read in /proc (the injection
+// audit's EFK-P13 and P27, D6 of its I2 design). A shell looks on PATH by
+// itself and goes past such a link to a program of that name later on
+// PATH, so this holds for programs started as the browser starts them.
+// The rest of PATH stays as it was. Returns the browser's PATH and bus,
+// once its PATH starts with the folder of stand-ins and each of those
+// names there is a link the system cannot follow, or { problem }: why
+// not, as the temp folder is on a disk that takes no symbolic links,
 // where the browser could not make the lock of its profile either, it
-// cannot be written, as on a disk or a quota that is full, no program may
-// run from the temp folder (one mounted noexec, with no true or false to
-// link to), or the temp folder's path has in it the character that parts
-// the folders of PATH, which led the browser to the real programs.
+// cannot be written, as on a disk or a quota that is full, or the temp
+// folder's path has in it the character that parts the folders of PATH,
+// which led the browser to the real programs.
 const HANDED_TO = ["xdg-open", "xdg-email", "x-www-browser", "www-browser", "sensible-browser"];
 const ASKED = ["xdg-settings", "xdg-mime"];
+
+// Whether a name is a link the system cannot follow, as a link to itself
+// is: a start of it fails with ELOOP.
+function loops(file) {
+  try {
+    if (!fs.lstatSync(file).isSymbolicLink()) return false;
+    fs.statSync(file);
+    return false;
+  } catch (err) {
+    return err.code === "ELOOP";
+  }
+}
 
 function standIns(profile) {
   const dir = path.resolve(profile, "easyscreenshotkit-handlers");
   const PATH = `${dir}${path.delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`;
-  const runs = (file) => {
-    try {
-      fs.accessSync(file, fs.constants.X_OK);
-      return fs.statSync(file).isFile();
-    } catch {
-      return false;
-    }
-  };
   let failed = null;
   try {
     fs.mkdirSync(dir);
-    for (const [names, ends] of [[HANDED_TO, 0], [ASKED, 1]]) {
-      const program = (ends ? ["/usr/bin/false", "/bin/false"] : ["/usr/bin/true", "/bin/true"]).find(runs);
-      for (const name of names) {
-        const at = path.join(dir, name);
-        if (program) fs.symlinkSync(program, at);
-        else fs.writeFileSync(at, `#!/bin/sh\nexit ${ends}\n`, { mode: 0o700 });
-      }
-    }
+    // Each a link to its own name, in its own folder.
+    for (const name of [...HANDED_TO, ...ASKED]) fs.symlinkSync(name, path.join(dir, name));
   } catch (err) {
     // Said below: the names do not lead to stand-ins.
     failed = err;
   }
-  if ([...HANDED_TO, ...ASKED].every((name) => programs.lookOnPath(name, { within: PATH }).file === path.join(dir, name))) {
+  // execvp looks in the folders of PATH in their order, so the first is
+  // the folder of stand-ins, where each name stops its search.
+  if (PATH.split(path.delimiter)[0] === dir && [...HANDED_TO, ...ASKED].every((name) => loops(path.join(dir, name)))) {
     return { PATH, DBUS_SESSION_BUS_ADDRESS: `unix:path=${busPath(path.resolve(profile, "easyscreenshotkit-no-bus"))}` };
   }
   const tmp = os.tmpdir();
@@ -1689,9 +1698,11 @@ function standIns(profile) {
   if (dir.includes(path.delimiter)) return { problem: `the temp folder's path, ${tmp}, has a ${path.delimiter} in it, which parts the folders of PATH. Point TMPDIR at a folder whose path has none` };
   // Any other error, as a disk or a quota that filled after the profile was
   // made, is said in the system's words, as one that kept the profile from
-  // being made is: it was said that no program may run from the temp folder.
+  // being made is.
   if (failed) return { problem: unwritten(failed) };
-  return { problem: `no program may run from the temp folder, ${tmp}. Point TMPDIR at a folder where programs may run` };
+  // Links the disk made but follows, as a file system that resolves a
+  // link to its own name some other way would.
+  return { problem: `the temp folder, ${tmp}, is on a disk where a link to itself does not stop a program's start, as the browser's stand-ins need. Point TMPDIR at a folder on another disk` };
 }
 
 // A path as a D-Bus address writes it: each byte but a letter, a digit and

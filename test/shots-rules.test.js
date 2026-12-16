@@ -24,7 +24,6 @@ const { pickPages } = require("../skills/easyscreenshotkit/scripts/lib/tour");
 const { makeDemo, tourNotes } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
-const programs = require("../skills/easyscreenshotkit/scripts/lib/programs");
 const { readPng, pngOf, serve, near, relayBrowser, tempProblem, missingOnCi, sh, reachAt } = require("./helpers");
 const { noBus, privateBus, fakePortal } = require("./bus");
 const { CLI, GREEN, page, simple, runCli, tempDir, css, standIns, endStandIns, asked, withNames, NOT_GIVEN, OTHER_PORT } = require("./shots-helpers");
@@ -37,6 +36,10 @@ missingOnCi();
 // helpers.js tempProblem).
 const noTemp = tempProblem();
 const noBrowser = (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || noTemp;
+// The programs Chrome on Linux starts by their names, through PATH, for an
+// address that is not a web address, as kit lessons 1.12 lists them: the
+// browser gets a stand-in for each.
+const HANDLER_NAMES = ["xdg-open", "xdg-email", "x-www-browser", "www-browser", "sensible-browser", "xdg-settings", "xdg-mime"];
 
 // Two links to one page, the menu's on another port of the site and the
 // footer's on its own port: the page's key has no port, the menu's link
@@ -1537,10 +1540,20 @@ test("a browser that could not be kept from the programs of the machine is not s
 // Where python3 and libwayland-client are there, a Wayland client the
 // stand-in starts finds no display, though a wayland-0 listens in its
 // XDG_RUNTIME_DIR, where it connected to it. Its PATH starts with the
-// stand-ins, each of whose names leads to one there.
+// stand-ins, each a link to itself: started by its name through that PATH,
+// as the browser starts it, with execvp, each fails with ELOOP and ends the
+// search, so no program starts, and the test's own programs of those names
+// after the stand-ins on PATH, as the machine's own come there, never run.
+// Each was a link to true or false, which was started with the address on
+// its command line, where every user of the machine could read it.
 test("the browser starts with no display, a session bus where nothing listens, and stand-ins first on its PATH", { skip: (process.platform !== "linux" && "the browser is kept from the desktop on Linux only") || noTemp, timeout: 60_000 }, async () => {
   const root = tempDir();
-  const desktop = { DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", WAYLAND_SOCKET: "9", DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(root, "desktop-bus")}`, XDG_RUNTIME_DIR: root };
+  // The test's own programs of those names, which note that they ran.
+  const mine = path.join(root, "own-handlers");
+  const ran = path.join(root, "ran.log");
+  fs.mkdirSync(mine);
+  for (const name of HANDLER_NAMES) fs.writeFileSync(path.join(mine, name), `#!/bin/sh\necho "${name}" >> ${sh(ran)}\nexit 0\n`, { mode: 0o755 });
+  const desktop = { DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", WAYLAND_SOCKET: "9", DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(root, "desktop-bus")}`, XDG_RUNTIME_DIR: root, PATH: `${mine}${path.delimiter}${process.env.PATH}` };
   const saved = Object.fromEntries(["CHROME_PATH", ...Object.keys(desktop)].map((name) => [name, process.env[name]]));
   // A bus and a Wayland display that are there, as the desktop's are:
   // sockets that listen, the display's counting who comes.
@@ -1578,20 +1591,18 @@ test("the browser starts with no display, a session bus where nothing listens, a
       assert.equal(reached, 0);
     }
     const handlers = path.join(own, "easyscreenshotkit-handlers");
-    assert.equal(env.PATH.split(path.delimiter)[0], handlers);
-    // The programs it hands an address to start nothing and end well; the
-    // ones it asks which program opens the address, xdg-settings and
-    // xdg-mime, find none, where it started the machine's own xdg-settings,
-    // with the desktop's display.
-    for (const [names, status] of [[["xdg-open", "xdg-email", "x-www-browser", "www-browser", "sensible-browser"], 0], [["xdg-settings", "xdg-mime"], 1]]) {
-      for (const name of names) {
-        const file = programs.lookOnPath(name, { within: env.PATH }).file;
-        assert.equal(file, path.join(handlers, name), name);
-        const ran = spawnSync(file, name === "xdg-settings" ? ["get", "default-url-scheme-handler", "mailto"] : name === "xdg-mime" ? ["query", "default", "x-scheme-handler/mailto"] : ["mailto:hello@example.com"], { encoding: "utf8" });
-        assert.equal(ran.stdout, "", name);
-        assert.equal(ran.status, status, name);
-      }
+    assert.deepEqual(env.PATH.split(path.delimiter).slice(0, 2), [handlers, mine]);
+    // Each stand-in is a link to its own name, and each name started
+    // through that PATH as the browser starts it, by env with execvp, with
+    // what the browser gives it, starts nothing: env cannot run it (126),
+    // and the program of that name after it on PATH does not run.
+    for (const name of HANDLER_NAMES) {
+      assert.equal(fs.readlinkSync(path.join(handlers, name)), name, name);
+      const args = name === "xdg-settings" ? ["check", "default-url-scheme-handler", "mailto", "google-chrome.desktop"] : name === "xdg-mime" ? ["query", "default", "x-scheme-handler/mailto"] : ["mailto:hello@example.com?subject=Hi"];
+      const run = spawnSync("/usr/bin/env", [name, ...args], { env: { ...process.env, PATH: env.PATH }, encoding: "utf8" });
+      assert.equal(run.status, 126, `${name}: ${run.stderr}`);
     }
+    assert.equal(fs.existsSync(ran), false, fs.existsSync(ran) ? fs.readFileSync(ran, "utf8") : "");
   } finally {
     if (chrome) await chrome.close();
     endStandIns(root, ["plain"]);
@@ -1605,11 +1616,10 @@ test("the browser starts with no display, a session bus where nothing listens, a
   }
 });
 
-// The stand-ins are links to true and false, and so is the lock of the
+// The stand-ins are links, each to itself, and so is the lock of the
 // browser's profile: in a temp folder on a disk that takes no symbolic
-// links, as some mounted ones are, the browser cannot start either, and the
-// run said that no program may run from the temp folder. It names the disk,
-// and the browser is not started.
+// links, as some mounted ones are, the browser cannot start either. The
+// run names the disk, and the browser is not started.
 test("a temp folder on a disk that takes no symbolic links is named, and the browser is not started", { skip: (process.platform !== "linux" && "the stand-ins are made on Linux only") || noTemp, timeout: 60_000 }, async () => {
   const root = tempDir();
   const tmp = path.join(root, "tmp");
@@ -1645,8 +1655,9 @@ test("a temp folder on a disk that takes no symbolic links is named, and the bro
 
 // A disk or a quota that fills once the browser's profile is made: its
 // stand-ins cannot be made, and the run said that no program may run from
-// the temp folder. It says the temp folder cannot be written, with the
-// system's words, as for the profile, and the browser is not started.
+// the temp folder, in 0.1.5. It says the temp folder cannot be written,
+// with the system's words, as for the profile, and the browser is not
+// started.
 test("a temp folder that fills before the browser's stand-ins are made is said to be one that cannot be written", { skip: (process.platform !== "linux" && "the stand-ins are made on Linux only") || noTemp, timeout: 60_000 }, async () => {
   const root = tempDir();
   const tmp = path.join(root, "tmp");
@@ -1678,6 +1689,40 @@ test("a temp folder that fills before the browser's stand-ins are made is said t
     }
   } finally {
     Object.assign(fs, { mkdirSync, symlinkSync });
+    endStandIns(root, ["plain"]);
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Stand-ins the disk made but whose start would not end in ELOOP, as a
+// file system that gave a regular file for each link would: no name stops
+// the browser's search of PATH there, so the browser is not started, and
+// the run says the temp folder's disk is no place for them.
+test("stand-ins whose start would not fail are said so, and the browser is not started", { skip: (process.platform !== "linux" && "the stand-ins are made on Linux only") || noTemp, timeout: 60_000 }, async () => {
+  const root = tempDir();
+  const tmp = path.join(root, "tmp");
+  fs.mkdirSync(tmp);
+  const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+  const link = fs.symlinkSync;
+  process.env.CHROME_PATH = standIns(root)("plain");
+  process.env.TMPDIR = tmp;
+  try {
+    for (const made of ["a file", "a link to true"]) {
+      fs.symlinkSync = (target, at) => (made === "a file" ? fs.writeFileSync(at, "#!/bin/sh\n", { mode: 0o755 }) : link(["/usr/bin/true", "/bin/true"].find((file) => fs.existsSync(file)), at));
+      setTimeLimit(60_000);
+      // A browser that did start is closed again, for the test to fail on.
+      const refused = await launch().then((chrome) => chrome.close().then(() => null), (err) => err);
+      fs.symlinkSync = link;
+      assert.equal(refused && refused.message, `plain was not started: it hands addresses such as mailto: to programs of this machine, and none could be put in their place, as the temp folder, ${tmp}, is on a disk where a link to itself does not stop a program's start, as the browser's stand-ins need. Point TMPDIR at a folder on another disk.`, made);
+      assert.deepEqual(fs.readdirSync(tmp), [], made);
+      assert.equal(fs.existsSync(path.join(root, "plain.json")), false, made);
+    }
+  } finally {
+    fs.symlinkSync = link;
     endStandIns(root, ["plain"]);
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
