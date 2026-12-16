@@ -253,10 +253,12 @@ function browserOf(pid) {
 // out-of-memory kill ends it, or with browser "stop" stopped, as a browser
 // that hangs stops answering. profiles: those of the browsers it had going
 // then; locks: their lock folders; target: what the signal went to; seconds:
-// from the signal to the end of the run.
-function stopCli(args, { stopAt, signal = "SIGTERM", group = false, browser = false, env = process.env }) {
+// from the signal to the end of the run. preload: a module the run loads
+// first, with --require; onSend(pid): called with the run's process id right
+// before the signal goes, as for a look at what the run has used by then.
+function stopCli(args, { stopAt, signal = "SIGTERM", group = false, browser = false, env = process.env, preload = "", onSend = null }) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI, ...args], { detached: group, env });
+    const child = spawn(process.execPath, [...(preload ? ["--require", preload] : []), CLI, ...args], { detached: group, env });
     let stdout = "";
     let stderr = "";
     let sent = 0;
@@ -267,9 +269,10 @@ function stopCli(args, { stopAt, signal = "SIGTERM", group = false, browser = fa
       if (sent || !stopAt(stderr, child.pid)) return;
       target = browser ? browserOf(child.pid) : group ? -child.pid : child.pid;
       if (!target) return;
-      sent = Date.now();
       profiles = profilesOf(child.pid);
       locks = profiles.map(lockOf).filter(Boolean);
+      if (onSend) onSend(child.pid);
+      sent = Date.now();
       process.kill(target, browser === "stop" ? "SIGSTOP" : browser ? "SIGKILL" : signal);
     };
     const timer = setInterval(check, 100);
