@@ -18,7 +18,7 @@ const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time")
 const { findChrome, launch } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { serve, near, relayBrowser, tempProblem, missingOnCi, sh } = require("./helpers");
-const { noBus, privateBus, fakePortal } = require("./bus");
+const { portalBus } = require("./bus");
 const { CLI, ffmpeg, GREEN, PURPLE, RED, ORANGE, TEAL, page, fixture, frameOf, tempDir, unzoomed, snapshot, withNames } = require("./demo-helpers");
 
 // On CI a browser or an ffmpeg this machine lacks fails the file here.
@@ -113,16 +113,16 @@ test("a click on a download link saves no file", { skip: missing || (process.pla
 // XDG_RUNTIME_DIR; and no display. Resolves to { demo(args): the run's
 // status, stdout and stderr; node(args): the same for node with args, as a
 // script of the test's own; started(): what the stand-ins wrote; opened:
-// what the portal was asked; close() }.
-async function cutOff(root) {
+// what the portal was asked; close() }. t: the test, whose end stops the
+// bus whatever happens (see portalBus() in bus.js).
+async function cutOff(root, t) {
   const dir = path.join(root, "handlers");
   fs.mkdirSync(dir);
   const log = path.join(root, "started.log");
   for (const name of ["xdg-open", "xdg-email", "x-www-browser", "www-browser", "sensible-browser", "xdg-settings", "xdg-mime", "gio", "kde-open", "gnome-open", "exo-open"]) fs.writeFileSync(path.join(dir, name), `#!/bin/sh\necho "$0 $*" >> ${sh(log)}\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` };
   for (const name of ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "BROWSER"]) delete env[name];
-  const bus = noBus(root) ? null : await privateBus(fs.mkdtempSync(path.join(root, "bus-")));
-  const portal = bus ? await fakePortal(bus.address) : null;
+  const { bus, portal, close } = await portalBus(root, t);
   Object.assign(env, bus ? { DBUS_SESSION_BUS_ADDRESS: bus.address, XDG_RUNTIME_DIR: bus.dir, XDG_CURRENT_DESKTOP: "GNOME" } : { DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(root, "no-bus")}`, XDG_RUNTIME_DIR: root });
   // Not spawnSync: this process's server answers the browser.
   const node = (args) =>
@@ -139,10 +139,7 @@ async function cutOff(root) {
     node,
     started: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : ""),
     opened: portal ? portal.opened : [],
-    close: async () => {
-      if (portal) portal.close();
-      if (bus) await bus.close();
-    },
+    close,
   };
 }
 
@@ -154,7 +151,7 @@ async function cutOff(root) {
 // without a note too. The stand-ins on PATH, and the one for the portal on
 // a bus of the test's own, write down any start, so no test starts a real
 // one (see cutOff).
-test("no click of a demo makes the browser start a program of this machine", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 200_000 }, async () => {
+test("no click of a demo makes the browser start a program of this machine", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 200_000 }, async (t) => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const { server, origin } = await serve((req, res) => {
     if (req.url === "/bounce") return res.writeHead(302, { Location: "mailto:bounce@example.com" }).end();
@@ -162,7 +159,7 @@ test("no click of a demo makes the browser start a program of this machine", { s
     res.writeHead(200, html).end(page("Contact | Acme", '<h1>Contact</h1><p style="font-size:32px;padding:0 40px"><a href="mailto:sales@example.com?subject=Hello">Write to us</a> <a href="news:comp.lang.c">News</a> <a href="/bounce">Bounce</a> <button onclick="window.open(\'mailto:open@example.com\')">Open a window</button></p><div style="height:1400px;background:rgb(0,160,0)"></div>'));
   });
   const root = tempDir();
-  const cut = await cutOff(root);
+  const cut = await cutOff(root, t);
   const steps = path.join(root, "steps.yaml");
   // The window first: once the browser has handed out an address, it opens
   // no window for the next one, and says nothing of it. A redirect to
@@ -197,7 +194,7 @@ test("no click of a demo makes the browser start a program of this machine", { s
 // the next click opens. A demo that meets such a tab stops at the next step
 // that needs input and says why; with a version that does not do so, the
 // next click opens its page.
-test("a demo's click after one on a tel: link opens its page, or the demo says the browser took no more clicks", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 200_000 }, async () => {
+test("a demo's click after one on a tel: link opens its page, or the demo says the browser took no more clicks", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 200_000 }, async (t) => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const { server, origin } = await serve((req, res) => {
     if (req.url === "/") return res.writeHead(200, html).end(page("Contact | Acme", '<h1>Contact</h1><p style="font-size:32px;padding:0 40px"><a href="tel:+15551234567">Call us</a> <a href="/pricing">Pricing</a></p><div style="height:1400px;background:rgb(0,160,0)"></div>'));
@@ -205,7 +202,7 @@ test("a demo's click after one on a tel: link opens its page, or the demo says t
     res.writeHead(404).end("not found");
   });
   const root = tempDir();
-  const cut = await cutOff(root);
+  const cut = await cutOff(root, t);
   const steps = path.join(root, "steps.yaml");
   fs.writeFileSync(steps, 'steps:\n  - visit: /\n  - click: "text=Call us"\n    zoom: false\n  - click: "text=Pricing"\n    zoom: false\n  - wait: 1\n');
   try {
@@ -250,7 +247,7 @@ const closedFrame = (tag, frame) => {
   return `<${tag} id="${id}" style="display:block;width:100vw;height:2400px"></${tag}><script>${fill(`document.getElementById("${id}")`)}</script>`;
 };
 
-test("a demo's click after one on a mailto: link opens its page with a frame under the pointer, and with frames all over the screen", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 720_000 }, async () => {
+test("a demo's click after one on a mailto: link opens its page with a frame under the pointer, and with frames all over the screen", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 720_000 }, async (t) => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const write = '<a href="mailto:hello@example.com">Write to us</a>';
   const { server, origin } = await serve((req, res) => {
@@ -264,7 +261,7 @@ test("a demo's click after one on a mailto: link opens its page with a frame und
     res.writeHead(404).end("not found");
   });
   const root = tempDir();
-  const cut = await cutOff(root);
+  const cut = await cutOff(root, t);
   try {
     // The scroll puts the frame under the pointer, which the click on the
     // mailto: link left at the top; on /wall and /boxed the frame then fills
@@ -295,7 +292,7 @@ test("a demo's click after one on a mailto: link opens its page with a frame und
 // 155 and 157 do, the next click did nothing while steps.json listed it as
 // done and the demo ended well. The demo now stops at it with its sentence,
 // or, with a browser that still takes input, the click opens its page.
-test("a demo's click after one on a tel: link opens its page, or the demo says the browser took no more clicks, with frames all over the screen", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 450_000 }, async () => {
+test("a demo's click after one on a tel: link opens its page, or the demo says the browser took no more clicks, with frames all over the screen", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 450_000 }, async (t) => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const call = '<a href="tel:+15551234567">Call us</a>';
   const { server, origin } = await serve((req, res) => {
@@ -307,7 +304,7 @@ test("a demo's click after one on a tel: link opens its page, or the demo says t
     res.writeHead(404).end("not found");
   });
   const root = tempDir();
-  const cut = await cutOff(root);
+  const cut = await cutOff(root, t);
   try {
     for (const at of ["/wall", "/boxed", "/shadow"]) {
       const steps = path.join(root, `steps-${at.slice(1)}.yaml`);
@@ -404,7 +401,7 @@ test("the check that a demo's tab still takes clicks gives the frames their poin
 // stopped with a sentence that blamed the browser for an address it was
 // never given. The recorder runs in a process cut off from the machine's
 // programs, as a demo does (see cutOff).
-test("a demo checks the tab after a click on a tel: link, and not after one on a link that redirects to tel:", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 120_000 }, async () => {
+test("a demo checks the tab after a click on a tel: link, and not after one on a link that redirects to tel:", { skip: missing || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 120_000 }, async (t) => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const { server, origin } = await serve((req, res) => {
     if (req.url === "/") return res.writeHead(200, html).end(page("Contact | Acme", '<h1>Contact</h1><p style="font-size:32px;padding:0 40px"><a href="/call">Call the office</a> <a href="tel:+15551234567">Call us</a></p><div style="height:1400px;background:rgb(0,160,0)"></div>'));
@@ -412,7 +409,7 @@ test("a demo checks the tab after a click on a tel: link, and not after one on a
     res.writeHead(404).end("not found");
   });
   const root = tempDir();
-  const cut = await cutOff(root);
+  const cut = await cutOff(root, t);
   const lib = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/lib");
   const frames = path.join(root, "frames");
   fs.mkdirSync(frames);

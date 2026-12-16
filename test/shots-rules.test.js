@@ -25,7 +25,7 @@ const { makeDemo, tourNotes } = require("../skills/easyscreenshotkit/scripts/lib
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { readPng, pngOf, serve, near, relayBrowser, tempProblem, missingOnCi, sh, reachAt } = require("./helpers");
-const { noBus, privateBus, fakePortal } = require("./bus");
+const { portalBus } = require("./bus");
 const { CLI, GREEN, page, simple, runCli, tempDir, css, standIns, endStandIns, asked, withNames, NOT_GIVEN, OTHER_PORT } = require("./shots-helpers");
 
 // On CI a browser or an ffmpeg this machine lacks fails the file here.
@@ -1413,7 +1413,7 @@ function recordingHandlers(root, bus = null) {
 // and as a --page, where it failed, or was left out, in the browser's bare
 // words, net::ERR_ABORTED. A redirect there is not followed at all, so the
 // browser does not look up which program would open it either.
-test("no page makes the browser start a program of this machine, by moving to mailto: as it loads, by a refresh or a frame at mailto:, or by a redirect to it", { skip: noBrowser || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 240_000 }, async () => {
+test("no page makes the browser start a program of this machine, by moving to mailto: as it loads, by a refresh or a frame at mailto:, or by a redirect to it", { skip: noBrowser || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 240_000 }, async (t) => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const tall = '<div style="height:1400px;background:rgb(0,160,0)"></div>';
   const { server, origin } = await serve((req, res) => {
@@ -1428,8 +1428,7 @@ test("no page makes the browser start a program of this machine, by moving to ma
     res.writeHead(404).end("not found");
   });
   const root = tempDir();
-  const bus = noBus(root) ? null : await privateBus(fs.mkdtempSync(path.join(root, "bus-")));
-  const portal = bus ? await fakePortal(bus.address) : null;
+  const { bus, portal, close: closeBus } = await portalBus(root, t);
   const { env, started } = recordingHandlers(root, bus);
   try {
     const notOpened = (url) => `it tried to open ${url}, which is not a web address: it was not opened`;
@@ -1459,8 +1458,7 @@ test("no page makes the browser start a program of this machine, by moving to ma
     assert.equal(started(), "");
     if (portal) assert.deepEqual(portal.opened, []);
   } finally {
-    if (portal) portal.close();
-    if (bus) await bus.close();
+    await closeBus();
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -1470,13 +1468,12 @@ test("no page makes the browser start a program of this machine, by moving to ma
 // that goes to mailto: as it loads starts no program of this machine
 // either. The run's rule would not load a page of another port of this
 // machine, so the browser here has none.
-test("no frame of another site makes the browser start a program of this machine", { skip: noBrowser || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 60_000 }, async () => {
+test("no frame of another site makes the browser start a program of this machine", { skip: noBrowser || (process.platform !== "linux" && "the browser starts these programs through PATH and the session bus on Linux only"), timeout: 60_000 }, async (t) => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const other = await serve((req, res) => res.writeHead(200, html).end(page("Other", '<h1>Other</h1><script>location.href = "mailto:other@example.com";</script>')));
   const { server, origin } = await serve((req, res) => res.writeHead(200, html).end(page("Acme | Tools", `<h1>Acme</h1><iframe src="${other.origin.replace("127.0.0.1", "localhost")}/"></iframe>`)));
   const root = tempDir();
-  const bus = noBus(root) ? null : await privateBus(fs.mkdtempSync(path.join(root, "bus-")));
-  const portal = bus ? await fakePortal(bus.address) : null;
+  const { bus, portal, close: closeBus } = await portalBus(root, t);
   const { env, started } = recordingHandlers(root, bus);
   const saved = { ...process.env };
   let chrome = null;
@@ -1498,8 +1495,7 @@ test("no frame of another site makes the browser start a program of this machine
     for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
     Object.assign(process.env, saved);
     if (chrome) await chrome.close();
-    if (portal) portal.close();
-    if (bus) await bus.close();
+    await closeBus();
     server.close();
     other.server.close();
     fs.rmSync(root, { recursive: true, force: true });

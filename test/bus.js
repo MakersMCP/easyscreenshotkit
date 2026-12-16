@@ -10,15 +10,24 @@
 
 const fs = require("fs");
 const net = require("net");
+const os = require("os");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 
 const PORTAL = "org.freedesktop.portal.Desktop";
 
 // Why a bus of the tests' own cannot be had in a folder made in root here,
-// or "": dbus-daemon takes a socket path of 99 bytes at most.
+// or "": dbus-daemon takes a socket path of 99 bytes at most, and refuses
+// EXTERNAL, the one way the portal's stand-in signs in, to a uid it cannot
+// look up, as a container run as a uid with no passwd entry has it
+// ("REJECTED EXTERNAL").
 function noBus(root) {
   if (process.platform !== "linux") return "the desktop's portal is on Linux only";
+  try {
+    os.userInfo();
+  } catch {
+    return `this process's uid, ${process.getuid()}, has no passwd entry, and dbus-daemon refuses EXTERNAL to a uid it cannot look up`;
+  }
   if (Buffer.byteLength(path.join(root, "bus-XXXXXX", "bus")) > 99) return "the temp folder's path is too long for a bus's socket";
   const found = spawnSync("dbus-daemon", ["--version"], { stdio: "ignore" });
   return found.error || found.status !== 0 ? "dbus-daemon is not installed" : "";
@@ -47,7 +56,11 @@ async function privateBus(dir) {
   const daemon = spawn("dbus-daemon", [`--config-file=${config}`, "--nofork", "--print-address=1"], { stdio: ["ignore", "pipe", "ignore"] });
   const address = await new Promise((resolve, reject) => {
     let out = "";
-    const timer = setTimeout(() => reject(new Error("dbus-daemon did not start")), 10_000);
+    // One that gave no address in time is stopped, so it outlives no test.
+    const timer = setTimeout(() => {
+      daemon.kill("SIGKILL");
+      reject(new Error("dbus-daemon did not start"));
+    }, 10_000);
     daemon.stdout.on("data", (d) => {
       out += d;
       if (out.includes("\n")) {
@@ -60,9 +73,11 @@ async function privateBus(dir) {
   return {
     address,
     dir,
+    // Stopped once, and again at no cost: a daemon ended by the signal has
+    // its signal and no exit code.
     close: () =>
       new Promise((resolve) => {
-        if (daemon.exitCode !== null) return resolve();
+        if (daemon.exitCode !== null || daemon.signalCode !== null) return resolve();
         daemon.once("exit", resolve);
         daemon.kill("SIGTERM");
       }),
@@ -189,7 +204,10 @@ function strings(body, count) {
 // does: its version, and a request for each address it is asked to open,
 // which it writes down and does nothing with. Resolves to { opened: the
 // addresses it was asked to open, asked: every method it was called with,
-// close }.
+// close }, and rejects, with the bus's words, where the bus refuses it or
+// closes the connection before it has the name: a refusal thrown in the
+// handler of the connection's data, as until 0.2.0, was an uncaught error
+// that left the promise waiting, and the test's cleanup never came.
 async function fakePortal(address) {
   // The address writes the path with %xx escapes (see busPath).
   const socket = decodeURIComponent(/^unix:path=([^,]+)/.exec(address)[1]);
@@ -208,7 +226,7 @@ async function fakePortal(address) {
   const call = (fields, body = null, signature = "") => {
     const n = ++serial;
     conn.write(message(1, n, fields, body, signature));
-    return new Promise((resolve) => replies.set(n, resolve));
+    return new Promise((resolve, reject) => replies.set(n, (m, err) => (err ? reject(err) : resolve(m))));
   };
   const reply = (to, body, signature) => conn.write(message(2, ++serial, [[5, "u", to.serial], [6, "s", to.fields[7]]], body, signature));
   const refuse = (to) => {
@@ -216,6 +234,17 @@ async function fakePortal(address) {
     body.string("not here");
     conn.write(message(3, ++serial, [[4, "s", "org.freedesktop.DBus.Error.UnknownMethod"], [5, "u", to.serial], [6, "s", to.fields[7]]], body, "s"));
   };
+  let fail = null;
+  const failed = (err) => {
+    conn.destroy();
+    if (fail) fail(err);
+    for (const [n, settle] of replies) {
+      replies.delete(n);
+      settle(null, err);
+    }
+  };
+  conn.on("error", (err) => failed(err));
+  conn.on("close", () => failed(new Error("the bus closed the connection")));
   conn.on("data", (d) => {
     buf = Buffer.concat([buf, d]);
     if (!authed) {
@@ -223,7 +252,7 @@ async function fakePortal(address) {
       if (line < 0) return;
       const said = buf.toString("ascii", 0, line);
       buf = buf.subarray(line + 2);
-      if (!said.startsWith("OK")) throw new Error(`the bus said ${said}`);
+      if (!said.startsWith("OK")) return failed(new Error(`the bus said ${said}`));
       authed = true;
       conn.write("BEGIN\r\n");
       waiting();
@@ -253,7 +282,10 @@ async function fakePortal(address) {
       } else refuse(m);
     }
   });
-  const ready = new Promise((resolve) => (waiting = resolve));
+  const ready = new Promise((resolve, reject) => {
+    waiting = resolve;
+    fail = reject;
+  });
   conn.write(Buffer.from([0]));
   conn.write(`AUTH EXTERNAL ${Buffer.from(String(process.getuid())).toString("hex")}\r\n`);
   await ready;
@@ -263,7 +295,45 @@ async function fakePortal(address) {
   name.string(PORTAL);
   name.uint32(4);
   await call([...bus, [3, "s", "RequestName"]], name, "su");
+  // Once it has the name, the bus closing the connection is no failure.
+  fail = null;
+  conn.removeAllListeners("close");
+  conn.removeAllListeners("error");
+  conn.on("error", () => {});
   return { opened, asked, close: () => conn.destroy() };
 }
 
-module.exports = { noBus, privateBus, fakePortal, PORTAL };
+// A bus of the tests' own with the portal's stand-in on it: { bus, portal,
+// skipped, close }, bus and portal null and skipped why where none can be
+// had here (see noBus()), which the test's diagnostics say. The bus is
+// stopped at the test's end whatever happens in it (t.after()), and before
+// a refusal of the stand-in is thrown, so no dbus-daemon outlives its test:
+// one that did kept the test file's process from ending once its tests
+// were over, as in a container run as a uid with no passwd entry.
+async function portalBus(root, t) {
+  const skipped = noBus(root);
+  if (skipped) {
+    t.diagnostic(`no bus of the test's own: ${skipped}`);
+    return { bus: null, portal: null, skipped, close: async () => {} };
+  }
+  const bus = await privateBus(fs.mkdtempSync(path.join(root, "bus-")));
+  t.after(() => bus.close());
+  let portal;
+  try {
+    portal = await fakePortal(bus.address);
+  } catch (err) {
+    await bus.close();
+    throw err;
+  }
+  return {
+    bus,
+    portal,
+    skipped: "",
+    close: async () => {
+      portal.close();
+      await bus.close();
+    },
+  };
+}
+
+module.exports = { noBus, privateBus, fakePortal, portalBus, PORTAL };
