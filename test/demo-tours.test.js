@@ -772,7 +772,11 @@ test("the summary lists demo.yaml after a tour, which wrote it, not after a step
     // in, a relative one after ./, where it said to record again with
     // --steps beside the folder's name, which a reader typed in a shell.
     const again = (out, steps) => `  demo.yaml   the tour as steps: edit it, and record again with the parameters {"command": "demo", "steps": ${steps}, "out": ${out}}`;
-    assert.ok(summary({ dir, manifest, tour: true }).split("\n").includes(again(JSON.stringify(dir), JSON.stringify(path.join(dir, "demo.yaml")))), summary({ dir, manifest, tour: true }));
+    // A folder given by its whole path, as this one, is named from there
+    // too, after ../ where it leads out (see fromStart() in pick.js).
+    const rel = path.relative(fs.realpathSync.native(process.cwd()), fs.realpathSync.native(dir));
+    const named = rel.startsWith("..") ? rel : `.${path.sep}${rel}`;
+    assert.ok(summary({ dir, manifest, tour: true }).split("\n").includes(again(JSON.stringify(named), JSON.stringify(`${named}${path.sep}demo.yaml`))), summary({ dir, manifest, tour: true }));
     const lines = (folder) => summary({ dir: folder, manifest, tour: true }).split("\n");
     assert.ok(lines("demo/acme").includes(again('"./demo/acme"', '"./demo/acme/demo.yaml"')));
     assert.ok(lines("-x").includes(again('"./-x"', '"./-x/demo.yaml"')));

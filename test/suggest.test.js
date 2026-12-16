@@ -6,20 +6,30 @@
 // put in a shell (the injection audit's esk-report-next-commands, kit
 // lessons 3.19 and 7.65): a run again is the parameters' object a reader
 // writes to a file, or words that say where the value is, and a folder is
-// named from the folder the run was started in, after ./.
+// named from the folder the run was started in, after ./ or ../, never by
+// its whole path (kit lessons 3.26).
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { summary } = require("../skills/easyscreenshotkit/scripts/easyscreenshotkit");
 const demo = require("../skills/easyscreenshotkit/scripts/lib/demo");
-const { ROUTE_LINK, fromHere, paramsText, printed, printable } = require("../skills/easyscreenshotkit/scripts/lib/pick");
+const { ROUTE_LINK, fromStart, paramsText, printed, printable } = require("../skills/easyscreenshotkit/scripts/lib/pick");
+
+// A path from the folder the tests run in, as a run started there names it
+// where no link is on its way: after ./, or ../ where it leads out.
+const fromCwd = (p) => {
+  const rel = path.relative(fs.realpathSync.native(process.cwd()), path.resolve(p));
+  return !rel ? "." : rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? rel : `.${path.sep}${rel}`;
+};
 
 const shot = { file: "01-home-desktop.png", size: "desktop", full: false, theme: "light", width: 3200, height: 1800 };
 const manifest = { url: "https://acme.com/", site: "Acme", pages: [{ n: 1, slug: "home", url: "https://acme.com/", why: "the home page", shots: [shot] }], sheet: null, pwa: null, skipped: [], notes: [] };
 
-test("the summary names the run's folder from the folder the run was started in: a relative one after ./, so no folder reads as an option or a home folder, and a whole path as it is", () => {
-  for (const [dir, shown] of [["shots/acme", "./shots/acme"], ["-x", "./-x"], ["--json", "./--json"], ["~", "./~"], ["easyscreenshotkit-acme.com", "./easyscreenshotkit-acme.com"], ["./shots", "./shots"], ["../shots", "../shots"], [".", "."], ["/abs/shots", "/abs/shots"]]) {
+test("the summary names the run's folder from the folder the run was started in: a relative one after ./, so no folder reads as an option or a home folder, and a whole path from there too", () => {
+  for (const [dir, shown] of [["shots/acme", "./shots/acme"], ["-x", "./-x"], ["--json", "./--json"], ["~", "./~"], ["easyscreenshotkit-acme.com", "./easyscreenshotkit-acme.com"], ["./shots", "./shots"], ["../shots", "../shots"], [".", "."], ["/abs/shots", fromCwd("/abs/shots")]]) {
     const lines = summary({ dir, manifest }).split("\n");
     assert.equal(lines[0], `Saved 1 page of acme.com to ${shown}`, dir);
     assert.equal(lines.at(-1), `Read ${shown}/SCREENSHOTS.md for the details.`, dir);
@@ -32,7 +42,7 @@ test("the summary names the run's folder from the folder the run was started in:
 });
 
 test("a demo's run again, in demo.yaml and its summary, is the parameters with the folder and demo.yaml in it by their paths from the folder the demo was started in, written as JSON writes them, and no command line", () => {
-  for (const [dir, out, steps] of [["easyscreenshotkit-demo-acme.com", "./easyscreenshotkit-demo-acme.com", `./easyscreenshotkit-demo-acme.com${path.sep}demo.yaml`], ["demo/acme", "./demo/acme", `./demo/acme${path.sep}demo.yaml`], ["/abs/demo/", "/abs/demo/", `/abs/demo${path.sep}demo.yaml`], ["-x", "./-x", `./-x${path.sep}demo.yaml`]]) {
+  for (const [dir, out, steps] of [["easyscreenshotkit-demo-acme.com", "./easyscreenshotkit-demo-acme.com", `./easyscreenshotkit-demo-acme.com${path.sep}demo.yaml`], ["demo/acme", "./demo/acme", `./demo/acme${path.sep}demo.yaml`], ["/abs/demo/", fromCwd("/abs/demo"), `${fromCwd("/abs/demo")}${path.sep}demo.yaml`], ["-x", "./-x", `./-x${path.sep}demo.yaml`]]) {
     assert.deepEqual(demo.againWith(dir), { command: "demo", steps, out }, dir);
   }
   // A name that holds what a shell, Markdown or JSON acts on is data in it.
@@ -45,7 +55,84 @@ test("a demo's run again, in demo.yaml and its summary, is the parameters with t
 test("the words a run gives beside a #route link name no flag to type after it, as they said --page", () => {
   assert.equal(ROUTE_LINK, "a #route, which the tour does not follow: give it as a page");
   assert.deepEqual(demo.routesNote([{ url: "https://acme.com/app/#/plants", reason: ROUTE_LINK }, { url: "https://acme.com/app/#/x$(id)", reason: ROUTE_LINK }]), ["Left out /app/#/plants and /app/#/x$(id): #routes, which the tour does not follow: give one as a page."]);
-  assert.equal(fromHere("-x"), "./-x");
+  assert.equal(fromStart("-x"), "./-x");
+});
+
+// makersmcp gives a hosted run its folder by its whole path in the job's
+// folder on the worker, and starts the kit in its base folder, which can be
+// reached through a link: the first build of 0.2.0 named that whole path in
+// a tour's demo.yaml, which the person downloads, and in the summaries,
+// where 0.1.5's demo.yaml named no path (its verify's note). They name it
+// from the folder the run was started in now, as reframekit and
+// easycaptionkit name theirs (kit lessons 3.26).
+test("a folder given by its whole path, through a link to the start folder too, is named from the folder the run was started in, in the summaries and in demo.yaml's run again, so no folder above it is named", () => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "esk-start-")));
+  const start = path.join(root, "start");
+  fs.mkdirSync(path.join(start, "jobs", "out"), { recursive: true });
+  fs.mkdirSync(path.join(root, "else"));
+  fs.symlinkSync(start, path.join(root, "base"), "dir");
+  const was = process.cwd();
+  const shot = { file: "01-home-desktop.png", size: "desktop", full: false, theme: "light", width: 3200, height: 1800 };
+  const shots = { url: "https://acme.com/", site: "Acme", pages: [{ n: 1, slug: "home", url: "https://acme.com/", why: "the home page", shots: [shot] }], sheet: null, pwa: null, skipped: [], notes: [] };
+  const recorded = { url: "https://acme.com/", video: { width: 1920, height: 1080, fps: 30, duration: 4 }, gif: null, poster: { width: 1920, height: 1080 }, steps: [{ start: 0, label: "Open acme.com" }], notes: [] };
+  try {
+    // Started through the link, as a shell's cd gives it: the system gives
+    // the run the real folder.
+    process.chdir(path.join(root, "base"));
+    const sep = path.sep;
+    for (const [given, named] of [
+      [path.join(root, "base", "jobs", "out"), `.${sep}jobs${sep}out`],
+      [path.join(start, "jobs", "out"), `.${sep}jobs${sep}out`],
+      [path.join(root, "base", "jobs", "new"), `.${sep}jobs${sep}new`],
+      [path.join(root, "base"), "."],
+      [start, "."],
+      [path.join(root, "else", "x"), `..${sep}else${sep}x`],
+      [path.join(root, "base", "..", "else"), `..${sep}else`],
+      ["jobs/out", `.${sep}jobs${sep}out`],
+    ]) {
+      assert.equal(fromStart(given), named, given);
+      assert.equal(summary({ dir: given, manifest: shots }).split("\n")[0], `Saved 1 page of acme.com to ${named}`, given);
+      const lines = demo.summary({ dir: given, manifest: recorded, tour: true }).split("\n");
+      assert.equal(lines[0], `Recorded a 4 s demo of acme.com in ${named}`, given);
+      const again = { command: "demo", steps: `${named}${sep}demo.yaml`, out: named };
+      assert.deepEqual(demo.againWith(given), again, given);
+      assert.ok(lines.includes(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText(again)}`), lines.join("\n"));
+      for (const line of [...lines, paramsText(demo.againWith(given))]) assert.ok(!line.includes(root), line);
+    }
+  } finally {
+    process.chdir(was);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A folder's name is the user's own, and is never cleaned of what shows
+// nothing (kit lessons 3.18): the first build of 0.2.0 wrote the run again
+// through jsonText(), which leaves out U+200B, U+2060, U+FEFF and the tag
+// characters as it does from a site's words, and named "./zw" for a folder
+// "./z<U+200B>w" (its verify's should 4), and the summary left them out of
+// the folder it names. The run again writes each as its \u escape, which
+// JSON reads back, and the summary as an address writes it.
+test("the run again and the summaries keep each character of the folder's name that shows nothing, the run again as JSON's escape and the summary as an address writes it, where they left it out and named another folder", () => {
+  const tag = String.fromCodePoint(0xe0041);
+  const name = `z\u200bw\u2060j\ufeffb${tag}t\u200dz\u200e\u061c`;
+  const again = demo.againWith(name);
+  assert.deepEqual(again, { command: "demo", steps: `./${name}${path.sep}demo.yaml`, out: `./${name}` });
+  const text = paramsText(again);
+  assert.deepEqual(JSON.parse(text), again);
+  const escaped = "./z\\u200bw\\u2060j\\ufeffb\\udb40\\udc41t\\u200dz\\u200e\\u061c";
+  assert.equal(text, `{"command": "demo", "steps": "${escaped}${path.sep === "/" ? "/" : "\\\\"}demo.yaml", "out": "${escaped}"}`);
+  // Printed as the kit prints a summary, through printable() and printed().
+  const shots = printed(printable(summary({ dir: name, manifest }))).split("\n");
+  const shown = "./z%E2%80%8Bw%E2%81%A0j%EF%BB%BFb%F3%A0%81%81t\u200dz\u200e\u061c";
+  assert.equal(shots[0], `Saved 1 page of acme.com to ${shown}`);
+  assert.equal(shots.at(-1), `Read ${shown}/SCREENSHOTS.md for the details.`);
+  const recorded = { url: "https://acme.com/", video: { width: 1920, height: 1080, fps: 30, duration: 4 }, gif: null, poster: { width: 1920, height: 1080 }, steps: [{ start: 0, label: "Open acme.com" }], notes: [] };
+  const lines = printed(printable(demo.summary({ dir: name, manifest: recorded, tour: true }))).split("\n");
+  assert.equal(lines[0], `Recorded a 4 s demo of acme.com in ${shown}`);
+  assert.ok(lines.includes(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${text}`), lines.join("\n"));
+  // A lone half of a pair, which only JSON's escape gives, as the disk
+  // holds it: U+FFFD.
+  assert.equal(printed(printable(summary({ dir: "a\ud800b", manifest }))).split("\n")[0], "Saved 1 page of acme.com to ./a%EF%BF%BDb");
 });
 
 test("SKILL.md has the assistant run the kit only with --params-once and a parameters file it writes with its own file tool, each object it shows one the kit takes, TMPDIR and CHROME_PATH the user's, and a site's address only into such a file; the README's runs and --help give the parameters too", () => {

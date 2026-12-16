@@ -11,6 +11,7 @@
 // posts and the like are left out with a reason, and so is anything the
 // site's robots.txt asks crawlers to stay out of.
 
+const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
 const { guardFor, getChecked, hostOf, hostFits, sharedAddresses, unescaped, noEnd, shownAddress } = require("./address");
@@ -534,19 +535,148 @@ function quotedWords(text) {
   return `"${String(text).replace(/[\\`"]/g, "\\$&")}"`;
 }
 
-// A folder or a file the kit names for a reader to take up, a summary's
-// folder or a run's parameters' path: a relative one after ./, as the
-// folder the run was started in has it, so a name such as -x or ~ reads as
-// no option and no home folder, and a whole one as it is.
-const fromHere = (at) => (path.isAbsolute(at) || /^\.\.?(?:[\\/]|$)/.test(at) ? at : `./${at}`);
+// A folder or a file the kit names for a reader to take up: the folder a
+// summary names, and the folder and the demo.yaml in it that a demo's run
+// again gives, in demo.yaml and in its summary. It is given from the folder
+// the run was started in, `start`, never whole, since a whole path names
+// every folder above that one: makersmcp gives a hosted run its folder by
+// its whole path in the job's folder on a worker, so the demo.yaml a person
+// downloads named the worker's disk, as the first build of 0.2.0 wrote it
+// (its verify's note; 0.1.5's header named no path). It starts with ./, or
+// with ../ where it leads out of that folder, so no name reads as an option
+// or the home folder; the folder itself is ., and a path on another drive,
+// which no relative path leads to, stays whole. The route is found as
+// reframekit and easycaptionkit find theirs (kit lessons 3.26): the system
+// gives the run its start folder as its real one (process.cwd()), while a
+// whole path can reach it through a link, as makersmcp names the files of
+// a run through its base folder as it names it, a link where its out
+// folder is one. A route from the real folder by the path's own names goes
+// up and back down through that link, which makersmcp reads from its own
+// name of the folder and misses. So a path under the start folder by its
+// own names keeps them, and any other is given from the highest folder on
+// its way whose real place is the start folder or lies under it, with the
+// names below that folder kept, so the route never goes up. A path with no
+// such folder on its way lies outside, and is given from the real folder of
+// its own folder, its name kept, as the system walks it.
+function fromStart(file, start = process.cwd()) {
+  const full = path.resolve(start, String(file));
+  const home = realOf(start);
+  const up = (rel) => path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`);
+  const dotted = (rel) => (!rel ? "." : up(rel) ? rel : `.${path.sep}${rel}`);
+  const named = path.relative(path.resolve(start), full);
+  if (!up(named)) return dotted(named);
+  const reals = realsOf(full);
+  if (reals.get(full) === home) return ".";
+  // Whether a real place is the start folder or lies under it, as
+  // path.relative() from that folder tells it, which on Windows compares
+  // the names in any letters: told by its start, so each folder on the way
+  // costs no more than its name, and only the highest is given a route.
+  const cased = path.sep === "\\" ? (p) => p.toLowerCase() : (p) => p;
+  const inHome = cased(home);
+  const inside = (real) => {
+    const p = cased(real);
+    return p === inHome || p.startsWith(inHome.endsWith(path.sep) ? inHome : `${inHome}${path.sep}`);
+  };
+  const folders = [];
+  for (let at = path.dirname(full); ; at = path.dirname(at)) {
+    folders.push(at);
+    if (path.dirname(at) === at) break;
+  }
+  const highest = folders.reverse().find((at) => inside(reals.get(at)));
+  if (highest !== undefined) return dotted(path.join(path.relative(home, reals.get(highest)), path.relative(highest, full)));
+  const rel = path.relative(home, path.join(reals.get(path.dirname(full)), path.basename(full)));
+  return path.isAbsolute(rel) ? full : dotted(rel);
+}
+
+// A path with its links followed, also for one that is not there yet: the
+// real path of the nearest folder above it that is there, as the system's
+// own realpath gives it, which on a disk that ignores case and for a
+// Windows short name gives the letters the disk keeps, and the rest as
+// given.
+function realOf(p) {
+  const full = path.resolve(String(p));
+  const rest = [];
+  for (let at = full; ; ) {
+    try {
+      return path.join(fs.realpathSync.native(at), ...rest);
+    } catch {
+      const up = path.dirname(at);
+      if (up === at) return full;
+      rest.unshift(path.basename(at));
+      at = up;
+    }
+  }
+}
+
+// realOf() of `full` and of every folder on its way to the root, by path,
+// found in one walk up: the nearest of them the system resolves gives its
+// real path, each below it that path and the names below, and each above
+// it its own, as realOf() gives them, so a path of thousands of folders
+// that are not there is not walked up again from each of them, as
+// reframekit's first fromStart() did for 20 s.
+function realsOf(full) {
+  const chain = [];
+  for (let at = full; ; at = path.dirname(at)) {
+    chain.push(at);
+    if (path.dirname(at) === at) break;
+  }
+  const reals = new Map();
+  let found = chain.length;
+  for (let i = 0; i < chain.length; i++) {
+    try {
+      reals.set(chain[i], fs.realpathSync.native(chain[i]));
+      found = i;
+      break;
+    } catch {
+      // Not there: the nearest folder above it that is says.
+    }
+  }
+  if (found === chain.length) {
+    for (const at of chain) reals.set(at, at);
+    return reals;
+  }
+  // Below it, its real path and the rest of the path's own names, which
+  // path.join() would join to the same text: they are the names of a path
+  // made whole, with no . or .. among them and one separator between each
+  // two.
+  const base = chain[found];
+  const real = reals.get(base);
+  const from = base.endsWith(path.sep) ? base.length : base.length + 1;
+  for (let i = found - 1; i >= 0; i--) {
+    const rest = chain[i].slice(from);
+    reals.set(chain[i], real.endsWith(path.sep) ? `${real}${rest}` : `${real}${path.sep}${rest}`);
+  }
+  for (let i = found + 1; i < chain.length; i++) reals.set(chain[i], realOf(chain[i]));
+  return reals;
+}
+
+// A path of the user's, as a line the kit prints names it, a summary's
+// folder: each character in it that shows nothing (HIDDEN), which every
+// printed line leaves out (see printed()), written as an address writes
+// it, as one that acts on the terminal is (see printable()), so the line
+// names that folder and no other (kit lessons 3.18: never clean the user's
+// own paths). A lone half of a pair, which a path can hold only as JSON's
+// escape gave it, is written as U+FFFD, the character the disk holds for it.
+const shownPath = (at) => String(at).replace(HIDDEN, (c) => encodeURIComponent(c.length === 1 && c >= "\ud800" && c <= "\udfff" ? "\ufffd" : c));
 
 // Parameters a report gives a reader to run with, as the one JSON object
 // --params-once reads from a file the reader writes: on one line, as JSON
-// writes it with a space after each colon and comma, and through jsonText,
-// with a backquote written as its escape too, so a name keeps whatever it
-// holds, starts no line and closes no code span of Markdown, and a reader
-// copies it whole into the file (kit lessons 3.19 and 7.65).
-const paramsText = (object) => `{${Object.entries(object).map(([key, value]) => `${jsonText(key)}: ${jsonText(value)}`).join(", ")}}`.replace(/`/g, "\\u0060");
+// writes it with a space after each colon and comma, and with every
+// character that acts on a terminal or hides in text, and a backquote, as
+// its \u escape, which JSON reads as that character, so a name keeps
+// whatever it holds, starts no line and closes no code span of Markdown,
+// and a reader copies it whole into the file (kit lessons 3.19 and 7.65),
+// as reframekit writes its run again. jsonText(), which a report's own
+// JSON goes through, leaves out what shows nothing (HIDDEN), as a site's
+// words are cleaned: through it, a folder named with U+200B, U+2060, U+FEFF
+// or a tag character in it was named without them in the run again, which
+// then named another folder (lesson 3.18: never clean the user's own
+// paths), as the first build of 0.2.0 named "./zw" for "./z<U+200B>w".
+const PARAMS_ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+const paramsText = (object) =>
+  `{${Object.entries(object)
+    .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
+    .join(", ")}}`.replace(PARAMS_ESCAPED, (c) => [...Array(c.length).keys()].map((k) => `\\u${c.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""));
 
 // One line the kit prints with a value from outside in it, as an error or
 // the last words of a run that was stopped: each character that would act
@@ -1452,7 +1582,8 @@ function indexNotes(refused = []) {
 
 module.exports = {
   lineOf,
-  fromHere,
+  fromStart,
+  shownPath,
   paramsText,
   fold,
   wordsOf,

@@ -18,7 +18,7 @@ const fs = require("fs");
 const path = require("path");
 const { launch, browserProblem, busy, storedWords, CRASHED } = require("./chrome");
 const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, folderFor, LOSS } = require("./shots");
-const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, fromHere, paramsText, ROUTE_ELSEWHERE } = require("./pick");
+const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, fromStart, shownPath, paramsText, ROUTE_ELSEWHERE } = require("./pick");
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
 const { pickPages, tourSteps } = require("./tour");
@@ -872,12 +872,15 @@ async function makeDemo(rawUrl, options = {}) {
 }
 
 // The parameters that record a tour's demo.yaml in `dir` again, into the
-// same folder, by their paths from the folder the demo was started in
-// (see fromHere() in pick.js), as --params-once reads them from a file the
-// reader writes: until 0.2.0 demo.yaml and the summary said to record again
-// with --steps, beside the folder's name, which a reader typed in a shell.
+// same folder, by their paths from the folder the demo was started in, as
+// --params-once reads them from a file the reader writes: until 0.2.0
+// demo.yaml and the summary said to record again with --steps, beside the
+// folder's name, which a reader typed in a shell. A folder given by its
+// whole path, as makersmcp gives a hosted run its folder on the worker, is
+// named from the start folder too, so the demo.yaml a person downloads
+// names no folder of the worker's (see fromStart() in pick.js).
 const againWith = (dir) => {
-  const out = fromHere(dir);
+  const out = fromStart(dir);
   return { command: "demo", steps: `${out.replace(/[\\/]+$/, "")}${path.sep}${TOUR_FILE}`, out };
 };
 
@@ -893,7 +896,7 @@ function summary({ dir, manifest, tour = false }) {
       return "";
     }
   };
-  const lines = [`Recorded a ${Math.round(manifest.video.duration)} s demo of ${new URL(manifest.url).hostname.replace(/^www\./, "")} in ${fromHere(dir)}`, ""];
+  const lines = [`Recorded a ${Math.round(manifest.video.duration)} s demo of ${new URL(manifest.url).hostname.replace(/^www\./, "")} in ${shownPath(fromStart(dir))}`, ""];
   lines.push(`  demo.mp4    ${manifest.video.width}x${manifest.video.height}, ${manifest.video.fps} fps, ${size("demo.mp4")}`);
   if (manifest.gif) lines.push(`  demo.gif    ${manifest.gif.width}x${manifest.gif.height}, ${manifest.gif.fps} fps, ${mb(manifest.gif.bytes)}`);
   lines.push(`  poster.png  ${manifest.poster.width}x${manifest.poster.height}`);
