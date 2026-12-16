@@ -40,7 +40,7 @@ test("with --lang a tour leaves out a page it picked that is the site's version 
   // A tour opens a page it picks only while more than four minutes of the
   // run are left.
   setTimeLimit(600_000);
-  const chrome = await launch({ lang: "tr", guard: await guardFor(origin) });
+  const chrome = await launch({ guard: await guardFor(origin) });
   try {
     const tour = await pickPages(chrome, `${origin}/`, { pages: 5, lang: "tr" });
     assert.deepEqual(tour.pages.map((p) => new URL(p.url).pathname).sort(), ["/tr/", "/tr/fiyatlar", "/tr/ozellikler"]);
@@ -64,7 +64,7 @@ test("with --lang a tour counts a page's alternates on its own sites only, judge
   setTimeLimit(600_000);
   const tourOf = async (site, from) => {
     const { server, origin } = await langSite(site);
-    const chrome = await launch({ lang: "tr", guard: await guardFor(origin) });
+    const chrome = await launch({ guard: await guardFor(origin) });
     try {
       const tour = await pickPages(chrome, `${origin}${from}`, { pages: 5, lang: "tr" });
       const left = tour.skipped.filter((skip) => skip.reason === "another language").map((skip) => new URL(skip.url).pathname);
@@ -100,7 +100,7 @@ test("with --lang a tour sent on to the host of the language asked for leaves ou
   const reads = readsAt(site.names, site.reach);
   try {
     const tour = await withNames(site.names, async () => {
-      const chrome = await launch({ lang: "tr", guard: await guardFor(`${site.en}/`) });
+      const chrome = await launch({ guard: await guardFor(`${site.en}/`) });
       try {
         return await pickPages(chrome, `${site.en}/`, { pages: 5, lang: "tr" });
       } finally {

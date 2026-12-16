@@ -728,7 +728,7 @@ async function makeDemo(rawUrl, options = {}) {
     if (guard.unresolved) throw unresolvedError(asked, guard);
     if (guard.refused) throw refusedError(asked, guard);
     fs.mkdirSync(frames);
-    chrome = await launch({ lang, args: [`--force-device-scale-factor=${density}`], guard });
+    chrome = await launch({ args: [`--force-device-scale-factor=${density}`], guard });
     recorder = new Recorder(chrome, { dir: frames, out: target, base: asked, fps, viewport, hide: [...hide, ...(script ? script.hide : [])], clean: tidy, theme, lang, reducedMotion, log });
     try {
       await checkBackdrop(chrome, background, frames);

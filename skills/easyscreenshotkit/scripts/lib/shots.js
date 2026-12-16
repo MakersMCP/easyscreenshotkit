@@ -1884,7 +1884,7 @@ async function takeShots(rawUrl, options = {}) {
     const guard = await guardFor(asked);
     if (guard.unresolved) throw unresolvedError(asked, guard);
     if (guard.refused) throw refusedError(asked, guard);
-    chrome = await launch({ lang, guard });
+    chrome = await launch({ guard });
     const [first] = groups;
     const firstTheme = themes[0];
     // The #route views whose other windows are still to be taken.

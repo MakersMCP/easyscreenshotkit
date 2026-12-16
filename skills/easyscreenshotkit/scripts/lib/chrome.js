@@ -444,7 +444,14 @@ const FILES_SHORT = new Set(["EMFILE", "ENFILE"]);
 // none for a browser that draws the kit's own pages; chrome.guard, which a
 // run may set later, is the one the browser's proxy judges by (see
 // proxy.js), and with none the proxy opens no address.
-async function launch({ lang = "", args = [], guard = null } = {}) {
+// The language a run asks for reaches each tab over DevTools (see
+// openTab()), never the browser's command line: until 0.2.0 it went there
+// as --lang=<code> too, which every user of the machine could read in
+// /proc, and on Linux it changed nothing there. Chrome 155 started with
+// --lang=tr gave its renderers --lang=en-US, the language of its
+// environment, and its pages, their frames, workers and requests the same
+// languages, Intl locales and Accept-Language with it as without it.
+async function launch({ args = [], guard = null } = {}) {
   const problem = browserProblem();
   if (problem) throw new Error(problem);
   const place = programs.remember(browserPlace());
@@ -481,10 +488,10 @@ async function launch({ lang = "", args = [], guard = null } = {}) {
   // proxy has closed (see below).
   const profiles = [];
   try {
-    tried = await start(binary, { lang, args, own: true, wait: wait.ms, proxy });
+    tried = await start(binary, { args, own: true, wait: wait.ms, proxy });
     if (tried.profile) profiles.push(tried.profile);
     if (tried.tooDeep && tried.own) {
-      tried = await start(binary, { lang, args, own: false, wait: wait.ms, proxy });
+      tried = await start(binary, { args, own: false, wait: wait.ms, proxy });
       if (tried.profile) profiles.push(tried.profile);
     }
   } catch (err) {
@@ -724,7 +731,7 @@ function storedWords(stored, ran, lost) {
 // unstarted, in place of Node's bare words, and the profile goes. So does
 // one whose Local State cannot be written but for want of room, which is
 // said in stateless, with the system's words (see below).
-async function start(binary, { lang, args, own, wait = START_MS, proxy }) {
+async function start(binary, { args, own, wait = START_MS, proxy }) {
   let profile;
   try {
     profile = fs.mkdtempSync(path.join(os.tmpdir(), "easyscreenshotkit-chrome-"));
@@ -1007,7 +1014,6 @@ async function start(binary, { lang, args, own, wait = START_MS, proxy }) {
         `--proxy-server=http://127.0.0.1:${proxy.port}`,
         `--proxy-bypass-list=${BYPASS}`,
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
-        ...(lang ? [`--lang=${lang}`] : []),
         ...args,
         // Chrome refuses to start as root without it (a container, a CI box).
         ...(process.getuid && process.getuid() === 0 ? ["--no-sandbox"] : []),
