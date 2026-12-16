@@ -15,6 +15,7 @@ const { openTab, closeTab, navigate, screenshot } = require("./chrome");
 const { planCamera, cameraAt, cursorAt, ringsAt, keyAt, ease, clamp } = require("./motion");
 const { toRgb } = require("./png");
 const { routeOf, readable } = require("./pick");
+const { cut: cutText } = require("./params");
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -56,7 +57,9 @@ const PICTURE_FILE = /\.(png|jpe?g|webp|gif|avif|svg)$/i;
 const noPicture = (file) => new Error(`--background: ${file} is no picture the browser can draw: PNG, JPEG, WebP, GIF, AVIF or SVG.`);
 const cutShort = (file) => new Error(`--background: ${file} is cut short, so the browser would draw only part of it.`);
 
-const notAColour = (text) => new Error(`--background takes a colour, two colours for a gradient, or a picture file, not ${text}`);
+// Cut after 100 characters, as each refusal of an option's value cuts it
+// (lib/params.js cut()): a --background of 4096 bytes was named whole.
+const notAColour = (text) => new Error(`--background takes a colour, two colours for a gradient, or a picture file, not ${cutText(text)}`);
 
 // The colours of a --background that is no picture file, at its commas
 // outside brackets.

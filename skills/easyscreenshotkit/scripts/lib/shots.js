@@ -35,6 +35,9 @@ const { setTimeLimit, timeLeft, sleep, turn, TURN } = require("./time");
 const { guardFor, hostFits, hostRefusals, unresolvedError, refusedError, keptOut, shownAddress, digestOf, RECORDS_MOST, NOT_WEB, KEPT_OUT } = require("./address");
 const { hideRefusal, shownSelector } = require("./steps");
 const programs = require("./programs");
+// A value a refusal of its form names, cut after 100 characters, as each
+// refusal of an option's value cuts it (lib/params.js cut()).
+const { cut: cutText } = require("./params");
 const version = require("./version");
 
 // The devices a size names. Desktop at 1600x900 shows a site's full menu
@@ -65,9 +68,9 @@ function parseSizes(text) {
   let firstDesktop = "";
   for (const name of names) {
     const m = /^(desktop|mobile|iphone|full|mobile-full|(\d{3,4})x(\d{3,4}))(?:@(\d+(?:\.\d+)?)x?)?$/.exec(name);
-    if (!m) throw new Error(`Unknown size: ${name}. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale`);
+    if (!m) throw new Error(`Unknown size: ${cutText(name)}. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale`);
     const scale = m[4] === undefined ? null : Number(m[4]);
-    if (scale !== null && !(scale >= 0.5 && scale <= 4)) throw new Error(`${name}: a scale goes from 0.5 to 4`);
+    if (scale !== null && !(scale >= 0.5 && scale <= 4)) throw new Error(`${cutText(name)}: a scale goes from 0.5 to 4`);
     if (m[1] === "full" || m[1] === "mobile-full") {
       if (wholes.some((whole) => whole.size === m[1])) throw new Error(`${m[1]} is given twice in --sizes`);
       wholes.push({ size: m[1], scale: scale || (m[1] === "full" ? 1 : 2) });
@@ -81,7 +84,7 @@ function parseSizes(text) {
     } else {
       const width = Number(m[2]);
       const height = Number(m[3]);
-      if (width < 240 || width > 3840 || height < 240 || height > 3840) throw new Error(`${name}: width and height go from 240 to 3840`);
+      if (width < 240 || width > 3840 || height < 240 || height > 3840) throw new Error(`${cutText(name)}: width and height go from 240 to 3840`);
       const phone = width < 600;
       size = `${width}x${height}`;
       device = { width, height, scale: scale || 1, mobile: phone, touch: phone, agent: phone ? "android" : "desktop" };
@@ -132,9 +135,9 @@ function parseAddress(raw) {
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
   } catch {
-    throw new Error(`Not a web address: ${text}`);
+    throw new Error(`Not a web address: ${cutText(text)}`);
   }
-  if (!/^https?:$/.test(url.protocol) || !url.hostname) throw new Error(`Not a web address: ${text}`);
+  if (!/^https?:$/.test(url.protocol) || !url.hostname) throw new Error(`Not a web address: ${cutText(text)}`);
   return url;
 }
 
@@ -359,7 +362,7 @@ function identity(asked, landed, canonical = "") {
 function pagesAsked(extra, asked, home) {
   return extra.map((raw) => {
     const url = onHomeHost(pageUrl(raw, String(raw).trim().startsWith("#") ? asked : home), new URL(home));
-    if (!url || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${raw} is not a page of ${siteOf(home)}`);
+    if (!url || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${cutText(raw)} is not a page of ${cutText(siteOf(home))}`);
     return url.href;
   });
 }

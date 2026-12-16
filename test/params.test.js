@@ -915,6 +915,46 @@ test("a value of 60 MB that a refusal shows is cut before it is split into chara
   }
 });
 
+// The work's refusals of a value's form, which a run made with the
+// parameters meets before its file goes (formOf() in the bin) and one made
+// with flags at its work, before any browser starts, named the value whole
+// in the first build of 0.2.0: an address of 3,000 characters gave a line
+// of 3,044, up to 8 KB for one of 8192 bytes (its verify's should 2), where
+// every other refusal of an option's value cuts it after 100 characters, as
+// the README says.
+test("the work's refusals of a value's form cut it after 100 characters, through the parameters and the flags alike: an address it cannot read, a page of another site and the site, a size, a scale, a width and height and a colour", () => {
+  const long = (head, fill = "x") => `${head}${fill.repeat(3000)}`;
+  const shown = (value) => `${[...value].slice(0, 100).join("")}...`;
+  const site = `acme${"x".repeat(3000)}.com`;
+  const cases = [
+    [{ url: long("https://ac me") }, [long("https://ac me")], `Not a web address: ${shown(long("https://ac me"))}`],
+    [{ url: long("ftp://acme.com/") }, [long("ftp://acme.com/")], `Not a web address: ${shown(long("ftp://acme.com/"))}`],
+    [{ url: "acme.com", page: [long("https://other.example/")] }, ["acme.com", "--page", long("https://other.example/")], `--page ${shown(long("https://other.example/"))} is not a page of acme.com`],
+    [{ url: site, page: ["https://other.example/"] }, [site, "--page", "https://other.example/"], `--page https://other.example/ is not a page of ${shown(site)}`],
+    [{ url: "acme.com", sizes: long("desktop,w", "w") }, ["acme.com", "--sizes", long("desktop,w", "w")], `Unknown size: ${shown(long("w", "w"))}. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale`],
+    [{ url: "acme.com", sizes: long("desktop@9", "0") }, ["acme.com", "--sizes", long("desktop@9", "0")], `${shown(long("desktop@9", "0"))}: a scale goes from 0.5 to 4`],
+    [{ url: "acme.com", sizes: long("100x100@1.", "0") }, ["acme.com", "--sizes", long("100x100@1.", "0")], `${shown(long("100x100@1.", "0"))}: width and height go from 240 to 3840`],
+    [{ command: "demo", url: "acme.com", background: long("red, x") }, ["demo", "acme.com", "--background", long("red, x")], `--background takes a colour, two colours for a gradient, or a picture file, not ${shown(long("red, x"))}`],
+    [{ "pwa-check": long("ftp://acme.com/") }, ["--pwa-check", long("ftp://acme.com/")], `Not a web address: ${shown(long("ftp://acme.com/"))}`],
+  ];
+  for (const [object, argv, said] of cases) {
+    const name = object.command === "demo" ? "easyscreenshotkit demo" : "easyscreenshotkit";
+    const params = madeParams(object);
+    assert.equal(params.status, 1, params.stderr.slice(0, 300));
+    assert.equal(params.stderr, `${name}: ${said}\n`);
+    assert.equal(params.call, null);
+    // The check saves nothing, and takes no folder.
+    const flags = kit(object["pwa-check"] ? argv : [...argv, "--out", path.join(dir, "cut-flags")]);
+    assert.equal(flags.status, 1, flags.stderr.slice(0, 300));
+    assert.equal(flags.stderr, `${name}: ${said}\n`);
+    assert.ok(flags.stderr.length < 400, `${flags.stderr.length} characters`);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "cut-flags")));
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(readme.includes("an option's value in a refusal of its form, as an address, a page, a size or a colour the kit cannot read, is cut to at most 100 characters, every refusal is on one line, and the path of a file or a folder in a failure or in the words of a stopped run is named whole, with a line break in it written as `%0A`;"));
+  assert.ok(readme.includes("while the words that refuse one for its form, as an address the kit cannot read or a page of another site, name it by its first 100 characters, as they name any value they refuse."));
+});
+
 test("the bin, required as makersmcp's and MakersMCP-Api's tests require it for its readers of options, runs nothing and changes nothing of the process: no run, no output, and UV_THREADPOOL_SIZE as it was", () => {
   const script = `const b = require(${JSON.stringify(CLI)}); process.stdout.write(JSON.stringify({ keys: Object.keys(b), threads: process.env.UV_THREADPOOL_SIZE ?? null }));`;
   const { UV_THREADPOOL_SIZE, ...base } = env;
