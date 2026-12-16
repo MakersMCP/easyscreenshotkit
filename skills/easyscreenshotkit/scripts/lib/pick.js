@@ -11,6 +11,7 @@
 // posts and the like are left out with a reason, and so is anything the
 // site's robots.txt asks crawlers to stay out of.
 
+const path = require("path");
 const zlib = require("zlib");
 const { guardFor, getChecked, hostOf, hostFits, sharedAddresses, unescaped, noEnd, shownAddress } = require("./address");
 const { TURN, pacer, timeLeft } = require("./time");
@@ -533,6 +534,20 @@ function quotedWords(text) {
   return `"${String(text).replace(/[\\`"]/g, "\\$&")}"`;
 }
 
+// A folder or a file the kit names for a reader to take up, a summary's
+// folder or a run's parameters' path: a relative one after ./, as the
+// folder the run was started in has it, so a name such as -x or ~ reads as
+// no option and no home folder, and a whole one as it is.
+const fromHere = (at) => (path.isAbsolute(at) || /^\.\.?(?:[\\/]|$)/.test(at) ? at : `./${at}`);
+
+// Parameters a report gives a reader to run with, as the one JSON object
+// --params-once reads from a file the reader writes: on one line, as JSON
+// writes it with a space after each colon and comma, and through jsonText,
+// with a backquote written as its escape too, so a name keeps whatever it
+// holds, starts no line and closes no code span of Markdown, and a reader
+// copies it whole into the file (kit lessons 3.19 and 7.65).
+const paramsText = (object) => `{${Object.entries(object).map(([key, value]) => `${jsonText(key)}: ${jsonText(value)}`).join(", ")}}`.replace(/`/g, "\\u0060");
+
 // One line the kit prints with a value from outside in it, as an error or
 // the last words of a run that was stopped: each character that would act
 // on the terminal written as in an address (see printable()), the line feed
@@ -617,11 +632,15 @@ function anchorOf(url) {
 }
 
 // Why a link to a view of a single page app is not in the tour. The same,
-// without the words to give it with --page, for a view on another site than
+// without the words to give it as a page, for a view on another site than
 // the one given, as a site given at an alias whose pages all move on to
 // another site has its views there: --page refuses its address as not a
 // page of the site given, where an agent that read those words gave it.
-const ROUTE_LINK = "a #route, which the tour does not follow: give it with --page";
+// The words name no flag to type, as the link a site gave stands beside
+// them: until 0.2.0 they said "give it with --page", and a reader typed
+// the link after --page in a shell (the injection audit's
+// esk-report-next-commands).
+const ROUTE_LINK = "a #route, which the tour does not follow: give it as a page";
 const ROUTE_ELSEWHERE = "a #route, which the tour does not follow";
 
 function innerSegments(url) {
@@ -1433,6 +1452,8 @@ function indexNotes(refused = []) {
 
 module.exports = {
   lineOf,
+  fromHere,
+  paramsText,
   fold,
   wordsOf,
   KINDS,

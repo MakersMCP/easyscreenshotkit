@@ -483,7 +483,7 @@ test("the #route links a run lists for --page are ones its rule opens: one it re
   };
   const root = tempDir();
   const stand = reachAt({ "93.184.215.14:80": `127.0.0.1:${port}` });
-  const ROUTE = "a #route, which the tour does not follow: give it with --page";
+  const ROUTE = "a #route, which the tour does not follow: give it as a page";
   const PORT = "on port 8443, not 80 or 443, and not on the scheme, host and port given";
   try {
     const cases = [
@@ -491,13 +491,13 @@ test("the #route links a run lists for --page are ones its rule opens: one it re
         given: "http://public.example/",
         left: [["http://public.example:8443/garden/#/plants", PORT], ["http://public.example:8443/console/#/stock", PORT]],
         routes: ["http://public.example/garden/#/light", "http://public.example/garden/#/beds", "http://www.public.example/garden/#/deck"],
-        notes: [`Left out http://public.example:8443/garden/#/plants and http://public.example:8443/console/#/stock: ${PORT}.`, "Left out /garden/#/light, /garden/#/beds and http://www.public.example/garden/#/deck: #routes, which the tour does not follow: give one with --page."],
+        notes: [`Left out http://public.example:8443/garden/#/plants and http://public.example:8443/console/#/stock: ${PORT}.`, "Left out /garden/#/light, /garden/#/beds and http://www.public.example/garden/#/deck: #routes, which the tour does not follow: give one as a page."],
       },
       {
         given: `${origin}/`,
         left: [[`http://127.0.0.1:${otherPort}/console/#/orders`, "not on the public internet, and not on the host and port given"]],
         routes: [`${origin}/garden/#/light`],
-        notes: [`Left out http://127.0.0.1:${otherPort}/console/#/orders: not on the public internet, and not on the host and port given.`, "Left out /garden/#/light: a #route, which the tour does not follow: give it with --page."],
+        notes: [`Left out http://127.0.0.1:${otherPort}/console/#/orders: not on the public internet, and not on the host and port given.`, "Left out /garden/#/light: a #route, which the tour does not follow: give it as a page."],
       },
     ];
     for (const [i, { given, left, routes, notes }] of cases.entries()) {
@@ -555,7 +555,7 @@ test("the #route links a run lists for --page are ones its rule opens: one it re
 // main.example as not a page of alias.example; named against the address
 // given, they were named by their whole address. One at that site's www
 // name is named by its whole address, in a note of its own without the
-// words to give it with --page. A screenshots run lists such views by
+// words to give it as a page. A screenshots run lists such views by
 // their whole address, as it lists every page left out, and without those
 // words, where it said to give them with --page and an agent that gave one
 // so had the run refuse it; the path the demo's note names is taken. So
@@ -596,7 +596,7 @@ test("a demo's tour and a run of a site whose home page moves on to another site
     assert.equal(tour.home, "http://main.example/");
     assert.deepEqual(tour.routes.map((route) => [route.url, route.reason]), [["http://main.example/garden/#/light", ELSEWHERE], ["http://www.main.example/garden/#/water", ELSEWHERE]]);
     const notes = tourNotes(tour);
-    assert.ok(notes.includes("Left out /garden/#/light: a #route, which the tour does not follow: give it with --page."), notes.join("\n"));
+    assert.ok(notes.includes("Left out /garden/#/light: a #route, which the tour does not follow: give it as a page."), notes.join("\n"));
     assert.ok(notes.includes("Left out http://www.main.example/garden/#/water: a #route, which the tour does not follow."), notes.join("\n"));
     assert.ok(!notes.some((note) => note.includes("main.example/garden/#/light")), notes.join("\n"));
     await chrome.close();
@@ -695,8 +695,8 @@ test("an address with no scheme that a plain http server answers says to give ht
   const port = new URL(origin).port;
   const root = tempDir();
   try {
-    await assert.rejects(takeShots(`localhost:${port}`, { dir: path.join(root, "bare"), pages: 1, sizes: "desktop", timeLimit: 60_000 }), { message: `Could not open https://localhost:${port}/: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://, and http://localhost:${port}/ is the one to give if the site has no https.` });
-    await assert.rejects(takeShots(`localhost:${port}/docs/setup?v=2`, { dir: path.join(root, "deep"), pages: 1, sizes: "desktop", timeLimit: 60_000 }), { message: `Could not open https://localhost:${port}/docs/setup?v=2: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://, and http://localhost:${port}/docs/setup?v=2 is the one to give if the site has no https.` });
+    await assert.rejects(takeShots(`localhost:${port}`, { dir: path.join(root, "bare"), pages: 1, sizes: "desktop", timeLimit: 60_000 }), { message: `Could not open https://localhost:${port}/: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.` });
+    await assert.rejects(takeShots(`localhost:${port}/docs/setup?v=2`, { dir: path.join(root, "deep"), pages: 1, sizes: "desktop", timeLimit: 60_000 }), { message: `Could not open https://localhost:${port}/docs/setup?v=2: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.` });
     await assert.rejects(takeShots(`https://localhost:${port}`, { dir: path.join(root, "written"), pages: 1, sizes: "desktop", timeLimit: 60_000 }), { message: `Could not open https://localhost:${port}/: net::ERR_SSL_PROTOCOL_ERROR.` });
     const { manifest } = await takeShots(`http://localhost:${port}`, { dir: path.join(root, "http"), pages: 1, sizes: "desktop", timeLimit: 60_000 });
     assert.equal(manifest.pages[0].url, `http://localhost:${port}/`);

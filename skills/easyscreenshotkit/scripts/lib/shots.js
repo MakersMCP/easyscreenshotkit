@@ -142,13 +142,15 @@ function parseAddress(raw) {
 // parseAddress), and a server that answers it in plain http, as a site you
 // run on your machine often does, fails it in the browser's words alone,
 // net::ERR_SSL_PROTOCOL_ERROR, or in Node's, EPROTO, for what the kit reads
-// itself, which said nothing of giving http://. err with the address to
-// give then, when raw has no scheme and err is that failure of an address
-// on asked's host and port; else err as it is. The address to give is the
-// one asked with http:// in place of https://, its path, query and #route
-// kept: one that named the host and port alone sent a run asked for one
-// page of a local app, a demo of a #route or the check of a manifest to the
-// site's root.
+// itself, which said nothing of giving http://. err with the words to give
+// the address with http:// then, when raw has no scheme and err is that
+// failure of an address on asked's host and port; else err as it is. The
+// address to give is the same, its path, query and #route kept: words that
+// named the host and port alone sent a run asked for one page of a local
+// app, a demo of a #route or the check of a manifest to the site's root.
+// They name no address to type: until 0.2.0 they named the one to give,
+// the address given with http:// in front, which a reader typed in a shell
+// (the injection audit's esk-report-next-commands).
 function schemeHint(err, raw, asked) {
   if (!err || !err.message || /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(String(raw || ""))) return err;
   let url;
@@ -163,7 +165,7 @@ function schemeHint(err, raw, asked) {
   // --pwa-check names the address given whole where it could not read it.
   const at = [`Could not open ${shownAddress(`${url.origin}/`)}`, `Could not read ${url.origin}/`].some((words) => err.message.includes(words));
   if (url.protocol !== "https:" || !at || !/net::ERR_SSL_PROTOCOL_ERROR|: EPROTO\b/.test(err.message)) return err;
-  const said = `${err.message.replace(/\.$/, "")}. An address written without a scheme is read as https://, and http://${url.href.slice("https://".length)} is the one to give if the site has no https.`;
+  const said = `${err.message.replace(/\.$/, "")}. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.`;
   return Object.assign(new Error(said), { reason: err.reason, refused: err.refused });
 }
 
@@ -1763,19 +1765,24 @@ function writeMarkdown(manifest, run, { clean: tidied = true, hide = [] } = {}) 
   }
   if (manifest.candidates.length) {
     // The pages it could take are on the site the home page landed on. They
-    // come with the words to add one with --page only where that is the
-    // site given (see pick.js sitesOf()), as --page reads a page against
-    // the address given: of a site given at an alias whose pages all move
-    // on to another site, as an old domain to the main one, --page refuses
-    // their address as not a page of the site given, and their path reaches
-    // what the alias makes of it, which can be its home page. Listed under
-    // those words, such an address had an agent run again with it as --page,
-    // which the run refused at once. The words ask for the page's address, not
-    // its path: a path is read on the port of the address given, so a page of
+    // come with the words to add one as a page only where that is the site
+    // given (see pick.js sitesOf()), as --page reads a page against the
+    // address given: of a site given at an alias whose pages all move on to
+    // another site, as an old domain to the main one, --page refuses their
+    // address as not a page of the site given, and their path reaches what
+    // the alias makes of it, which can be its home page. Listed under those
+    // words, such an address had an agent run again with it as --page, which
+    // the run refused at once. The words ask for the page's address, not its
+    // path: a path is read on the port of the address given, so a page of
     // the site on another port, as 443 for a site given on 8443, was missed.
+    // They say where the address is, manifest.json's candidates, and name
+    // no flag to type it after: until 0.2.0 they said "Run again with
+    // `--page` and the page's address", above the addresses the site gave,
+    // which a reader typed in a shell (the injection audit's
+    // esk-report-next-commands).
     const given = sitesOf(manifest.url);
     const offered = manifest.candidates.every((candidate) => given.includes(siteOf(candidate.url)));
-    lines.push("## Other pages it could take", "", ...(offered ? ["Run again with `--page` and the page's address to add one.", ""] : []));
+    lines.push("## Other pages it could take", "", ...(offered ? ["To add one, run again with its address as a page, as `candidates` in manifest.json gives it.", ""] : []));
     for (const candidate of manifest.candidates.slice(0, 10)) lines.push(`- ${mdText(candidate.url)} (${candidate.kind}, ${candidate.why})`);
     lines.push("");
   }

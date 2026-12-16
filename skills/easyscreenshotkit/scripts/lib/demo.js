@@ -18,7 +18,7 @@ const fs = require("fs");
 const path = require("path");
 const { launch, browserProblem, busy, storedWords, CRASHED } = require("./chrome");
 const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, folderFor, LOSS } = require("./shots");
-const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, ROUTE_ELSEWHERE } = require("./pick");
+const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, fromHere, paramsText, ROUTE_ELSEWHERE } = require("./pick");
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
 const { pickPages, tourSteps } = require("./tour");
@@ -198,6 +198,10 @@ own, or that sends its requests or WebRTC's UDP past the demo's proxy, or
 on Linux runs without the demo's switches or with its own after them. The
 demo drives the browser over a pipe, so the browser opens no port; the
 demo's one port is that proxy's, on 127.0.0.1.`;
+
+// The demo's options where none is given, which build() in options.js
+// starts a demo's from (makersmcp's facts test reads its fps here).
+const DEFAULTS = { pages: 4, extra: [], hide: [], zoom: 1.5, frame: true, background: "", fps: 30, theme: "light", lang: "", reducedMotion: false, clean: true, gif: true, json: false, timeout: 900 };
 
 // The demo's options a command line after the word demo gives, read as the
 // command line and the parameters are (see options.js), for the kit's tests
@@ -559,7 +563,7 @@ function routesNote(routes, { home = "" } = {}) {
   return notes
     .filter((note) => note.count)
     .map(({ names, count, offered }) => {
-      const give = offered ? `: give ${count === 1 ? "it" : "one"} with --page` : "";
+      const give = offered ? `: give ${count === 1 ? "it" : "one"} as a page` : "";
       if (!names.length) return `Left out ${count === 1 ? "a #route" : `${count} #routes`} longer than ${ADDRESS_SHOWN} characters, which the tour does not follow${give}.`;
       const what = count === 1 ? "a #route, which the tour does not follow" : "#routes, which the tour does not follow";
       return `Left out ${listOf(names, count)}: ${what}${give}.`;
@@ -850,7 +854,7 @@ async function makeDemo(rawUrl, options = {}) {
     };
     run.write("steps.json", jsonText(manifest, 2) + "\n");
     if (tour) {
-      const header = [`The tour easyscreenshotkit ${version} took of ${new URL(asked).hostname.replace(/^www\./, "")}.`, "Edit it and record again: easyscreenshotkit demo --steps demo.yaml"];
+      const header = [`The tour easyscreenshotkit ${version} took of ${new URL(asked).hostname.replace(/^www\./, "")}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${paramsText(againWith(target))}.`];
       run.write(TOUR_FILE, toYaml({ url: asked, steps: records.map((record) => asWritten(record.step)) }, header));
     }
   } catch (err) {
@@ -867,6 +871,16 @@ async function makeDemo(rawUrl, options = {}) {
   return { dir: target, manifest, tour: Boolean(tour) };
 }
 
+// The parameters that record a tour's demo.yaml in `dir` again, into the
+// same folder, by their paths from the folder the demo was started in
+// (see fromHere() in pick.js), as --params-once reads them from a file the
+// reader writes: until 0.2.0 demo.yaml and the summary said to record again
+// with --steps, beside the folder's name, which a reader typed in a shell.
+const againWith = (dir) => {
+  const out = fromHere(dir);
+  return { command: "demo", steps: `${out.replace(/[\\/]+$/, "")}${path.sep}${TOUR_FILE}`, out };
+};
+
 // The files a run saved, and what it did. tour: whether it was a tour,
 // which writes demo.yaml; a run from a steps file leaves an earlier tour's
 // demo.yaml in the folder as it was, and it is not this run's.
@@ -879,12 +893,12 @@ function summary({ dir, manifest, tour = false }) {
       return "";
     }
   };
-  const lines = [`Recorded a ${Math.round(manifest.video.duration)} s demo of ${new URL(manifest.url).hostname.replace(/^www\./, "")} in ${dir}`, ""];
+  const lines = [`Recorded a ${Math.round(manifest.video.duration)} s demo of ${new URL(manifest.url).hostname.replace(/^www\./, "")} in ${fromHere(dir)}`, ""];
   lines.push(`  demo.mp4    ${manifest.video.width}x${manifest.video.height}, ${manifest.video.fps} fps, ${size("demo.mp4")}`);
   if (manifest.gif) lines.push(`  demo.gif    ${manifest.gif.width}x${manifest.gif.height}, ${manifest.gif.fps} fps, ${mb(manifest.gif.bytes)}`);
   lines.push(`  poster.png  ${manifest.poster.width}x${manifest.poster.height}`);
   lines.push(`  steps.json  ${manifest.steps.length} steps with their start and end, in seconds and frames`);
-  if (tour) lines.push("  demo.yaml   the tour as steps: edit it and record again with --steps");
+  if (tour) lines.push(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText(againWith(dir))}`);
   lines.push("");
   for (const step of manifest.steps) lines.push(`  ${clock(step.start).padStart(5)}  ${step.label}`);
   for (const note of manifest.notes) lines.push("", `  Note: ${note}`);
@@ -892,4 +906,4 @@ function summary({ dir, manifest, tour = false }) {
   return lines.map(oneLine).join("\n");
 }
 
-module.exports = { makeDemo, parseDemo, ledNote, prepareDemoDir, openDemo, routesNote, tourNotes, barredNote, refusalNotes, what, frameAt, stepEntries, pageEntries, summary, USAGE };
+module.exports = { makeDemo, parseDemo, againWith, DEFAULTS, ledNote, prepareDemoDir, openDemo, routesNote, tourNotes, barredNote, refusalNotes, what, frameAt, stepEntries, pageEntries, summary, USAGE };

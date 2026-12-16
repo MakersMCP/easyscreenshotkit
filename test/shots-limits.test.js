@@ -1614,7 +1614,7 @@ test("an address with no scheme on a host as long as the words name says to give
   const asked = `https://${raw}`;
   for (const words of [`Could not open ${asked.slice(0, 200)}: net::ERR_SSL_PROTOCOL_ERROR.`, `Could not read ${asked}: EPROTO.`]) {
     const got = schemeHint(new Error(words), raw, asked);
-    assert.equal(got.message, `${words.replace(/\.$/, "")}. An address written without a scheme is read as https://, and http://${raw} is the one to give if the site has no https.`, words.slice(0, 20));
+    assert.equal(got.message, `${words.replace(/\.$/, "")}. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.`, words.slice(0, 20));
   }
   // Another host whose first 200 characters differ is not the one asked.
   const other = `https://${"z".repeat(60)}${host.slice(60)}:3000/docs`;

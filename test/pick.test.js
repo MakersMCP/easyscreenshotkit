@@ -386,9 +386,9 @@ test("ranking: a link to a #route offers its page to the tour; routeLinks lists 
   assert.deepEqual(
     (await pick.routeLinks(links, { home: HOME, keys: ["acme.com/app#/today"] })).map((s) => [s.url, s.reason]),
     [
-      ["https://acme.com/#/plants", "a #route, which the tour does not follow: give it with --page"],
-      ["https://acme.com/app/#/light", "a #route, which the tour does not follow: give it with --page"],
-      ["https://acme.com/docs/#/install", "a #route, which the tour does not follow: give it with --page"],
+      ["https://acme.com/#/plants", "a #route, which the tour does not follow: give it as a page"],
+      ["https://acme.com/app/#/light", "a #route, which the tour does not follow: give it as a page"],
+      ["https://acme.com/docs/#/install", "a #route, which the tour does not follow: give it as a page"],
     ],
   );
   // The route the home page opened on is the home page.
@@ -401,13 +401,13 @@ test("ranking: a link to a #route offers its page to the tour; routeLinks lists 
   assert.deepEqual(docs.candidates.map((c) => new URL(c.url).pathname), ["/docs/"]);
 });
 
-// A #route link is listed with the words to give it with --page only on the
+// A #route link is listed with the words to give it as a page only on the
 // site given, which --page takes, its www name too: of a site given at an
 // alias whose pages all move on to another site, the views of that site are
 // listed without them, as --page refuses their address as not a page of the
 // site given, where an agent that read those words gave it.
 test("routeLinks says to give a #route link with --page only on the site given", async () => {
-  const ROUTE = "a #route, which the tour does not follow: give it with --page";
+  const ROUTE = "a #route, which the tour does not follow: give it as a page";
   const ELSEWHERE = "a #route, which the tour does not follow";
   const links = [{ href: "/garden/#/light" }, { href: "https://www.main.example/garden/#/water" }];
   const listed = async (given) => (await pick.routeLinks(links, { home: "https://main.example/", given })).map((s) => [s.url, s.reason]);
@@ -440,9 +440,9 @@ test("routeLinks says to give a #route link with --page only on the site given",
 // links to one view, the one it opens, the one at the home page's host
 // where it opens two, and where it opens none, the first, with the reason
 // the rule gives. A view on another port of the site's host was listed
-// with the words to give it with --page, and given so, the run refused it.
+// with the words to give it as a page, and given so, the run refused it.
 test("routeLinks lists a #route link the run's rule refuses with the rule's reason, and of the links to one view the one it opens", async () => {
-  const ROUTE = "a #route, which the tour does not follow: give it with --page";
+  const ROUTE = "a #route, which the tour does not follow: give it as a page";
   const PORT = "on port 8443, not 80 or 443, and not on the scheme, host and port given";
   const judged = [];
   const refuses = async (url) => {
@@ -501,7 +501,7 @@ test("routeLinks takes time in step with the links it reads, however many of the
   // The counts first: told apart from the two expected, a list of 100,000
   // took the assertion's diff more memory than the machine had.
   assert.equal(routes.length, 1);
-  assert.deepEqual(routes, [{ url: "https://acme.com/app?k=1#/orders", reason: "a #route, which the tour does not follow: give it with --page" }]);
+  assert.deepEqual(routes, [{ url: "https://acme.com/app?k=1#/orders", reason: "a #route, which the tour does not follow: give it as a page" }]);
   assert.equal(judged.length, 2, `the rule was asked ${judged.length} times`);
   assert.deepEqual(judged, ["https://acme.com:8443/app?k=0#/orders", "https://acme.com/app?k=1#/orders"]);
   assert.ok(ms < 10_000, `routeLinks took ${ms} ms of the main thread for 100,000 links`);

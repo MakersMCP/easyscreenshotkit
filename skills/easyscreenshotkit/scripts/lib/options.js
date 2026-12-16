@@ -212,8 +212,10 @@ function build(r) {
     if (!ONLY.screenshots.has(name)) throw new Error(r.from === "params" ? `${given} is an option of the demo, which "command": "demo" asks for, not of the screenshots` : `${given} is an option of easyscreenshotkit demo, not of the screenshots; see easyscreenshotkit demo --help`);
   }
 
+  // The demo's defaults are demo.js's, required here once both are loaded,
+  // as demo.js reads its options through this file.
   const options = demo
-    ? { pages: 4, extra: [], hide: [], zoom: 1.5, frame: true, background: "", fps: 30, theme: "light", lang: "", reducedMotion: false, clean: true, gif: true, json: false, timeout: 900 }
+    ? { ...require("./demo").DEFAULTS, extra: [], hide: [] }
     : { pages: 5, extra: [], hide: [], sizes: "desktop,mobile,full", theme: "light", lang: "", reducedMotion: false, clean: true, pwa: false, pwaCheck: "", json: false, timeout: 300 };
   options.command = command;
   if (r.help) options.help = true;

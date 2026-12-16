@@ -767,7 +767,20 @@ test("the summary lists demo.yaml after a tour, which wrote it, not after a step
     fs.writeFileSync(path.join(dir, "demo.mp4"), "video");
     const manifest = { url: "https://acme.com/", video: { width: 1920, height: 1080, fps: 30, duration: 4 }, gif: null, poster: { width: 1920, height: 1080 }, steps: [{ start: 0, label: "Open acme.com" }], notes: [] };
     assert.doesNotMatch(summary({ dir, manifest, tour: false }), /demo\.yaml/);
-    assert.match(summary({ dir, manifest, tour: true }), /\n {2}demo\.yaml {3}the tour as steps: edit it and record again with --steps\n/);
+    // The run again the summary gives is the parameters, the folder and
+    // demo.yaml in it by their paths from the folder the demo was started
+    // in, a relative one after ./, where it said to record again with
+    // --steps beside the folder's name, which a reader typed in a shell.
+    const again = (out, steps) => `  demo.yaml   the tour as steps: edit it, and record again with the parameters {"command": "demo", "steps": ${steps}, "out": ${out}}`;
+    assert.ok(summary({ dir, manifest, tour: true }).split("\n").includes(again(JSON.stringify(dir), JSON.stringify(path.join(dir, "demo.yaml")))), summary({ dir, manifest, tour: true }));
+    const lines = (folder) => summary({ dir: folder, manifest, tour: true }).split("\n");
+    assert.ok(lines("demo/acme").includes(again('"./demo/acme"', '"./demo/acme/demo.yaml"')));
+    assert.ok(lines("-x").includes(again('"./-x"', '"./-x/demo.yaml"')));
+    assert.equal(lines("-x")[0], "Recorded a 4 s demo of acme.com in ./-x");
+    // A folder's name with a quote, a backquote and a line break in it is
+    // written as JSON writes it, the backquote as its escape, on its line.
+    const odd = lines('a"b`c\nd');
+    assert.ok(odd.includes(again('"./a\\"b\\u0060c\\nd"', '"./a\\"b\\u0060c\\nd/demo.yaml"')), odd.join("\n"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1445,16 +1458,16 @@ test("a tour lists the #route links of the home page and the address given, and 
       tour.routes.map((r) => decodeURI(r.url.slice(origin.length))),
       ["/app/#/plant/Fern", "/app/#/today", "/app/#/plants", "/app/#/light", "/app/#/растения", "/app/#/report", "/app/#/x"],
     );
-    assert.deepEqual(routesNote(tour.routes), ["Left out /app/#/plant/Fern, /app/#/today, /app/#/plants, /app/#/light, /app/#/растения, /app/#/report and /app/#/x: #routes, which the tour does not follow: give one with --page."]);
+    assert.deepEqual(routesNote(tour.routes), ["Left out /app/#/plant/Fern, /app/#/today, /app/#/plants, /app/#/light, /app/#/растения, /app/#/report and /app/#/x: #routes, which the tour does not follow: give one as a page."]);
   } finally {
     await chrome.close();
     server.close();
   }
-  const route = (view) => ({ url: `https://acme.com/app/#/${view}`, reason: "a #route, which the tour does not follow: give it with --page" });
-  assert.deepEqual(routesNote([route("plants")]), ["Left out /app/#/plants: a #route, which the tour does not follow: give it with --page."]);
+  const route = (view) => ({ url: `https://acme.com/app/#/${view}`, reason: "a #route, which the tour does not follow: give it as a page" });
+  assert.deepEqual(routesNote([route("plants")]), ["Left out /app/#/plants: a #route, which the tour does not follow: give it as a page."]);
   assert.deepEqual(
     routesNote(Array.from({ length: 15 }, (_, i) => route(`item/${i + 1}`))),
-    [`Left out ${Array.from({ length: 12 }, (_, i) => `/app/#/item/${i + 1}`).join(", ")} and 3 more: #routes, which the tour does not follow: give one with --page.`],
+    [`Left out ${Array.from({ length: 12 }, (_, i) => `/app/#/item/${i + 1}`).join(", ")} and 3 more: #routes, which the tour does not follow: give one as a page.`],
   );
   assert.deepEqual(routesNote([]), []);
 });
@@ -1469,9 +1482,9 @@ test("a tour lists the #route links of the home page and the address given, and 
 // program. The #route links the run's rule refuses are in a note for each
 // reason.
 test("a demo's notes name a #route the tour does not follow by its path at its home page's host and port and by its whole address elsewhere, and those the run refuses in a note for each reason", () => {
-  const ROUTE = "a #route, which the tour does not follow: give it with --page";
+  const ROUTE = "a #route, which the tour does not follow: give it as a page";
   const routes = ["http://acme.com:8080/app/#/plants", "https://acme.com:8080/app/#/light", "https://acme.com/app/#/beds", "http://www.acme.com:8080/app/#/%D1%80%D0%B0%D1%81%D1%82%D0%B5%D0%BD%D0%B8%D1%8F"].map((url) => ({ url, reason: ROUTE }));
-  const after = ": #routes, which the tour does not follow: give one with --page.";
+  const after = ": #routes, which the tour does not follow: give one as a page.";
   assert.deepEqual(routesNote(routes, { home: "http://acme.com:8080/" }), [`Left out /app/#/plants, https://acme.com:8080/app/#/light, https://acme.com/app/#/beds and http://www.acme.com:8080/app/#/растения${after}`]);
   // Where the home page went on to https on that port, a path given with
   // --page goes there too.
@@ -1481,17 +1494,17 @@ test("a demo's notes name a #route the tour does not follow by its path at its h
   // and port is named by its path, which --page reaches through that move,
   // and one at that site's www name by its whole address, which --page
   // refuses as not a page of the site given, in a note of its own without
-  // the words to give one with --page.
+  // the words to give one as a page.
   const ELSEWHERE = "a #route, which the tour does not follow";
   const moved = ["https://main.example/garden/#/light", "https://www.main.example/garden/#/water", "https://www.main.example/garden/#/soil"].map((url) => ({ url, reason: ELSEWHERE }));
   assert.deepEqual(routesNote(moved, { home: "https://main.example/" }), [
-    "Left out /garden/#/light: a #route, which the tour does not follow: give it with --page.",
+    "Left out /garden/#/light: a #route, which the tour does not follow: give it as a page.",
     "Left out https://www.main.example/garden/#/water and https://www.main.example/garden/#/soil: #routes, which the tour does not follow.",
   ]);
   assert.deepEqual(routesNote(moved.slice(1, 2), { home: "https://main.example/" }), ["Left out https://www.main.example/garden/#/water: a #route, which the tour does not follow."]);
   // One with a user name and a password before its host is on the home
   // page's scheme, host and port all the same, and named by its path.
-  assert.deepEqual(routesNote([{ url: "https://ada:x@main.example/garden/#/moss", reason: ELSEWHERE }], { home: "https://main.example/" }), ["Left out /garden/#/moss: a #route, which the tour does not follow: give it with --page."]);
+  assert.deepEqual(routesNote([{ url: "https://ada:x@main.example/garden/#/moss", reason: ELSEWHERE }], { home: "https://main.example/" }), ["Left out /garden/#/moss: a #route, which the tour does not follow: give it as a page."]);
   // A tour's notes: the pages left out, what else it noted, the #route
   // links the run refuses, in a note for each reason, the first 12 of them
   // and how many more, then the #route links to give with --page, named
@@ -1549,13 +1562,13 @@ test("a tour's notes take time in step with the #route links the run refuses, ho
 // it. Judged by the addresses parsed (see helpers.js mostParsed()): 600,000
 // and more for these links, as it was.
 test("a tour's notes on the #route links it does not follow parse a few addresses, however many links there are", async () => {
-  const ROUTE = "a #route, which the tour does not follow: give it with --page";
+  const ROUTE = "a #route, which the tour does not follow: give it as a page";
   const ELSEWHERE = "a #route, which the tour does not follow";
   const views = (at, reason) => Array.from({ length: 200_000 }, (_, i) => ({ url: `${at}app/#/item/${i}`, reason }));
   const first = (at) => Array.from({ length: 12 }, (_, i) => `${at}/app/#/item/${i}`).join(", ");
   const cases = [
-    ["http://127.0.0.1:4000/", views("http://127.0.0.1:4000/", ROUTE), `Left out ${first("")} and 199988 more: #routes, which the tour does not follow: give one with --page.`],
-    ["https://main.example/", views("https://main.example/", ELSEWHERE), `Left out ${first("")} and 199988 more: #routes, which the tour does not follow: give one with --page.`],
+    ["http://127.0.0.1:4000/", views("http://127.0.0.1:4000/", ROUTE), `Left out ${first("")} and 199988 more: #routes, which the tour does not follow: give one as a page.`],
+    ["https://main.example/", views("https://main.example/", ELSEWHERE), `Left out ${first("")} and 199988 more: #routes, which the tour does not follow: give one as a page.`],
     ["https://main.example/", views("https://www.main.example/", ELSEWHERE), `Left out ${first("https://www.main.example")} and 199988 more: #routes, which the tour does not follow.`],
   ];
   for (const [home, routes, note] of cases) {
@@ -1611,10 +1624,10 @@ test("a tour's notes name long addresses by their first 200 characters, and offe
   assert.deepEqual(tourNotes(tour), [
     `Left out ${skipped.slice(0, 200)}: redirected to a sign-in page.`,
     `Left out ${refusedUrl.slice(0, 200)}: ${PORT}.`,
-    "Left out /app/#/light and 1 more: #routes, which the tour does not follow: give one with --page.",
+    "Left out /app/#/light and 1 more: #routes, which the tour does not follow: give one as a page.",
     `Left out ${elsewhere.slice(0, 200)}: a #route, which the tour does not follow.`,
   ]);
-  assert.deepEqual(routesNote([{ url: offered, reason: ROUTE_LINK }], { home }), ["Left out a #route longer than 200 characters, which the tour does not follow: give it with --page."]);
+  assert.deepEqual(routesNote([{ url: offered, reason: ROUTE_LINK }], { home }), ["Left out a #route longer than 200 characters, which the tour does not follow: give it as a page."]);
   const sitemap = long("https://acme.com/sitemaps/");
   const inner = long("https://cdn.example/sitemap-");
   const said = indexNotes([

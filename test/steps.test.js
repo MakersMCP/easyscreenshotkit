@@ -11,6 +11,8 @@ const test = require("node:test");
 const { parseYaml } = require("../skills/easyscreenshotkit/scripts/lib/yaml");
 const { normalizeSteps, readSteps, loadSteps, toYaml, keyOf, targetOf } = require("../skills/easyscreenshotkit/scripts/lib/steps");
 const version = require("../skills/easyscreenshotkit/scripts/lib/version");
+const { paramsText } = require("../skills/easyscreenshotkit/scripts/lib/pick");
+const { againWith } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 
 test("YAML: mappings, lists, inline collections, quotes, numbers and comments", () => {
   const doc = parseYaml(`# a demo
@@ -391,7 +393,8 @@ test("a steps file's visit whose host is longer than any name DNS can resolve is
 // The demo.yaml a tour writes visits the address given whole, as new URL()
 // writes it (see tourSteps() in tour.js), so a label past ASCII is in its
 // xn-- form, and its first lines and the demo's summary say to edit it and
-// record again with --steps. For a tour of a name under localhost with a
+// record again with the parameters that name it as the steps (see
+// againWith() in demo.js). For a tour of a name under localhost with a
 // label longer than 63, which the kit opens without asking DNS, the file
 // reads back as it was written, by the reader a demo uses and by
 // readSteps(), with the name in ASCII alone, with a label of 70 letters
@@ -420,7 +423,7 @@ test("the demo.yaml of a tour of a name under localhost with a label longer than
         ],
       };
       const yaml = path.join(dir, "demo.yaml");
-      fs.writeFileSync(yaml, toYaml(tour, [`The tour easyscreenshotkit ${version} took of ${host}.`, "Edit it and record again: easyscreenshotkit demo --steps demo.yaml"]));
+      fs.writeFileSync(yaml, toYaml(tour, [`The tour easyscreenshotkit ${version} took of ${host}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${paramsText(againWith(dir))}.`]));
       assert.ok(fs.readFileSync(yaml, "utf8").includes(`\nurl: "${asked}"\nsteps:\n  - visit: "${asked}"\n`), asked);
       assert.deepEqual(await loadSteps(yaml), tour, asked);
       assert.deepEqual(readSteps(yaml), tour, asked);

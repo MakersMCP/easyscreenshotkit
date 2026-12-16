@@ -182,7 +182,7 @@ const HOME_LOST = [
 
 test("a run starts at the address given when the home page cannot be taken, and says what it answered", { skip: noBrowser, timeout: 280_000 }, async () => {
   const root = tempDir();
-  const ROUTE = "a #route, which the tour does not follow: give it with --page";
+  const ROUTE = "a #route, which the tour does not follow: give it as a page";
   try {
     for (const [i, [reason, home]] of HOME_LOST.entries()) {
       const { server, origin } = await appFixture({ delay: 300, home });
@@ -930,7 +930,7 @@ test("an app at the site's root: the home page is home whatever route it opens o
     // not among them.
     assert.deepEqual(
       manifest.skipped.map((s) => [s.url, s.reason]),
-      ["today", "light", "settings"].map((view) => [`${origin}/#/${view}`, "a #route, which the tour does not follow: give it with --page"]),
+      ["today", "light", "settings"].map((view) => [`${origin}/#/${view}`, "a #route, which the tour does not follow: give it as a page"]),
     );
   } finally {
     server.close();
@@ -950,12 +950,12 @@ test("the #route links of the address given are listed with the pages left out, 
         ["app", `${origin}/app/`],
       ],
     );
-    const ROUTE = "a #route, which the tour does not follow: give it with --page";
+    const ROUTE = "a #route, which the tour does not follow: give it as a page";
     assert.deepEqual(
       manifest.skipped.map((s) => [s.url.slice(origin.length), s.reason]),
       ["/#/today", "/#/plants", "/#/light", "/#/settings", "/app/#/today", "/app/#/plants", "/app/#/light", "/app/#/settings"].map((view) => [view, ROUTE]),
     );
-    assert.match(fs.readFileSync(path.join(dir, "SCREENSHOTS.md"), "utf8"), /- http:\/\/127\.0\.0\.1:\d+\/app\/#\/plants: a #route, which the tour does not follow: give it with --page/);
+    assert.match(fs.readFileSync(path.join(dir, "SCREENSHOTS.md"), "utf8"), /- http:\/\/127\.0\.0\.1:\d+\/app\/#\/plants: a #route, which the tour does not follow: give it as a page/);
   } finally {
     server.close();
     fs.rmSync(path.dirname(dir), { recursive: true, force: true });
@@ -972,7 +972,7 @@ test("the #routes a site's sitemap lists are listed with the pages left out too"
   try {
     const { manifest } = await takeShots(`${origin}/app/`, { dir, pages: 2, sizes: "desktop", timeLimit: 100_000 });
     assert.deepEqual(manifest.pages.map((p) => p.url.slice(origin.length)), ["/#/dashboard", "/app/"]);
-    const ROUTE = "a #route, which the tour does not follow: give it with --page";
+    const ROUTE = "a #route, which the tour does not follow: give it as a page";
     assert.deepEqual(
       manifest.skipped.map((s) => [s.url.slice(origin.length), s.reason]),
       ["/#/today", "/#/plants", "/#/light", "/#/settings", "/app/#/today", "/app/#/plants", "/app/#/light", "/app/#/settings", "/app/#/x", "/app/#!/inbox"].map((view) => [view, ROUTE]),

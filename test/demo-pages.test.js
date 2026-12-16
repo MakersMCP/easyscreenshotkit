@@ -153,7 +153,7 @@ test("a tour leaves out a --page that cannot be opened, and goes on, and fails w
 
 // A --page the tour could not take is named once, with why: a #route link
 // to it, here in the sitemap, is not listed again with the #route links the
-// tour does not follow, whose note says to give one with --page, as it was
+// tour does not follow, whose note says to give one as a page, as it was
 // given. One nobody asked for still is.
 test("a tour does not list a --page it could not take with the #route links to give with --page", { skip: (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || noTemp, timeout: 120_000 }, async () => {
   const { server, origin } = await fixture({ sitemap: ["/", "/missing/#/gone", "/app/#/x"] });

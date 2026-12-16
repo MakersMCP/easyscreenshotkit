@@ -3,7 +3,7 @@
 
 const fs = require("fs");
 const { takeShots, normalizeUrl, schemeHint, parseSizes, pagesAsked } = require("./lib/shots");
-const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, homeOf } = require("./lib/pick");
+const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, homeOf, fromHere } = require("./lib/pick");
 const { stopOnSignals, endWith } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
@@ -250,7 +250,11 @@ function pwaLines(pwa) {
   return lines;
 }
 
-function summary({ dir, manifest }) {
+// The folder is named from the folder the run was started in, a relative
+// one after ./, so a folder named like an option reads as none, where the
+// summary named it as it was given (see fromHere() in pick.js).
+function summary({ dir: made, manifest }) {
+  const dir = fromHere(made);
   const lines = [`Saved ${manifest.pages.length === 1 ? "1 page" : `${manifest.pages.length} pages`} of ${new URL(manifest.url).hostname.replace(/^www\./, "")} to ${dir}`, ""];
   const width = Math.max(...manifest.pages.map((page) => page.slug.length));
   for (const page of manifest.pages) {

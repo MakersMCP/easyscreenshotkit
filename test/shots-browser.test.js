@@ -184,8 +184,8 @@ test("a short --timeout takes the pages asked for, in each size", { skip: noBrow
 
 // A --page a short run has no time for is named in its notes, and only
 // there: when a page it took links to it by #route, it was listed with the
-// #route links the tour does not follow too, with the words to give it with
-// --page, as it was given. Here a --page that never answers takes the run's
+// #route links the tour does not follow too, with the words to give it as
+// a page, as it was given. Here a --page that never answers takes the run's
 // time, and the home page links to the view asked for after it.
 test("a --page left out for want of time is not listed as a #route link to give with --page", { skip: noBrowser, timeout: 150_000 }, async () => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
@@ -205,7 +205,7 @@ test("a --page left out for want of time is not listed as a #route link to give 
     assert.ok(manifest.notes.includes(`${light} was asked for but not taken: time ran out; give more with --timeout.`), manifest.notes.join("\n"));
     assert.deepEqual(manifest.skipped.filter((skip) => skip.url === light || skip.url === `${origin}/slow`), []);
     // A #route link to a view nobody asked for is still listed.
-    assert.ok(manifest.skipped.some((skip) => skip.url === `${origin}/app/#/plants` && /give it with --page/.test(skip.reason)), JSON.stringify(manifest.skipped));
+    assert.ok(manifest.skipped.some((skip) => skip.url === `${origin}/app/#/plants` && /give it as a page/.test(skip.reason)), JSON.stringify(manifest.skipped));
   } finally {
     for (const res of held) res.destroy();
     server.close();

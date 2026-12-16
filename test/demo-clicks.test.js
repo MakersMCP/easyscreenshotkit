@@ -921,8 +921,8 @@ test("a demo of an address with no scheme that a plain http server answers says 
   const port = new URL(origin).port;
   const root = tempDir();
   try {
-    await assert.rejects(makeDemo(`localhost:${port}`, { dir: path.join(root, "demo"), pages: 1, gif: false, timeLimit: 100_000 }), { message: `Could not open https://localhost:${port}/: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://, and http://localhost:${port}/ is the one to give if the site has no https.` });
-    await assert.rejects(makeDemo(`localhost:${port}/app/#/plans`, { dir: path.join(root, "route"), pages: 1, gif: false, timeLimit: 100_000 }), { message: `Could not open https://localhost:${port}/app/#/plans: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://, and http://localhost:${port}/app/#/plans is the one to give if the site has no https.` });
+    await assert.rejects(makeDemo(`localhost:${port}`, { dir: path.join(root, "demo"), pages: 1, gif: false, timeLimit: 100_000 }), { message: `Could not open https://localhost:${port}/: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.` });
+    await assert.rejects(makeDemo(`localhost:${port}/app/#/plans`, { dir: path.join(root, "route"), pages: 1, gif: false, timeLimit: 100_000 }), { message: `Could not open https://localhost:${port}/app/#/plans: net::ERR_SSL_PROTOCOL_ERROR. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.` });
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

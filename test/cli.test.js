@@ -528,9 +528,9 @@ test("--pwa-check of an address with no scheme that a plain http server answers 
   });
   try {
     const bare = await run(`localhost:${port}`);
-    assert.deepEqual([bare.status, bare.stderr], [1, `easyscreenshotkit: Could not read https://localhost:${port}/: EPROTO. An address written without a scheme is read as https://, and http://localhost:${port}/ is the one to give if the site has no https.\n`]);
+    assert.deepEqual([bare.status, bare.stderr], [1, `easyscreenshotkit: Could not read https://localhost:${port}/: EPROTO. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.\n`]);
     const deep = await run(`localhost:${port}/static/app.webmanifest?v=3`);
-    assert.deepEqual([deep.status, deep.stderr], [1, `easyscreenshotkit: Could not read https://localhost:${port}/static/app.webmanifest?v=3: EPROTO. An address written without a scheme is read as https://, and http://localhost:${port}/static/app.webmanifest?v=3 is the one to give if the site has no https.\n`]);
+    assert.deepEqual([deep.status, deep.stderr], [1, `easyscreenshotkit: Could not read https://localhost:${port}/static/app.webmanifest?v=3: EPROTO. An address written without a scheme is read as https://: if the site has no https, give the same address with http:// in front.\n`]);
     const written = await run(`https://localhost:${port}`);
     assert.deepEqual([written.status, written.stderr], [1, `easyscreenshotkit: Could not read https://localhost:${port}/: EPROTO.\n`]);
   } finally {
@@ -871,8 +871,8 @@ test("the summary and the sheet show a view's #route with its path", () => {
     pwa: null,
     skipped: [
       { url: "https://acme.com/start", reason: "redirected to a sign-in page" },
-      { url: "https://acme.com/app/#/light", reason: "a #route, which the tour does not follow: give it with --page" },
-      { url: "https://acme.com/app/#/settings", reason: "a #route, which the tour does not follow: give it with --page" },
+      { url: "https://acme.com/app/#/light", reason: "a #route, which the tour does not follow: give it as a page" },
+      { url: "https://acme.com/app/#/settings", reason: "a #route, which the tour does not follow: give it as a page" },
     ],
     notes: [],
   };
@@ -883,7 +883,7 @@ test("the summary and the sheet show a view's #route with its path", () => {
   assert.match(text, /02 uygulama-calisma-sehir-izmir {2}\/uygulama çalışma\/#\/şehir\/İzmir {2}\(asked for with --page\)/);
   assert.match(sheetHtml(manifest, "shots"), /<span>\/uygulama çalışma\/#\/şehir\/İzmir<\/span>/);
   // The pages left out with the same reason come together.
-  assert.match(text, /Skipped \/start \(redirected to a sign-in page\); \/app\/#\/light, \/app\/#\/settings \(a #route, which the tour does not follow: give it with --page\)\n/);
+  assert.match(text, /Skipped \/start \(redirected to a sign-in page\); \/app\/#\/light, \/app\/#\/settings \(a #route, which the tour does not follow: give it as a page\)\n/);
   assert.match(sheetHtml(manifest, "shots"), /<span>\/app\/#\/plants<\/span>/);
   // A page on another host or port is named by its whole address, as a page
   // of another port of this machine read as a page of the site given.
@@ -1030,7 +1030,7 @@ test("a capture left out or cut short has one note: its sizes, how far it got an
 // once.
 test("SCREENSHOTS.md has the words to add a page it could take with --page only where --page takes its address", () => {
   const { homeOf } = require("../skills/easyscreenshotkit/scripts/lib/pick");
-  const OFFER = "Run again with `--page` and the page's address to add one.";
+  const OFFER = "To add one, run again with its address as a page, as `candidates` in manifest.json gives it.";
   const cases = [
     ["https://acme.com/", ["https://acme.com/features", "https://www.acme.com/pricing"], true],
     ["http://localhost:4000/", ["http://127.0.0.1:4000/features"], true],
@@ -1082,7 +1082,7 @@ test("a path, a #route or a page's words that would act on the terminal are prin
     pages: [{ n: 1, slug: "evil", url: "https://acme.com/evil/", why: 'menu link "\u001b]0;owned\u0007\u202eevil"', shots: [shot] }],
     sheet: null,
     pwa: null,
-    skipped: [{ url: evil, reason: "a #route, which the tour does not follow: give it with --page" }],
+    skipped: [{ url: evil, reason: "a #route, which the tour does not follow: give it as a page" }],
     notes: [],
   };
   const text = printable(summary({ dir: "shots", manifest }));
@@ -1142,7 +1142,7 @@ test("the notes on what a page tried to open: its own first, then its windows, t
 });
 
 test("the pages left out: those opened first, then the #route links, then the other links, 40 at most, with every one past them counted", async () => {
-  const ROUTE = "a #route, which the tour does not follow: give it with --page";
+  const ROUTE = "a #route, which the tour does not follow: give it as a page";
   const rejected = [{ url: "https://acme.com/start", reason: "redirected to a sign-in page" }, { url: "https://acme.com/app/#/private", reason: "the page answered 404" }];
   const routes = ["today", "plants", "private"].map((view) => ({ url: `https://acme.com/app/#/${view}`, reason: ROUTE }));
   const posts = Array.from({ length: 45 }, (_, i) => ({ url: `https://acme.com/blog/2025/post-number-${i + 1}`, reason: "a single post" }));

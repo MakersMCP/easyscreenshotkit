@@ -27,7 +27,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { pngSize } = require("./png");
-const { oneLine, mdText, quotedWords } = require("./pick");
+const { oneLine, mdText, quotedWords, paramsText } = require("./pick");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
 const version = require("./version");
 
@@ -577,8 +577,12 @@ function readsAt(err, url) {
     return "";
   }
   if (err.at !== at.href || err.why !== otherPort(at.port, true)) return "";
-  const own = at.href.length <= MANIFEST_WORDS ? at.href : "the one its page links";
-  return ` To have it read, give the check the manifest's own address, ${own}: the host and port of the address it is given are the check's own.`;
+  // As the parameters of the check, which a reader writes to a file, the
+  // address in them, or in words where it is too long to name: until 0.2.0
+  // the words named the address to give the check, which a reader typed
+  // in a shell (the injection audit's esk-report-next-commands).
+  if (at.href.length > MANIFEST_WORDS) return " To have it read, check the manifest at its own address, the one its page links, as pwa-check: the host and port of the address it is given are the check's own.";
+  return ` To have it read, check the manifest at its own address, with the parameters ${paramsText({ "pwa-check": at.href })}: the host and port of the address it is given are the check's own.`;
 }
 
 // A reason as the end of the check's last words: with a full stop where it
@@ -745,7 +749,7 @@ async function checkManifest(target, { guard: given = null, timeLimit = 300_000 
         // No address to name.
       }
     }
-    if (elsewhere.size) report.unchecked.push(`To have a screenshot on ${[...elsewhere].join(" or ")} read, give the check the manifest's own address on its host and port: the host and port of the address it is given are the check's own.`);
+    if (elsewhere.size) report.unchecked.push(`To have a screenshot on ${[...elsewhere].join(" or ")} read, check the manifest at its own address on that host and port, as pwa-check: the host and port of the address it is given are the check's own.`);
   }
   // The verdict first, as --json prints it: the manifest's address and the
   // page's come whole, and a page's link to its manifest can be as long as

@@ -549,7 +549,7 @@ test("--pwa-check of a manifest file with a screenshot it does not read says so,
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.match(run.stdout, /^ {2}Desktop {2}not known: the check did not read screenshot 1$/m);
     assert.match(run.stdout, /^ {2}Phone {4}the richer install dialog, with screenshot 2$/m);
-    assert.match(run.stdout, /\nNot checked:\n {2}- Desktops: the check did not read screenshot 1, so it cannot say whether they get the richer install dialog\.\n {2}- Screenshot 1 \(http:\/\/127\.0\.0\.1:9\/wide\.png\): not read, as it is not on the public internet: the check cannot say whether Chrome shows it\.\n {2}- To have a screenshot on http:\/\/127\.0\.0\.1:9 read, give the check the manifest's own address on its host and port/);
+    assert.match(run.stdout, /\nNot checked:\n {2}- Desktops: the check did not read screenshot 1, so it cannot say whether they get the richer install dialog\.\n {2}- Screenshot 1 \(http:\/\/127\.0\.0\.1:9\/wide\.png\): not read, as it is not on the public internet: the check cannot say whether Chrome shows it\.\n {2}- To have a screenshot on http:\/\/127\.0\.0\.1:9 read, check the manifest at its own address on that host and port, as pwa-check/);
     assert.match(run.stdout, /\nNothing to fix in the screenshots the check read\.$/m);
     assert.doesNotMatch(run.stdout, /plain install dialog/);
     // The skill has an agent give the check such an address of the machine
@@ -867,7 +867,7 @@ test("--pwa-check counts a screenshot on a host that does not exist, or on this 
         [7, "", `there is no file ${path.join(dir, "s", "moved.png")}`],
       ],
     );
-    assert.ok(fromFile.unchecked.includes("To have a screenshot on http://localhost:9 or https://cdn-other.example:8443 read, give the check the manifest's own address on its host and port: the host and port of the address it is given are the check's own."), fromFile.unchecked.join("\n"));
+    assert.ok(fromFile.unchecked.includes("To have a screenshot on http://localhost:9 or https://cdn-other.example:8443 read, check the manifest at its own address on that host and port, as pwa-check: the host and port of the address it is given are the check's own."), fromFile.unchecked.join("\n"));
     // A screenshot on a name that answers both on the public internet and
     // off it is one the check did not read, in the words the run refuses
     // such a name with wherever it meets it, and its side is not known: the
@@ -926,7 +926,7 @@ test("--pwa-check of a manifest file names the address that reads a screenshot a
       [1, "it is at 81.2.69.160, an address of this machine", ""],
       [2, "it is at 2a02:1205:5000::77, on a network of this machine", ""],
     ]);
-    assert.equal(report.unchecked.at(-1), "To have a screenshot on http://81.2.69.160 or http://[2a02:1205:5000::77] read, give the check the manifest's own address on its host and port: the host and port of the address it is given are the check's own.");
+    assert.equal(report.unchecked.at(-1), "To have a screenshot on http://81.2.69.160 or http://[2a02:1205:5000::77] read, check the manifest at its own address on that host and port, as pwa-check: the host and port of the address it is given are the check's own.");
   } finally {
     os.networkInterfaces = saved;
     fs.rmSync(dir, { recursive: true, force: true });
@@ -988,17 +988,17 @@ test("--pwa-check reads no manifest or screenshot on another port than 80 and 44
     process.env.MAKERSMCP_REFUSE_ADDRESSES = "93.184.215.99";
     // The manifest a page links there is read when the check is given its
     // own address, and the words say so, as for a screenshot there.
-    await assert.rejects(checkManifest({ url: `${origin}/` }), { message: `Could not read http://cdn.example:8443/app.webmanifest, the manifest ${origin}/ links: it is ${PORT_8443}. To have it read, give the check the manifest's own address, http://cdn.example:8443/app.webmanifest: the host and port of the address it is given are the check's own.` });
+    await assert.rejects(checkManifest({ url: `${origin}/` }), { message: `Could not read http://cdn.example:8443/app.webmanifest, the manifest ${origin}/ links: it is ${PORT_8443}. To have it read, check the manifest at its own address, with the parameters {"pwa-check": "http://cdn.example:8443/app.webmanifest"}: the host and port of the address it is given are the check's own.` });
     // So is the manifest itself there, as a --pwa run reads the one its home
     // page links by the run's own rule; a redirect there from port 443 is
     // not read at the manifest's own address either, and names none.
-    const hint = " To have it read, give the check the manifest's own address, http://cdn.example:8443/app.webmanifest: the host and port of the address it is given are the check's own.";
+    const hint = ' To have it read, check the manifest at its own address, with the parameters {"pwa-check": "http://cdn.example:8443/app.webmanifest"}: the host and port of the address it is given are the check\'s own.';
     await assert.rejects(checkManifest({ url: "http://cdn.example:8443/app.webmanifest" }, { guard: await guardFor(`${origin}/`) }), { message: `Could not read http://cdn.example:8443/app.webmanifest: it is ${PORT_8443}.${hint}` });
     // A manifest's own address longer than the words name whole, as a
     // page's link that a --pwa run reads can be (site), is offered unnamed:
     // cut, it would be no address to give the check.
     const far = `http://cdn.example:8443/${"m".repeat(300)}.webmanifest`;
-    const unnamed = " To have it read, give the check the manifest's own address, the one its page links: the host and port of the address it is given are the check's own.";
+    const unnamed = " To have it read, check the manifest at its own address, the one its page links, as pwa-check: the host and port of the address it is given are the check's own.";
     await assert.rejects(checkManifest({ url: far, site: true }, { guard: await guardFor(`${origin}/`) }), { message: `Could not read ${far.slice(0, 200)}...: it is ${PORT_8443}.${unnamed}` });
     const away = `http://cdn.example:${new URL(origin).port}/app.webmanifest`;
     await assert.rejects(checkManifest({ url: `${origin}/linking` }), { message: `Could not read ${origin}/redirecting.webmanifest, the manifest ${origin}/linking links: it leads to ${away}, which is on port ${new URL(origin).port}, not 80 or 443, and not on the scheme, host and port given.` });
@@ -1040,7 +1040,7 @@ test("--pwa-check reads no manifest or screenshot on another port than 80 and 44
       "Desktops: the check did not read screenshots 1 and 3, so it cannot say whether they get the richer install dialog.",
       "Screenshot 1 (https://cdn.example:8443/wide.png): not read, as it is on port 8443, not 80 or 443: the check cannot say whether Chrome shows it.",
       "Screenshot 3 (https://refused.example:8443/wide.png): not read, as it is at 93.184.215.99, an address MAKERSMCP_REFUSE_ADDRESSES refuses: the check cannot say whether Chrome shows it.",
-      "To have a screenshot on https://cdn.example:8443 read, give the check the manifest's own address on its host and port: the host and port of the address it is given are the check's own.",
+      "To have a screenshot on https://cdn.example:8443 read, check the manifest at its own address on that host and port, as pwa-check: the host and port of the address it is given are the check's own.",
     ]);
     assert.ok(!fromFile.problems.some((text) => /^Desktops/.test(text)), fromFile.problems.join("\n"));
     assert.ok(fromFile.problems.includes("Phones get the plain install dialog: Chrome can show none of the screenshots for phones."), fromFile.problems.join("\n"));
@@ -1109,7 +1109,7 @@ test("--pwa-check reads nothing from an address on this machine other than the o
     fs.writeFileSync(file, JSON.stringify({ name: "Acme", screenshots: [{ src: `${elsewhere}/wide.png`, sizes: "1920x1080", type: "image/png", form_factor: "wide" }, { src: `${origin}/here.png`, sizes: "1920x1080", type: "image/png", form_factor: "wide" }] }));
     const fromFile = await checkManifest({ file });
     assert.deepEqual(fromFile.screenshots.map((shot) => shot.unread), ["it is not on the public internet", "it is not on the public internet"]);
-    assert.equal(fromFile.unchecked.at(-1), `To have a screenshot on ${elsewhere} or ${origin} read, give the check the manifest's own address on its host and port: the host and port of the address it is given are the check's own.`);
+    assert.equal(fromFile.unchecked.at(-1), `To have a screenshot on ${elsewhere} or ${origin} read, check the manifest at its own address on that host and port, as pwa-check: the host and port of the address it is given are the check's own.`);
     assert.deepEqual(seen, []);
   } finally {
     server.close();
