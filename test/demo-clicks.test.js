@@ -17,7 +17,7 @@ const { makeDemo } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { findChrome, launch } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
-const { pngOf, serve, near, relayBrowser, tempProblem, missingOnCi, sh } = require("./helpers");
+const { serve, near, relayBrowser, tempProblem, missingOnCi, sh } = require("./helpers");
 const { noBus, privateBus, fakePortal } = require("./bus");
 const { CLI, ffmpeg, GREEN, PURPLE, RED, ORANGE, TEAL, page, fixture, frameOf, tempDir, unzoomed, snapshot, withNames } = require("./demo-helpers");
 
@@ -1198,25 +1198,42 @@ test("a tour's demo.yaml clicks a link by an href that holds characters that sho
 // in the screenshots' test in shots-limits.test.js: once the page has stored
 // more than 1 GiB in the browser, the demo is stopped, in words that say so,
 // before the page could fill the temp folder's disk, and nothing is saved.
+// The demo lasts until the run stops it, or its time runs out, whatever
+// the disk's speed (kit lessons 8.17 and 8.18): its steps visit the page
+// and wait twice, up to 120 s each, for the words the page shows once it
+// has written 4 GiB, past the demo's 200 s, where a tour of
+// it ended by itself about 20 s into the run, once its waits for the
+// page's load and its picture had run out. Where the page wrote slower
+// than 1 GiB in that time, as in infernevm:22.04's container on Docker
+// Desktop's disk, the tour ended well and the test failed for no fault of
+// the kit's. The page says how much it has written each 64 MB, so a demo
+// that ends some other way fails the test in words that say how much.
 test("a demo whose page stores more than 1 GiB in the browser stops before it could fill the disk, in words that say so", { skip: missing, timeout: 240_000 }, async () => {
-  const store = "<script>(async () => { const root = await navigator.storage.getDirectory(); const file = await (await root.getFileHandle('big', { create: true })).createWritable(); const chunk = new Uint8Array(16 * 1024 * 1024).fill(7); for (let mb = 0; mb < 4096; mb += 16) await file.write(chunk); await file.close(); })();</script>";
-  const timers = [];
+  const store = "<script>(async () => { const root = await navigator.storage.getDirectory(); const file = await (await root.getFileHandle('big', { create: true })).createWritable(); const chunk = new Uint8Array(16 * 1024 * 1024).fill(7); for (let mb = 16; mb <= 4096; mb += 16) { await file.write(chunk); if (mb % 64 === 0) fetch('/stored?mb=' + mb).catch(() => {}); } await file.close(); document.querySelector('main').insertAdjacentHTML('beforeend', '<p id=\"stored\">Stored 4 GiB</p>'); })();</script>";
+  let stored = 0;
   const { server, origin } = await serve((req, res) => {
-    if (req.url === "/slow.png") {
-      const timer = setTimeout(() => res.writeHead(200, { "Content-Type": "image/png" }).end(pngOf(4, 4, () => [255, 255, 255])), 60_000);
-      timer.unref();
-      timers.push(timer);
-      return;
+    if (req.url.startsWith("/stored?")) {
+      stored = Math.max(stored, Number(new URL(req.url, origin).searchParams.get("mb")) || 0);
+      return res.writeHead(204).end();
     }
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Store", `<main><h1>Store</h1><img src="/slow.png">${store}</main>`));
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Store", `<main><h1>Store</h1>${store}</main>`));
   });
   const root = tempDir();
   const dir = path.join(root, "demo");
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, 'steps:\n  - visit: /\n  - wait:\n      for: "#stored"\n      timeout: 120\n  - wait:\n      for: "#stored"\n      timeout: 120\n');
+  const words = "The pages stored more than 1 GiB in the browser, so the demo stopped before they could fill the disk, and no demo was saved.";
   try {
-    await assert.rejects(makeDemo(`${origin}/`, { dir, pages: 1, gif: false, timeLimit: 200_000 }), { message: "The pages stored more than 1 GiB in the browser, so the demo stopped before they could fill the disk, and no demo was saved." });
+    let ended;
+    try {
+      await makeDemo(`${origin}/`, { dir, steps, gif: false, timeLimit: 200_000 });
+      ended = "the demo was saved";
+    } catch (err) {
+      ended = err.message;
+    }
+    assert.equal(ended, words, `the page had stored ${stored} MB, as it said, when the demo ended: ${ended}`);
     assert.equal(fs.existsSync(dir), false);
   } finally {
-    for (const timer of timers) clearTimeout(timer);
     server.closeAllConnections();
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

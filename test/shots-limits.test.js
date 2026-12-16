@@ -338,17 +338,28 @@ test("a site's words that act on a terminal or show nothing reach no file the ru
   }
 });
 
-// A page that stores data in the browser without end (ESAFETY-4): it writes
-// to its origin's private file system 16 MB at a time, while a picture that
-// answers only after 60 s holds its load. The run measures the browser's
-// profile once a second, and once the page has stored more than 1 GiB in
-// it, kills the browser and stops, in words that say so, before the page
-// could fill the temp folder's disk; the profile goes with the browser.
+// A page that stores data in the browser without end (ESAFETY-4): its
+// service worker writes to the origin's private file system 16 MB at a
+// time, while a picture that answers only after 60 s holds the page's load.
+// The run measures the browser's profile once a second, and once the page
+// has stored more than 1 GiB in it, kills the browser and stops, in words
+// that say so, before it could fill the temp folder's disk; the profile
+// goes with the browser.
 // With 0.1.4 such a page wrote 768 MB in 6.4 s, the profile held 808 MB, the
 // run ended well, and nothing bounded what it stored.
-test("a page that stores more than 1 GiB in the browser stops the run before it could fill the disk, in words that say so", { skip: noBrowser, timeout: 240_000 }, async () => {
-  const store = "<script>(async () => { const root = await navigator.storage.getDirectory(); const file = await (await root.getFileHandle('big', { create: true })).createWritable(); const chunk = new Uint8Array(16 * 1024 * 1024).fill(7); for (let mb = 0; mb < 4096; mb += 16) await file.write(chunk); await file.close(); })();</script>";
+// The run lasts until it is stopped, or its time runs out, whatever the
+// disk's speed (kit lessons 8.17 and 8.18): a run of the one page ended by
+// itself about 24 s in, once its waits for the page's load and its picture
+// had run out, which a page that wrote slower than 1 GiB in that time, as
+// on a slow disk, did not reach. So the run takes forty such pages of the
+// site, one after the other in its one browser, while the worker, which
+// the first registers, writes on across them until it has written 2 GiB.
+// It says how much each 64 MB, so a run that ends some other way fails the
+// test in words that say how much.
+test("a page that stores more than 1 GiB in the browser stops the run before it could fill the disk, in words that say so", { skip: noBrowser, timeout: 300_000 }, async () => {
+  const worker = "self.addEventListener('install', (event) => event.waitUntil((async () => { const root = await navigator.storage.getDirectory(); const file = await (await root.getFileHandle('big', { create: true })).createWritable(); const chunk = new Uint8Array(16 * 1024 * 1024).fill(7); for (let mb = 16; ; mb += 16) { await file.write(chunk); if (mb % 64 === 0 && (await fetch('/stored?mb=' + mb).then((r) => r.text(), () => '')) !== 'more') break; } await file.close(); })()));";
   const timers = [];
+  let stored = 0;
   const { server, origin } = await serve((req, res) => {
     if (req.url === "/slow.png") {
       const timer = setTimeout(() => res.writeHead(200, { "Content-Type": "image/png" }).end(pngOf(4, 4, () => WHITE)), 60_000);
@@ -356,16 +367,23 @@ test("a page that stores more than 1 GiB in the browser stops the run before it 
       timers.push(timer);
       return;
     }
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Store", `<main><h1>Store</h1><img src="/slow.png">${store}</main>`));
+    if (req.url === "/sw.js") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(worker);
+    if (req.url.startsWith("/stored?")) {
+      stored = Math.max(stored, Number(new URL(req.url, origin).searchParams.get("mb")) || 0);
+      // No more than 2 GiB, were the run never to stop it.
+      return res.writeHead(200, { "Content-Type": "text/plain" }).end(stored < 2048 ? "more" : "stop");
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Store", '<main><h1>Store</h1><img src="/slow.png"><script>navigator.serviceWorker.register("/sw.js");</script></main>'));
   });
   const root = tempDir();
   const tmp = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "esk-st-"));
   try {
     const out = path.join(root, "shots");
-    const run = await runCli([`${origin}/`, "--pages", "1", "--sizes", "desktop", "--timeout", "150", "--out", out, "--json"], { env: { ...process.env, TMPDIR: tmp } });
+    const pages = Array.from({ length: 39 }, (_, i) => ["--page", `/p${i + 1}`]).flat();
+    const run = await runCli([`${origin}/`, "--pages", "1", ...pages, "--sizes", "desktop", "--timeout", "240", "--out", out, "--json"], { env: { ...process.env, TMPDIR: tmp } });
     const words = "The pages stored more than 1 GiB in the browser, so the run stopped before they could fill the disk, and no screenshots were saved.";
+    assert.equal(run.stderr, `easyscreenshotkit: ${words}\n`, `the page had stored ${stored} MB, as its worker said, when the run ended with ${run.status}: ${run.stderr.trim().split("\n").at(-1) || run.stdout.slice(0, 200)}`);
     assert.equal(run.status, 1, run.stderr);
-    assert.equal(run.stderr, `easyscreenshotkit: ${words}\n`);
     assert.deepEqual(JSON.parse(run.stdout), { ok: false, error: words });
     assert.equal(fs.existsSync(out), false);
     assert.deepEqual(fs.readdirSync(tmp), [], "the profile went with the browser");
