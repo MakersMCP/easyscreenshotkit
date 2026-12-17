@@ -667,6 +667,17 @@ function realsOf(full) {
   return reals;
 }
 
+// The most bytes Linux takes in a path, as PATH_MAX counts the NUL that
+// ends one: a call given a path of 4096 bytes fails, ENAMETOOLONG. A path a
+// run takes is held to it, with room for the longest path the run makes in
+// it (see pathsOf() in options.js).
+const WHOLE_MOST = 4095;
+
+// Why the system refused a path as too long, ENAMETOOLONG, in the kit's
+// words, for a failure that names the path: a name in it longer than its
+// disk takes, or the whole of it longer than WHOLE_MOST.
+const TOO_LONG = "its path, or a name in it, is longer than the system takes";
+
 // A path of the user's, as a line the kit prints names it, a summary's
 // folder: each character in it that shows nothing (HIDDEN), which every
 // printed line leaves out (see printed()), written as an address writes
@@ -1598,6 +1609,8 @@ function indexNotes(refused = []) {
 }
 
 module.exports = {
+  WHOLE_MOST,
+  TOO_LONG,
   lineOf,
   fromStart,
   shownPath,

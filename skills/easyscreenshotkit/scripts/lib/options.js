@@ -9,10 +9,11 @@
 // goes back through a reader of words: an address or a folder named --help
 // or --out=/x is that value.
 
+const path = require("path");
 const { cut, cutJson } = require("./params");
 const { hideRefusal } = require("./steps");
-const { normalizeUrl, parseSizes, pagesAsked, folderFor } = require("./shots");
-const { homeOf } = require("./pick");
+const { normalizeUrl, parseSizes, pagesAsked, folderFor, PICTURE_NAME_MOST } = require("./shots");
+const { homeOf, WHOLE_MOST } = require("./pick");
 const { backdropOf, PICTURE_FILE } = require("./compose");
 
 // Each option by its flag's name without the two dashes, as the parameters
@@ -229,19 +230,31 @@ function formOf(options) {
 // gone by then. So build() refuses it before any work, in the kit's words,
 // with the work's exit code, 1, as launch-film refuses its own (3384922).
 // One whose host comes from a demo's steps file, which build() does not
-// read, is told of in the kit's words as the folder is made (see outdir.js).
+// read, is judged so by the work once it has read that file (demo.js), as
+// is the room for what a demo writes in it (pathsOf()).
 const NAME_MOST = 255;
 const WINDOWS = process.platform === "win32";
 const nameSize = (name) => (WINDOWS ? name.length : Buffer.byteLength(name));
 const NAME_UNIT = WINDOWS ? "characters" : "bytes";
 
 function namesOf(options) {
-  const demo = options.command === "demo";
-  if (options.out !== undefined) {
-    const name = String(options.out).split(WINDOWS ? /[\\/]/ : "/").find((one) => nameSize(one) > NAME_MOST);
-    if (name !== undefined) throw Object.assign(new Error(`--out holds a name of ${nameSize(name)} ${NAME_UNIT}, longer than the ${NAME_MOST} a disk takes in one name: ${cut(options.out)}`), { exitCode: 1 });
+  const named = (option, value) => {
+    const name = String(value).split(WINDOWS ? /[\\/]/ : "/").find((one) => nameSize(one) > NAME_MOST);
+    if (name !== undefined) throw Object.assign(new Error(`${option} holds a name of ${nameSize(name)} ${NAME_UNIT}, longer than the ${NAME_MOST} a disk takes in one name: ${cut(value)}`), { exitCode: 1 });
+  };
+  // The files a run reads by their path, which held such a name too, and
+  // failed as they were read in Node's words or in words that said there
+  // was no such file: a demo's steps file and its background picture, and
+  // the manifest file --pwa-check names by its form.
+  if (options.command === "check") {
+    if (fileByForm(options.pwaCheck)) named("--pwa-check", options.pwaCheck);
     return;
   }
+  const demo = options.command === "demo";
+  if (demo && options.steps !== undefined) named("--steps", options.steps);
+  const picture = String(options.background || "").trim();
+  if (demo && picture && PICTURE_FILE.test(picture)) named("--background", picture);
+  if (options.out !== undefined) return named("--out", options.out);
   // A demo's address from its steps file, or an address the work refuses.
   if (!options.url) return;
   let asked;
@@ -252,6 +265,101 @@ function namesOf(options) {
   }
   const folder = folderFor(demo ? "easyscreenshotkit-demo" : "easyscreenshotkit", asked);
   if (nameSize(folder) > NAME_MOST) throw Object.assign(new Error(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(folder)}, would have a name of ${nameSize(folder)} ${NAME_UNIT}, longer than the ${NAME_MOST} a disk takes in one name: give a folder with --out`), { exitCode: 1 });
+}
+
+// The room a run needs in the folder it saves in, in bytes past that
+// folder's whole path, counted from the code: its part folder,
+// .easyscreenshotkit-part-<pid>-<8 hex digits> (outdir.js begin()), counted
+// with a pid of 10 digits, the most a system gives, and in it the longest
+// path the run makes there. For the screenshots that is an earlier run's
+// picture, which commit() moves to earlier/ in it, as long as this run's
+// (shots.js PICTURE_NAME_MOST); for a demo, frames/compose.html, which
+// compose.js writes in the folder of the frames. Every other path a run
+// makes in that folder is shorter, the lock's
+// .easyscreenshotkit-commit/holder-<pid>-<8 hex digits>.json (outdir.js
+// lock()) too. So the folder takes WHOLE_MOST less that room as a whole
+// path at most: 3918 bytes for the screenshots, 4031 for a demo. Each path
+// was held to 4096 bytes, as given, and failed once the work was under
+// way, in Node's words: a folder of exactly 4096 bytes as it was made,
+// "ENAMETOOLONG: name too long, mkdir '...'", and one of 4049 to 4095 at
+// the lock, at the part folder or, for a demo, at the folder of its frames,
+// which the words named in the folder and not in the part folder where it
+// failed.
+const PART_MOST = ".easyscreenshotkit-part-".length + 10 + 1 + 8;
+const ROOM = { screenshots: 1 + PART_MOST + 1 + "earlier/".length + PICTURE_NAME_MOST, demo: 1 + PART_MOST + 1 + "frames/compose.html".length };
+const OUT_MOST = { screenshots: WHOLE_MOST - ROOM.screenshots, demo: WHOLE_MOST - ROOM.demo };
+
+// Whether a --pwa-check with no scheme names a file by its form alone, as
+// the check takes one where no file of that name is there
+// (manifestTarget() in easyscreenshotkit.js): a path from the root, from
+// ./, ../ or ~, from a drive, or with a backslash; a name alone that ends
+// in .json or .webmanifest; or a path whose first part names no host.
+function fileByForm(value) {
+  const text = String(value);
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return false;
+  if (/^([/.~\\]|[a-z]:)/i.test(text) || text.includes("\\")) return true;
+  const first = text.split("/")[0];
+  if (first === text) return /\.(json|webmanifest)$/i.test(text);
+  return !first.includes(".") && !first.includes(":") && first.toLowerCase() !== "localhost";
+}
+
+// The refusal of a file a run reads, given as `value` to `option`, whose
+// whole path, `whole`, is longer than WHOLE_MOST, with what to give in its
+// place, `what`.
+const pastWhole = (option, value, whole, what) => `${option} ${cut(value)} is ${bytes(whole)} bytes as a whole path, longer than the ${WHOLE_MOST} a path may have: give ${what} whose whole path takes ${WHOLE_MOST} bytes at most`;
+
+// Every path a run takes is held to WHOLE_MOST bytes as a whole path, the
+// folder it saves in to that less the room the run needs there (ROOM): the
+// folder --out gives, or the one by default, easyscreenshotkit-<site> or
+// easyscreenshotkit-demo-<site> in the folder the run started in; a demo's
+// steps file and its background picture; and the manifest file --pwa-check
+// names by its form. Each is judged as the whole path the work reads, from
+// cwd, the folder the run started in. Given no cwd, as build() is, which
+// makersmcp and MakersMCP-Api judge a call with, only a whole path is
+// judged, and no folder is read. Refused in the kit's words with exit code
+// 1, the work's, as the work failed them: a steps file, a background or a
+// manifest file of 4096 bytes in Node's words, "could not read ...:
+// ENAMETOOLONG: name too long, open '...'", as "no such picture file", and
+// as "Could not read ...: ENAMETOOLONG.", the code alone. Returns options.
+function pathsOf(options, cwd) {
+  if (options.help || options.version) return options;
+  const whole = (value) => (cwd !== undefined ? path.resolve(cwd, value) : path.isAbsolute(value) && !WINDOWS ? path.resolve(value) : null);
+  const refuse = (message) => {
+    throw Object.assign(new Error(message), { exitCode: 1 });
+  };
+  if (options.command === "check") {
+    const at = fileByForm(options.pwaCheck) ? whole(String(options.pwaCheck)) : null;
+    if (at && bytes(at) > WHOLE_MOST) refuse(pastWhole("--pwa-check", options.pwaCheck, at, "a manifest file"));
+    return options;
+  }
+  const demo = options.command === "demo";
+  const [room, most] = [ROOM[options.command], OUT_MOST[options.command]];
+  const writes = `${demo ? "the demo writes" : "the screenshots write"} paths up to ${room} bytes longer in it, past the ${WHOLE_MOST} a path may have: give a folder whose whole path takes ${most} bytes at most`;
+  if (options.out !== undefined) {
+    const at = whole(String(options.out));
+    if (at && bytes(at) > most) refuse(`--out ${cut(options.out)} is ${bytes(at)} bytes as a whole path, and ${writes}`);
+  } else if (options.url) {
+    // A demo's address from its steps file is the work's (see demo.js).
+    let asked = null;
+    try {
+      asked = normalizeUrl(options.url);
+    } catch {
+      // Refused by the work, in its words.
+    }
+    const at = asked && whole(folderFor(demo ? "easyscreenshotkit-demo" : "easyscreenshotkit", asked));
+    if (at && bytes(at) > most) refuse(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(at)}, is ${bytes(at)} bytes as a whole path, and ${writes} with --out`);
+  }
+  if (!demo) return options;
+  if (options.steps !== undefined) {
+    const at = whole(String(options.steps));
+    if (at && bytes(at) > WHOLE_MOST) refuse(pastWhole("--steps", options.steps, at, "a steps file"));
+  }
+  const text = String(options.background || "").trim();
+  if (text && PICTURE_FILE.test(text)) {
+    const at = whole(text);
+    if (at && bytes(at) > WHOLE_MOST) refuse(pastWhole("--background", text, at, "a picture file"));
+  }
+  return options;
 }
 
 // The bytes of a list's items, with a comma between them, counted only as
@@ -364,8 +472,8 @@ function build(r) {
   options.url = demo ? rest[0] || "" : rest[0];
   // Flags as a person types them are judged so by the work, as they were.
   if (r.from === "params") formOf(options);
-  if (!options.help && !options.version && !check) namesOf(options);
-  return options;
+  if (!options.help && !options.version) namesOf(options);
+  return pathsOf(options);
 }
 
-module.exports = { readArgv, readObject, build, record, VALUED, MEMBERS, EXAMPLES, DEMO_DEFAULTS, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST };
+module.exports = { readArgv, readObject, build, namesOf, pathsOf, fileByForm, record, VALUED, MEMBERS, EXAMPLES, DEMO_DEFAULTS, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST, ROOM, OUT_MOST };

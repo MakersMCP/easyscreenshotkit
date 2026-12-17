@@ -1581,8 +1581,12 @@ function usesProfile(profile) {
 
 // Why the temp folder could not take the browser's profile or its stand-ins
 // (see standIns), from the error the system gave, and what to do. A full
-// disk quota has no name in Node: errno -122 on Linux.
+// disk quota has no name in Node: errno -122 on Linux. A temp folder whose
+// path, or a name in it, is too long for the profile in it, as one of 4064
+// bytes or more is, where a path takes 4095, was one this user could not
+// write to, "(name too long)".
 function unwritten(err) {
+  if (err.code === "ENAMETOOLONG") return `the temp folder's path, ${os.tmpdir()}, or a name in it, is too long for the browser's profile in it. Point TMPDIR at a folder with a shorter path`;
   const why = err.errno === -122 ? "your disk quota is full" : programs.worded(err);
   return `the temp folder, ${os.tmpdir()}, cannot be written (${why}). Point TMPDIR at a folder this user can write to`;
 }

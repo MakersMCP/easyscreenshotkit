@@ -27,6 +27,7 @@ const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { readPng, pngOf, serve, near, relayBrowser, tempProblem, missingOnCi, sh, reachAt } = require("./helpers");
 const { portalBus } = require("./bus");
 const { CLI, GREEN, page, simple, runCli, tempDir, css, standIns, endStandIns, asked, withNames, NOT_GIVEN, OTHER_PORT } = require("./shots-helpers");
+const { exact } = require("./build-cases");
 
 // On CI a browser or an ffmpeg this machine lacks fails the file here.
 missingOnCi();
@@ -1726,6 +1727,73 @@ test("the browser starts in its profile, never in the folder the run started in,
     }
   } finally {
     server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The folder a run saves in takes 3918 bytes as a whole path for the
+// screenshots and 4031 for a demo (see pathsOf() in lib/options.js), the
+// room left in it the longest path a run makes there. Here the screenshots
+// save in a folder of exactly 3918 bytes that holds an earlier run with a
+// picture of the longest name a later run puts aside,
+// 99-<slug of 98>-mobile-full-dark.png, which commit() moves to earlier/ in
+// the part folder, 4090 bytes as a whole path with a pid of 7 digits; and a
+// demo with its GIF saves in one of exactly 4031 bytes, where its frames'
+// page, frames/compose.html in the part folder, takes 4092. Both are saved.
+test("the screenshots save in a folder of 3918 bytes as a whole path, putting aside an earlier run's picture of the longest name, and a demo saves in one of 4031", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 300_000 }, async () => {
+  const root = tempDir();
+  const { server, origin } = await serve((req, res) => {
+    if (req.url !== "/") return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(simple("Home"));
+  });
+  try {
+    const shots = exact(root, 3918, "é");
+    fs.mkdirSync(shots, { recursive: true });
+    const earlier = `99-${"s".repeat(98)}-mobile-full-dark.png`;
+    fs.writeFileSync(path.join(shots, "manifest.json"), JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.1.5", pages: [] }));
+    fs.writeFileSync(path.join(shots, earlier), "an earlier run's picture");
+    const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", shots]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(fs.readdirSync(shots).sort(), ["01-home-desktop.png", "SCREENSHOTS.md", "manifest.json", "sheet.png"]);
+    const demo = exact(root, 4031, "🙂");
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 1\n`);
+    const made = await runCli(["demo", "--steps", steps, "--out", demo]);
+    assert.equal(made.status, 0, made.stderr);
+    assert.deepEqual(fs.readdirSync(demo).sort(), ["demo.gif", "demo.mp4", "poster.png", "steps.json"]);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A temp folder whose path, or a name in it, is too long for the browser's
+// profile in it, as one of 4064 bytes or more is, where a path takes 4095
+// and the profile's name 31 more, is named so with what to do, where it
+// was one "this user can write to", "(name too long)"; one of 4063 bytes,
+// which is not there, is said to be not there. The browser is not started.
+test("a temp folder too long for the browser's profile in it is named so, and the browser is not started", { skip: (process.platform !== "linux" && "the stand-ins are made on Linux only") || noTemp, timeout: 60_000 }, async () => {
+  const root = tempDir();
+  const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+  process.env.CHROME_PATH = standIns(root)("plain");
+  try {
+    for (const [n, words] of [
+      [4064, (tmp) => `plain did not start: the temp folder's path, ${tmp}, or a name in it, is too long for the browser's profile in it. Point TMPDIR at a folder with a shorter path.`],
+      [4063, (tmp) => `plain did not start: the temp folder, ${tmp}, cannot be written (no such file or directory). Point TMPDIR at a folder this user can write to.`],
+    ]) {
+      const tmp = exact(root, n, "é");
+      process.env.TMPDIR = tmp;
+      setTimeLimit(60_000);
+      // A browser that did start is closed again, for the test to fail on.
+      const refused = await launch().then((chrome) => chrome.close().then(() => null), (err) => err);
+      assert.equal(refused && refused.message, words(tmp), String(n));
+      assert.equal(fs.existsSync(path.join(root, "plain.json")), false, String(n));
+    }
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

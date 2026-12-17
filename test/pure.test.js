@@ -13,7 +13,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
 const os = require("node:os");
-const { TAKEN, CASES, NAMES, flagsOf } = require("./build-cases");
+const { TAKEN, CASES, NAMES, PATHS, flagsOf } = require("./build-cases");
 const { readArgv, readObject, build } = require("../skills/easyscreenshotkit/scripts/easyscreenshotkit");
 
 const CLI = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/easyscreenshotkit.js");
@@ -209,11 +209,13 @@ test("the purity fixture outlives a load that ends the process, and says so, and
 
 // easyscreenshotkit's corpus: every call of build.test.js, the calls build()
 // takes and the values it refuses before any work from the values alone,
-// and the folders whose names a disk takes or does not, each as the
+// the folders whose names a disk takes or does not, and the paths at the
+// edges of their bounds, whole and from the folder a run starts in, which
+// build() leaves to the run without asking for that folder, each as the
 // parameters and as flags.
 test("easyscreenshotkit's build stays pure: easyscreenshotkit.js loaded in a process of its own, not as main, does no act and changes nothing, and its build over a corpus of calls, through both readers, does no act, with each way out stubbed to throw, and ends each call as it does here", () => {
   const corpus = [];
-  for (const object of [...TAKEN, ...CASES.map(([, object]) => object), ...NAMES]) corpus.push({ object }, { argv: flagsOf(object) });
+  for (const object of [...TAKEN, ...CASES.map(([, object]) => object), ...NAMES, ...PATHS]) corpus.push({ object }, { argv: flagsOf(object) });
   const report = purity(CLI, corpus);
   assert.equal(report.loadError, undefined);
   assert.deepEqual(report.exports.filter((name) => ["readArgv", "readObject", "build"].includes(name)).sort(), ["build", "readArgv", "readObject"]);

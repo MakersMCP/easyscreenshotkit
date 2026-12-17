@@ -335,6 +335,18 @@ function slugOf(url, home) {
   return [slug, ...(words ? [words] : []), ...(lost || !words ? [own] : [])].join("-");
 }
 
+// The longest name of a picture the screenshots save,
+// <n>-<slug>-<size>-dark.png (saveShots()), in bytes: the page's number up
+// to 4 digits, as a run takes 12 pages of its own and 1000 asked for with
+// --page (options.js ITEMS_MOST); its slug, 98 at most, 40 of its path's
+// words and 40 of its route's (slugWords()), view- and 6 hex digits
+// (slugOf()), and -<k> for a slug another page took, k up to 1012 (keep()
+// in takeShots()); its size, 11 at most (mobile-full, longer than any WxH,
+// parseSizes()); and -dark. All of it ASCII, so as many bytes as
+// characters. options.js holds the folder a run saves in to the room it
+// leaves for such a name.
+const PICTURE_NAME_MOST = 4 + 1 + (40 + 1 + 40 + 1 + 11 + 5) + 1 + 11 + "-dark.png".length;
+
 // The keys a page kept is known by, so another address for it is not taken
 // again, and the address its files are named after. A page asked for with
 // a #route is the view it ended on. One asked for without is its page,
@@ -2562,4 +2574,4 @@ async function othersToTake(queue, refuses, left = new Set()) {
   return { leftover, refused, more };
 }
 
-module.exports = { takeShots, folderFor, unreachedNotes, othersToTake, watchFailedMoves, watchRefused, downloadNotes, unreadNote, schemeHint, parseSizes, addPwaShots, normalizeUrl, fragmentNotes, prepareDir, openShots, slugOf, identity, movedOn, pagesAsked, waitForView, leftOut, siteName, readInfo, readLinks, readHeadings, readSections, READ_INFO_MOST, READ_LINKS_MOST, rejectAtOnce, rejectReason, notOpened, alternateNote, barredNote, barredNotes, fileNotes, pictureNotes, captureNote, lostFile, lostFiles, moreOf, writeMarkdown, SITE_WORDS, DEVICES, LOSS, MAX_HEIGHT, LONG_WORDS, CUT_WORDS, MANY_LINKS, LINK_CHARACTERS, cutWords, watchDocuments, checkSite };
+module.exports = { takeShots, folderFor, slugOf, PICTURE_NAME_MOST, unreachedNotes, othersToTake, watchFailedMoves, watchRefused, downloadNotes, unreadNote, schemeHint, parseSizes, addPwaShots, normalizeUrl, fragmentNotes, prepareDir, openShots, slugOf, identity, movedOn, pagesAsked, waitForView, leftOut, siteName, readInfo, readLinks, readHeadings, readSections, READ_INFO_MOST, READ_LINKS_MOST, rejectAtOnce, rejectReason, notOpened, alternateNote, barredNote, barredNotes, fileNotes, pictureNotes, captureNote, lostFile, lostFiles, moreOf, writeMarkdown, SITE_WORDS, DEVICES, LOSS, MAX_HEIGHT, LONG_WORDS, CUT_WORDS, MANY_LINKS, LINK_CHARACTERS, cutWords, watchDocuments, checkSite };

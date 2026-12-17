@@ -8,7 +8,7 @@ const { stopOnSignals } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
 const { refusalsProblem, stopLookups, throughNoProxy } = require("./lib/address");
-const { readArgv, readObject, build, VALUED, EXAMPLES } = require("./lib/options");
+const { readArgv, readObject, build, pathsOf, fileByForm, VALUED, EXAMPLES } = require("./lib/options");
 const version = require("./lib/version");
 
 const USAGE = `Usage: easyscreenshotkit <url> [options]
@@ -214,12 +214,7 @@ function manifestTarget(value) {
   // place.
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return { url: normalizeUrl(value) };
   if (fs.existsSync(value) && (fs.statSync(value).isFile() || fs.statSync(value).isFIFO())) return { file: value };
-  const first = text.split("/")[0];
-  let local;
-  if (/^([/.~\\]|[a-z]:)/i.test(text) || text.includes("\\")) local = true;
-  else if (first === text) local = /\.(json|webmanifest)$/i.test(text);
-  else local = !first.includes(".") && !first.includes(":") && first.toLowerCase() !== "localhost";
-  return local ? { file: value } : { url: normalizeUrl(value) };
+  return fileByForm(text) ? { file: value } : { url: normalizeUrl(value) };
 }
 
 // The refusal of a --pwa-check of nothing but white space, which names no
@@ -320,6 +315,20 @@ function failed(name, message, { json }) {
   process.exitCode = 1;
 }
 
+// The folder the run started in, from which the paths it is given are
+// read: build() judges whole paths alone, and the run judges every path it
+// takes as the whole path the work reads, before any work, a --params-once
+// file left as it was where one is refused (see pathsOf() in
+// lib/options.js). undefined where the system cannot say, as for a folder
+// taken away under the run, where the work says what it finds.
+function startedIn() {
+  try {
+    return process.cwd();
+  } catch {
+    return undefined;
+  }
+}
+
 async function main() {
   // First, before any write: when a write to stdout or stderr fails, as
   // when whatever reads it went away (EPIPE: a pipe into head or true), a
@@ -358,9 +367,9 @@ async function main() {
       options = await takeParams(form, (object) => {
         json = object.json === true;
         demo = object.command === "demo";
-        return build(readObject(object));
+        return pathsOf(build(readObject(object)), startedIn());
       });
-    } else options = build(readArgv(argv));
+    } else options = pathsOf(build(readArgv(argv)), startedIn());
   } catch (err) {
     // A wrong argument: one line, after which the usage of the flags comes
     // for the person who typed them, and with JSON asked for, the error on

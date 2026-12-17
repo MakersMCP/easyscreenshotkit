@@ -103,4 +103,42 @@ const NAMES = [
   { url: "https://acme.com", out: path.join(OUT, "é".repeat(128)) },
 ];
 
-module.exports = { OUT, S, D, CASES, TAKEN, NAMES, flagsOf, host };
+// A whole path of exactly n bytes from base, a whole path, in names of 255
+// bytes at most made of fill, a letter of one, two or four bytes (a, é or
+// 🙂), with ASCII letters where the bytes left take no whole one, and last,
+// a name that ends it, where given. n is past base by 400 bytes or more.
+function exact(base, n, fill = "a", last = "") {
+  const size = Buffer.byteLength(fill);
+  const word = (bytes) => fill.repeat(Math.floor(bytes / size)) + "a".repeat(bytes % size);
+  const tail = last ? `/${last}` : "";
+  let at = base;
+  let left = n - Buffer.byteLength(at) - Buffer.byteLength(tail);
+  for (; left > 400; left -= 201) at += `/${word(200)}`;
+  if (left > 256) {
+    const first = Math.floor(left / 2);
+    at += `/${word(first - 1)}`;
+    left -= first;
+  }
+  return `${at}/${word(left - 1)}${tail}`;
+}
+
+// Calls at the edges of the bounds of the paths a run takes, as whole
+// paths, which build() judges (see pathsOf() in lib/options.js): the folder
+// a run saves in, taken at 3918 bytes for the screenshots and 4031 for a
+// demo and refused a byte past, and a demo's steps file and background
+// picture and the manifest file of --pwa-check, taken at 4095 and refused
+// at 4096, each in letters of two bytes and of four; and a relative path,
+// which build() leaves to the run, as it reads no folder.
+const PATHS = [
+  ...[3918, 3919].flatMap((n) => ["é", "🙂"].map((fill) => S("https://acme.com", { out: exact(OUT, n, fill) }))),
+  ...[4031, 4032].flatMap((n) => ["é", "🙂"].map((fill) => D("https://acme.com", { out: exact(OUT, n, fill) }))),
+  ...[4095, 4096].flatMap((n) => [
+    D("https://acme.com", { steps: exact(OUT, n, "é", "steps.yaml") }),
+    D("https://acme.com", { background: exact(OUT, n, "🙂", "backdrop.png") }),
+    { "pwa-check": exact(OUT, n, "é", "app.webmanifest") },
+  ]),
+  S("https://acme.com", { out: exact("folder", 4000, "é") }),
+  D("https://acme.com", { steps: exact("steps", 4000, "🙂", "steps.yaml") }),
+];
+
+module.exports = { OUT, S, D, CASES, TAKEN, NAMES, PATHS, flagsOf, host, exact };

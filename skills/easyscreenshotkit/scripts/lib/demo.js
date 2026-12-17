@@ -29,7 +29,7 @@ const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
 const { guardFor, hostRefusals, unresolvedError, refusedError, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
 const { begin, checkDir } = require("./outdir");
-const { readArgv, build, DEMO_DEFAULTS } = require("./options");
+const { readArgv, build, namesOf, pathsOf, DEMO_DEFAULTS } = require("./options");
 const programs = require("./programs");
 const version = require("./version");
 
@@ -638,8 +638,20 @@ async function makeDemo(rawUrl, options = {}) {
   programs.forget();
   // Read without holding the process: a named pipe that nothing writes to
   // yet waits for as long as it takes, and a stop has to be heard meanwhile.
+  // The paths given, as the run judges them before any work (pathsOf() in
+  // options.js), for a demo made from this module too.
+  pathsOf({ command: "demo", ...(dir ? { out: dir } : {}), ...(stepsFile ? { steps: stepsFile } : {}), background }, process.cwd());
   const script = stepsFile ? await loadSteps(stepsFile) : null;
   const asked = normalizeUrl(rawUrl || (script && script.url) || "");
+  // The folder by default, named after the address, or after the steps
+  // file's host, which only the work reads: a name a disk takes, and room
+  // for what a demo writes in it, as the run holds one named after the
+  // address given before any work (options.js).
+  if (!dir && (rawUrl || (script && script.url))) {
+    const named = { command: "demo", url: rawUrl || script.url };
+    namesOf(named);
+    pathsOf(named, process.cwd());
+  }
   const backdrop = backdropOf(background);
   // ffmpeg before any work: one that is not there, or that cannot be
   // started, is named with what is wrong with it.

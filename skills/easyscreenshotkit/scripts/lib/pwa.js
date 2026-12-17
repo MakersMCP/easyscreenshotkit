@@ -27,7 +27,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { pngSize } = require("./png");
-const { oneLine, mdText, quotedWords, paramsText } = require("./pick");
+const { oneLine, mdText, quotedWords, paramsText, TOO_LONG } = require("./pick");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
 const version = require("./version");
 
@@ -398,6 +398,9 @@ function reasonOf(err) {
   const cause = (err && err.cause) || err;
   if (cause && cause.code === "ENOTFOUND") return `${cause.hostname ? cutManifest(String(cause.hostname)) : "the host"} was not found`;
   if (err && err.code === "ENOENT") return `there is no file ${err.path}`;
+  // Said as the code alone, "ENAMETOOLONG" (see pathsOf() in options.js,
+  // which holds such a manifest file before any work).
+  if (err && err.code === "ENAMETOOLONG") return TOO_LONG;
   if (cause && cause.code) return cause.code;
   return (err && err.message) || String(err);
 }

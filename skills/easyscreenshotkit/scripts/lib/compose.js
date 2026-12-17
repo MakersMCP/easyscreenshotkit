@@ -14,7 +14,7 @@ const { pathToFileURL } = require("url");
 const { openTab, closeTab, navigate, screenshot } = require("./chrome");
 const { planCamera, cameraAt, cursorAt, ringsAt, keyAt, ease, clamp } = require("./motion");
 const { toRgb } = require("./png");
-const { routeOf, readable } = require("./pick");
+const { routeOf, readable, TOO_LONG } = require("./pick");
 const { cut: cutText } = require("./params");
 
 const WIDTH = 1920;
@@ -72,6 +72,14 @@ function backdropOf(value) {
   const text = String(value || "").trim();
   if (!text) return "";
   if (PICTURE_FILE.test(text)) {
+    // A path the system refuses as too long is said so, where it was "no
+    // such picture file" (see pathsOf() in options.js, which holds it
+    // before any work).
+    try {
+      fs.statSync(text);
+    } catch (err) {
+      if (err.code === "ENAMETOOLONG") throw new Error(`--background: ${cutText(text)}: ${TOO_LONG}`);
+    }
     if (!fs.existsSync(text)) throw new Error(`--background: no such picture file: ${text}`);
     if (!fs.statSync(text).isFile()) throw noPicture(text);
     return `url("${pathToFileURL(path.resolve(text)).href}") center / cover no-repeat, #222`;

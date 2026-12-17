@@ -18,7 +18,7 @@
 const fs = require("fs");
 const path = require("path");
 const { parseYaml } = require("./yaml");
-const { jsonText } = require("./pick");
+const { jsonText, TOO_LONG } = require("./pick");
 const { hostFits, plainHost } = require("./address");
 
 const ACTIONS = ["visit", "scroll", "click", "type", "wait", "hover", "key"];
@@ -284,7 +284,10 @@ function normalizeSteps(doc) {
   return { url: top.url ? top.url.trim() : "", hide: hide.map((selector) => selector.trim()), steps: top.steps.map(normalizeStep) };
 }
 
-const notRead = (file, err) => new StepError(`could not read ${file}: ${err.code === "ENOENT" ? "no such file" : err.message}`);
+// A path the system refuses as too long is said so, where Node's words
+// were "ENAMETOOLONG: name too long, open '...'" (see pathsOf() in
+// options.js, which holds it before any work).
+const notRead = (file, err) => new StepError(`could not read ${file}: ${err.code === "ENOENT" ? "no such file" : err.code === "ENAMETOOLONG" ? TOO_LONG : err.message}`);
 
 function readSteps(file) {
   let text;

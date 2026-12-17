@@ -130,9 +130,11 @@ const REFUSED = {
   ENOSPC: "the disk is full",
   EDQUOT: "your disk quota is full",
   // A name longer than the disk takes, or a path longer than the system
-  // takes, as a folder named after a demo steps file's host may be, where
-  // build() in options.js does not read the host: Node's words were
-  // "ENAMETOOLONG: name too long, mkdir '...'", with the whole path.
+  // takes, for a folder that changed under the run: a run holds the folder
+  // it is given, or the one by default, to the names and the room it needs
+  // before any work (namesOf() and pathsOf() in options.js, and for a
+  // demo's steps file's host demo.js). Node's words were "ENAMETOOLONG:
+  // name too long, mkdir '...'", with the whole path.
   ENAMETOOLONG: "its path, or a name in it, is longer than its disk takes",
 };
 const refused = (err) => REFUSED[err.errno === -122 ? "EDQUOT" : err.code];
@@ -314,9 +316,10 @@ const WHY = {
   ENOSPC: "the disk is full",
   EDQUOT: "your disk quota is full",
   // A name longer than the disk takes, or a path longer than the system
-  // takes, as a folder named after a demo steps file's host may be, where
-  // build() in options.js does not read the host: Node's words were
-  // "ENAMETOOLONG: name too long, mkdir '...'", with the whole path.
+  // takes, as an earlier run's file of a longer name than this kit gives
+  // one would make once put aside in the part folder (commit()): the room
+  // a run leaves in its folder is for the names it gives (pathsOf() in
+  // options.js). Node's words were "ENAMETOOLONG: name too long, ...".
   ENAMETOOLONG: "its path, or a name in it, is longer than its disk takes",
 };
 
