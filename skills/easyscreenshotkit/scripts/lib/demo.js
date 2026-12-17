@@ -766,8 +766,10 @@ async function makeDemo(rawUrl, options = {}) {
         if (step.expect && record.opened && placeOf(record.opened) !== placeOf(step.expect)) notes.push(ledNote(step.expect, record.opened));
       }
       for (const skip of outOfTime) notes.push(`Left out ${skip.url}: ${skip.reason}.`);
-      // The page shown last stays up a moment, as a tour's pages do.
-      await recorder.linger(LAST_PAGE);
+      // The page shown last stays up a moment, as a tour's pages do, and a
+      // page that came after the last step is judged before the video is
+      // taken (see ending() in record.js).
+      await recorder.ending(LAST_PAGE);
       alive();
       take = await recorder.finish();
       alive();

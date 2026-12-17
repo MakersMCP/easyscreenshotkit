@@ -589,6 +589,32 @@ class Recorder {
       this.navAt = Date.now();
       this.navUrl = p.url;
     });
+    // A move of the tab's history to another document, by history.back(),
+    // history.forward() or history.go(), as a click on a site's own Back
+    // button makes: Chrome 155 tells no Page.frameRequestedNavigation for
+    // it, but tells it starting with this, a few ms after the call. It is a
+    // move the page asked for, waited for and judged as one (see follow()),
+    // so a click's step waits for the page it brings, and one that cannot be
+    // opened stops the demo at that step. With 0.1.5, which heard of it only
+    // as its document came (see onDocument()), such a page came after the
+    // click's step had ended where it was slow to come, or the machine
+    // busy: the next step judged it, and stopped the demo in its own name,
+    // and where the click was the last step the demo was saved without it,
+    // and without a word. A move within the document (a #hash, or pushState
+    // and the popstate back from it) brings no page and is not waited for
+    // (see onView()), and one back to the tab's blank page, as from the
+    // first page, brings nothing to make ready or judge and comes in as
+    // before (see back()). historyAt: the move followed is one of the tab's
+    // history, whose page the back/forward cache can bring back (see
+    // follow()).
+    tab.on("Page.frameStartedNavigating", (p) => {
+      if (p.frameId !== this.frameId || p.navigationType !== "historyDifferentDocument" || /^about:/i.test(String(p.url))) return;
+      this.askedAt = Date.now();
+      if (this.quiet || this.navAt) return;
+      this.navAt = Date.now();
+      this.navUrl = p.url;
+      this.historyAt = this.navAt;
+    });
     this.watchDocs(tab);
     tab.on("Page.frameNavigated", (p) => this.onDocument(p));
     tab.on("Page.loadEventFired", () => (this.loadedAt = Date.now()));
@@ -792,13 +818,14 @@ class Recorder {
   }
 
   // A new document of the main frame. A visit's is taken in visit(), and one
-  // a request of the page's announced (a link, a form, a script: see
-  // Page.frameRequestedNavigation in open()) where that request is followed
-  // (see follow() and ready()). Any other is taken as a page a link opened
-  // is: one the page went back or forward to in the tab's history, by
-  // history.back(), history.forward() or history.go(), for which Chrome 155
-  // tells no Page.frameRequestedNavigation, whether the back/forward cache
-  // brings it back or it is loaded anew; or one that came after the wait for
+  // a request of the page's announced (a link, a form, a script, or a move
+  // of the tab's history: see Page.frameRequestedNavigation and
+  // Page.frameStartedNavigating in open()) where that move is followed (see
+  // follow() and ready()). Any other is taken as a page a link opened is:
+  // one the back/forward cache brings back, which no request brings,
+  // whether the move of the tab's history that brings it was announced or
+  // not, as one made while another move was awaited; one loaded anew for
+  // such a move that was not announced; or one that came after the wait for
   // its request ended. It comes as the site sends it or as it was left, with
   // nothing of what ready() did to a page before: the clean-up, what hide
   // names and the watch for late boxes work in the document they ran in, and
@@ -1779,6 +1806,11 @@ class Recorder {
     while (Date.now() - started < DOC_WAIT_MS && !this.moveOutcome(at) && !(this.unready >= at) && !this.lost()) await sleep(30);
     if (!(this.committedAt >= at)) {
       this.navAt = 0;
+      // A move of the tab's history whose page the cache brought back (see
+      // Page.frameStartedNavigating in open()): the page before stays up
+      // a moment after the click, as it did where that page was heard of
+      // with the window live (see onDocument()), and back() makes it ready.
+      if (live && this.historyAt === at && this.unready >= at) this.v += NAV_HOLD;
       // The page stays as it is shown. Where the wait ended otherwise than
       // by the stop, a request still out may bring its page yet, which then
       // comes in as a document nothing announced (see onDocument()), or is
@@ -2357,6 +2389,28 @@ class Recorder {
     if (!last || !this.live) return;
     const shown = this.now() - last.t;
     if (shown < seconds) await this.hold(seconds - shown);
+  }
+
+  // The demo's end, after its last step, before the video is taken (see
+  // demo.js): the page shown last lingers (see linger()), and a move still
+  // under way then, or a document that came with nothing announced and is
+  // not made ready yet, as a page the tab's history brings back after the
+  // last step, is followed and judged as a step's is (see runStep()), so one
+  // that cannot be opened stops the demo in its words. With linger() alone
+  // the hold ended as such a page came, the video was taken as it stood,
+  // and the demo was saved without that page and without a word. A page a
+  // move brings lingers too, HOLD_PAGES of them at most, as the holds of one
+  // step follow (see holdWhole()); past them one is still judged, and the
+  // video ends as it comes in. A page to follow once the run's time is up
+  // ends the demo in the words for time, as a hold does.
+  async ending(seconds) {
+    for (let pages = 0; ; pages++) {
+      if (pages <= HOLD_PAGES) await this.linger(seconds);
+      if ((!this.navAt && !this.unready) || this.lost()) return;
+      if (timeLeft() <= 0) throw Object.assign(new Error("time ran out while recording; give more with --timeout"), { cut: true });
+      if (this.navAt) await this.follow();
+      if (this.unready) await this.back();
+    }
   }
 
   // The recording, for compose.js. A demo answers only for the pages its

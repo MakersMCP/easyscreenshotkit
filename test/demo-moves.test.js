@@ -237,7 +237,9 @@ test("a demo's visit holds its pause when the page moves on to another page with
 // tells it (see measure() in record.js): the demo is made, and a preload
 // notes the steps, the wait's hold and the pages followed, and fails the
 // step at a third page followed within the hold, so a hold with no bound
-// fails the test in those words. Not a page that reloads itself 300 ms after
+// fails the test in those words. The demo's end follows and judges the
+// pages the reloads bring while the page shown last lingers, three at
+// most (see ending() in record.js). Not a page that reloads itself 300 ms after
 // its load event, as here before: such a page is replaced while ready()
 // still makes it ready, at every depth, so none of its pages is made ready,
 // and since the last depth takes the document such a move brought as one
@@ -286,6 +288,11 @@ for (const name of ["follow", "back"]) {
     return real.apply(this, args);
   };
 }
+const ending = Recorder.prototype.ending;
+Recorder.prototype.ending = function (...args) {
+  tell("ending");
+  return ending.apply(this, args);
+};
 `,
   );
   const out = path.join(root, "out");
@@ -306,11 +313,16 @@ for (const name of ["follow", "back"]) {
     // the step follows after it: the page the hold left, and a document that
     // came with nothing announced meanwhile, as after a click's page (see
     // runStep() in record.js).
-    const step = lines.slice(lines.indexOf("step wait"));
+    const step = lines.slice(lines.indexOf("step wait"), lines.indexOf("ending"));
     const inHold = step.slice(step.indexOf("hold") + 1, step.indexOf("held"));
     const after = step.slice(step.indexOf("held") + 1);
     assert.deepEqual([step.filter((line) => line === "hold").length, inHold.length, inHold.every((line) => line.endsWith(" in the hold"))], [1, 2, true], why);
     assert.ok(after.length >= 1 && after.length <= 2 && after.every((line) => /^(follow|back)$/.test(line)), why);
+    // The demo's end, as the page shown last lingers: the page's reloads
+    // then are followed and judged too, HOLD_PAGES and one more at most
+    // (see ending() in record.js).
+    const ended = lines.slice(lines.indexOf("ending") + 1);
+    assert.ok(lines.includes("ending") && ended.length <= 3 && ended.every((line) => /^(follow|back)$/.test(line)), why);
     assert.equal(wait.opened, `${origin}/`, why);
     assert.ok(wait.end - wait.start < 3, `the wait was recorded as ${(wait.end - wait.start).toFixed(3)} s. ${why}`);
   } finally {

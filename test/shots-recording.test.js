@@ -18,7 +18,7 @@ const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/e
 const { guardFor, KEPT_OUT } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { watchRequests, watchFiles } = require("../skills/easyscreenshotkit/scripts/lib/page");
-const { Recorder, FADE, HOLD_MS, DOC_WAIT_MS, READY_TRIES } = require("../skills/easyscreenshotkit/scripts/lib/record");
+const { Recorder, FADE, NAV_HOLD, HOLD_MS, DOC_WAIT_MS, READY_TRIES } = require("../skills/easyscreenshotkit/scripts/lib/record");
 const { refusalNotes, pageEntries } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { layoutOf, stateAt } = require("../skills/easyscreenshotkit/scripts/lib/compose");
@@ -836,6 +836,142 @@ test("a page a demo's click brings back with history.back() that answers 500 now
         const why = `${first}: the tab's documents came as ${kinds.join(", ")}`;
         assert.equal(stopped ? stopped.message : "the demo went on", words, why);
         assert.ok(asked[first] >= 2, why);
+      } finally {
+        await recorder.close();
+      }
+    }
+  } finally {
+    await chrome.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A move of the tab's history within the page, as a click whose script goes
+// back past the entry the page added with pushState, brings no page (see
+// Page.frameStartedNavigating in open() in record.js, and onView()): it is
+// not waited for, and the recording goes on in the window it was in, with
+// no cut. Taken as a move, it would stop the video at the click, wait for
+// a page that never comes and start a window anew with a fade.
+test("a click whose script goes back within the page is not waited for: the recording goes on in its window", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const { server, origin } = await serve((req, res) => {
+    if (req.url !== "/within") return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Within", '<h1>Within</h1><button id="back" onclick="history.back()" style="font-size:40px">Back</button><div style="height:1400px"></div><script>history.pushState({}, "", "#later");</script>'));
+  });
+  const root = tempDir();
+  setTimeLimit(110_000);
+  const chrome = await launch();
+  try {
+    chrome.guard = await guardFor(`${origin}/`);
+    const recorder = new Recorder(chrome, { dir: fs.mkdtempSync(path.join(root, "frames-")), base: `${origin}/` });
+    await recorder.open();
+    try {
+      await recorder.run({ action: "visit", url: "/within" });
+      assert.equal(recorder.url, `${origin}/within#later`);
+      const [windows, cuts] = [recorder.windows.length, recorder.take.cuts.length];
+      const record = await recorder.run({ action: "click", target: { css: "#back" }, zoom: false });
+      assert.equal(recorder.url, `${origin}/within`, "the page went back within itself");
+      assert.deepEqual([recorder.windows.length, recorder.take.cuts.length, recorder.navAt, record.opened], [windows, cuts, 0, undefined]);
+    } finally {
+      await recorder.close();
+    }
+  } finally {
+    await chrome.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A click whose script goes back to a page the back/forward cache keeps
+// shows the click: the page before stays up NAV_HOLD after the press, as
+// after a click on a link, before the page comes in made ready (see
+// follow() in record.js). Followed as a move of the tab's history, the
+// video stopped at the move, a few ms after the press, and the cache's page
+// came in at once, where heard of only as it came, with the window live,
+// it had come in NAV_HOLD after the press (see onDocument()).
+test("a click that goes back to a page the back/forward cache keeps shows the click before that page comes in", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/kept") return res.writeHead(200, html).end(page("Kept", '<h1>Kept</h1><div style="height:1400px"></div>'));
+    if (req.url === "/next") return res.writeHead(200, html).end(page("Next", '<h1>Next</h1><button id="back" onclick="history.back()" style="font-size:40px">Back</button><div style="height:1400px"></div>'));
+    res.writeHead(404).end("not found");
+  });
+  const root = tempDir();
+  setTimeLimit(110_000);
+  const chrome = await launch();
+  try {
+    chrome.guard = await guardFor(`${origin}/`);
+    const recorder = new Recorder(chrome, { dir: fs.mkdtempSync(path.join(root, "frames-")), base: `${origin}/` });
+    await recorder.open();
+    const kinds = [];
+    recorder.tab.on("Page.frameNavigated", (p) => {
+      if (p.frame && !p.frame.parentId) kinds.push(`${p.type} ${String(p.frame.url).replace(origin, "")}`);
+    });
+    try {
+      await recorder.run({ action: "visit", url: "/kept" });
+      await recorder.run({ action: "visit", url: "/next" });
+      const record = await recorder.run({ action: "click", target: { css: "#back" }, zoom: false });
+      assert.equal(kinds.at(-1), "BackForwardCacheRestore /kept", kinds.join(", "));
+      assert.equal(record.opened, `${origin}/kept`);
+      const pressed = recorder.take.clicks.at(-1).t;
+      const came = recorder.take.urls.at(-1);
+      assert.equal(came.url, `${origin}/kept`);
+      assert.ok(came.t - pressed >= NAV_HOLD, `the page came in ${came.t - pressed} s after the press`);
+    } finally {
+      await recorder.close();
+    }
+  } finally {
+    await chrome.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A page the tab's history brings back once the last step has ended, as one
+// a page's own timer goes back to, is judged at the demo's end, before the
+// video is taken (see ending() in record.js): one that cannot be opened
+// stops the demo in its words, and one that answers comes in and is shown.
+// The test goes back itself once the click, the last step, has ended, and
+// waits for the recorder to hear of the move. With the end before, the page
+// shown last lingered and the video was taken as it stood: both pages were
+// left out of it, and the demo was saved without a word.
+test("a page the tab's history brings back after the last step is judged at the demo's end: one that cannot be opened stops the demo, and one that answers is shown", { skip: noBrowser, timeout: 180_000 }, async () => {
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const noStore = { ...html, "Cache-Control": "no-store" };
+  const tall = '<div style="height:1400px"></div>';
+  const asked = {};
+  const { server, origin } = await serve((req, res) => {
+    const n = (asked[req.url] = (asked[req.url] || 0) + 1);
+    if (req.url === "/gone" || req.url === "/late") {
+      if (n === 1) return res.writeHead(200, noStore).end(page(req.url.slice(1), `<h1>${req.url.slice(1)}</h1>${tall}`));
+      return setTimeout(() => (req.url === "/gone" ? req.socket.destroy() : res.writeHead(200, noStore).end(page("Late again", `<h1>Late again</h1>${tall}`))), 2_500);
+    }
+    if (req.url === "/cookie") return res.writeHead(200, html).end(page("Cookie", `<h1>Cookie</h1><button id="stay" style="font-size:40px">Stay</button>${tall}<script>document.cookie = "seen=" + Date.now() + "; path=/";</script>`));
+    res.writeHead(404).end("not found");
+  });
+  const root = tempDir();
+  setTimeLimit(170_000);
+  const chrome = await launch();
+  try {
+    chrome.guard = await guardFor(`${origin}/`);
+    for (const [first, words] of [["/gone", `${origin}/gone could not be opened.`], ["/late", ""]]) {
+      const recorder = new Recorder(chrome, { dir: fs.mkdtempSync(path.join(root, "frames-")), base: `${origin}/` });
+      await recorder.open();
+      try {
+        await recorder.run({ action: "visit", url: first });
+        await recorder.run({ action: "visit", url: "/cookie" });
+        await recorder.run({ action: "click", target: { css: "#stay" }, zoom: false });
+        await recorder.tab.send("Runtime.evaluate", { expression: "history.back()" });
+        for (let i = 0; i < 400 && !recorder.navAt && !recorder.unready; i++) await sleep(25);
+        let ended = "";
+        try {
+          await recorder.ending(1.1);
+        } catch (err) {
+          ended = err.message;
+        }
+        assert.equal(ended, words, first);
+        assert.ok(asked[first] >= 2, first);
+        if (!words) assert.deepEqual(recorder.pages.map((one) => [one.url.replace(origin, ""), one.title]).at(-1), ["/late", "Late again"]);
       } finally {
         await recorder.close();
       }

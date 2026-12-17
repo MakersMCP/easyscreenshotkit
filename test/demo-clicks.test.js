@@ -1278,3 +1278,69 @@ test("the demo's progress prints a step's label on one line, with nothing in it 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// A click on the site's own Back button, whose script goes back in the tab's
+// history to a page loaded anew (sent with no-store, the next page having
+// set a cookie, so Chrome 155 keeps no copy of it): the click's step waits
+// for that page and judges it, as it does a page a link opens (see
+// Page.frameStartedNavigating in open() in record.js). The server here
+// answers the page the second time 2.5 s after it is asked, past the
+// click's own pause: a page that cannot be opened then, as its connection
+// ends, stops the demo at the click, in words that name it, whether the
+// click is the last step or not, and nothing is saved; one that answers 200
+// then is the page the click opened, and the demo goes on with it. With
+// 0.1.5 and 0.2.0's builds before, nothing told the click's step of such a
+// move: a page that came after the step had ended was left to the next
+// step, which stopped the demo in its own name ("step 4 (wait)"), and
+// where the click was the last step the demo was saved without the page
+// and without a word, as the demo's end looked at nothing that came after
+// the last step (see ending() in record.js).
+test("a click that goes back in the tab's history waits for the page it brings: one that cannot be opened stops the demo at the click, also as the last step, and one that answers late is the page the click opened", { skip: missing, timeout: 300_000 }, async () => {
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const noStore = { ...html, "Cache-Control": "no-store" };
+  const tall = '<div style="height:1400px"></div>';
+  const asked = {};
+  const { server, origin } = await serve((req, res) => {
+    const at = req.url.split("?")[0];
+    const n = (asked[at] = (asked[at] || 0) + 1);
+    if (at === "/gone" || at === "/late") {
+      if (n === 1) return res.writeHead(200, noStore).end(page(at === "/gone" ? "Gone" : "Late", `<h1>${at.slice(1)}</h1>${tall}`));
+      // The second time, 2.5 s after it is asked: the connection ends, or
+      // the page comes.
+      return setTimeout(() => (at === "/gone" ? req.socket.destroy() : res.writeHead(200, noStore).end(page("Late again", `<h1>Late again</h1>${tall}`))), 2_500);
+    }
+    if (at === "/cookie") return res.writeHead(200, html).end(page("Cookie", `<h1>Cookie</h1><button id="back" onclick="history.back()" style="font-size:40px">Back</button>${tall}<script>document.cookie = "seen=" + Date.now() + "; path=/";</script>`));
+    res.writeHead(404).end("not found");
+  });
+  const root = tempDir();
+  const demo = async (name, steps) => {
+    for (const key of Object.keys(asked)) delete asked[key];
+    const file = path.join(root, `${name}.yaml`);
+    fs.writeFileSync(file, steps);
+    const dir = path.join(root, name);
+    try {
+      await makeDemo(`${origin}/`, { dir, steps: file, gif: false, timeLimit: 200_000 });
+      return { dir, json: JSON.parse(fs.readFileSync(path.join(dir, "steps.json"), "utf8")) };
+    } catch (err) {
+      return { dir, err };
+    }
+  };
+  const back = (first) => `steps:\n  - visit: ${first}\n  - visit: /cookie\n  - click: "#back"\n    zoom: false\n`;
+  try {
+    for (const [name, steps] of [["last", back("/gone")], ["then", `${back("/gone")}  - wait: 1\n`]]) {
+      const run = await demo(name, steps);
+      assert.equal(run.err ? run.err.message : "the demo was saved", `step 3 (click): ${origin}/gone could not be opened.`, name);
+      assert.equal(fs.existsSync(run.dir), false, name);
+      assert.ok(asked["/gone"] >= 2, name);
+    }
+    const late = await demo("late", back("/late"));
+    assert.ok(late.json, late.err && late.err.message);
+    assert.equal(late.json.steps[2].opened, `${origin}/late`);
+    assert.deepEqual(late.json.pages.map((one) => [one.url.replace(origin, ""), one.title]), [["/late", "Late"], ["/cookie", "Cookie"], ["/late", "Late again"]]);
+    assert.ok(asked["/late"] >= 2);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
