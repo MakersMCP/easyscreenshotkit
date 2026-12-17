@@ -3701,8 +3701,15 @@ test("the proxy tells a request it refused for the length of its head by the add
 // with the first request for it counted, which reached nothing, it was said
 // to be too long, 3 of 3 (Chrome 155). A path of 300,000 characters on such
 // a first visit keeps the proxy's words.
-test("an address whose request head is longer than the proxy takes is said so, and a site's own empty 400 is not", { skip: noBrowser, timeout: 120_000 }, async () => {
-  setTimeLimit(120_000);
+// The test's work took 9 to 20 s in the release suites and 14 s here at a
+// load of about 30. Held to two CPUs beside six processes that spin there,
+// it took 30 s, and held to one beside 8, 16 and 24, 67 s, 105 s and past
+// the 120 s it had, each of its steps slower alike, as it ran past them in
+// infernevm:22.04 beside both whole suites (821c055). So it has 600 s, and
+// the kit's calls 590 s, a bound against a hang alone (kit lessons 8.17):
+// beside 24 it took 143 s.
+test("an address whose request head is longer than the proxy takes is said so, and a site's own empty 400 is not", { skip: noBrowser, timeout: 600_000 }, async () => {
+  setTimeLimit(590_000);
   const { shownAddress } = require("../skills/easyscreenshotkit/scripts/lib/address");
   const long = (origin) => `${origin}/${"p".repeat(300_000)}`;
   // 40 cookies of 4,000 bytes at each of two redirects, from a server that
