@@ -200,8 +200,8 @@ demo drives the browser over a pipe, so the browser opens no port; the
 demo's one port is that proxy's, on 127.0.0.1.`;
 
 // The demo's options where none is given, kept in options.js, whose
-// build() starts a demo's from them (see DEMO_DEFAULTS there); makersmcp's
-// facts test reads its fps here.
+// build() starts a demo's from them (see DEMO_DEFAULTS there, where
+// makersmcp's tests/facts.test.mjs reads the fps).
 const DEFAULTS = DEMO_DEFAULTS;
 
 // The demo's options a command line after the word demo gives, read as the

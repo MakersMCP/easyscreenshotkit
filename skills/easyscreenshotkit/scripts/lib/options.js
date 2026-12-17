@@ -175,7 +175,8 @@ const exampleOf = (r, command) => EXAMPLES[command][r.from === "params" ? 1 : 0]
 // here (DEFAULTS there): build() requires nothing as it runs, as makersmcp
 // and MakersMCP-Api judge a call with it in a worker thread before any job
 // (the lead's decision of 2026-12-17), where a require("./demo") in it read
-// the disk to find demo.js.
+// the disk to find demo.js. makersmcp's tests/facts.test.mjs reads the fps
+// from this line, as fps: <number>, theme, so the two stay in that order.
 const DEMO_DEFAULTS = { pages: 4, extra: [], hide: [], zoom: 1.5, frame: true, background: "", fps: 30, theme: "light", lang: "", reducedMotion: false, clean: true, gif: true, json: false, timeout: 900 };
 
 // The form of the values a run's work reads first, for a run made with the
