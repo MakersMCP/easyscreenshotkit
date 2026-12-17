@@ -169,10 +169,11 @@ async function fixture({ hold = null } = {}) {
 }
 
 // The CLI in a child process. Not spawnSync: the test's own server must go on
-// answering while the child runs. preload: a script Node loads first.
-function runCli(args, { env = process.env, preload = "" } = {}) {
+// answering while the child runs. preload: a script Node loads first; cwd:
+// the folder it starts in, the test's own where none is given.
+function runCli(args, { env = process.env, preload = "", cwd } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [...(preload ? ["--require", preload] : []), CLI, ...args], { env });
+    const child = spawn(process.execPath, [...(preload ? ["--require", preload] : []), CLI, ...args], { env, cwd });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));

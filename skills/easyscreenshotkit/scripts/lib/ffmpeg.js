@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
 const programs = require("./programs");
+const { wholePath } = require("./program");
 const { timeLeft } = require("./time");
 
 // Where package managers put it, for an agent or app whose PATH is short.
@@ -149,7 +150,10 @@ const EXIT_GRACE_MS = 1_000;
 
 function run(binary, args, { timeout = 600_000, cwd = undefined } = {}) {
   return new Promise((resolve, reject) => {
-    const child = track(spawn(binary, args, { cwd, stdio: ["ignore", "pipe", "pipe"] }));
+    // PATH's absolute folders alone, as every program the kit starts gets
+    // them (program.js wholePath()): a wrapper script that starts a program
+    // by its name finds none in the folder it starts in.
+    const child = track(spawn(binary, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: wholePath(process.env) }));
     let stdout = "";
     let stderr = "";
     let late = false;
@@ -335,7 +339,7 @@ function startVideo(binary, file, { fps, encoder }) {
       "-metadata", "comment=Recorded with easyscreenshotkit",
       file,
     ],
-    { stdio: ["pipe", "ignore", "pipe"] },
+    { stdio: ["pipe", "ignore", "pipe"], env: wholePath(process.env) },
   ));
   let stderr = "";
   let failed = null;

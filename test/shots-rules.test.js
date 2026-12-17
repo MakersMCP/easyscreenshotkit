@@ -1612,6 +1612,79 @@ test("the browser starts with no display, a session bus where nothing listens, a
   }
 });
 
+// Every program a run starts gets PATH's absolute folders alone, the
+// browser after its stand-ins (program.js wholePath()). A folder of PATH
+// named from the folder a program starts in, "", "." or a relative one as
+// bin or ./bin, was handed on, and the browser and ffmpeg started in the
+// folder the run was started in, so where such a folder came first on the
+// run's PATH, a program either started by its name was one of that name in
+// that folder, or in one named from it: google-chrome on PATH, the browser
+// the kit finds there on Linux, is a script that starts readlink, dirname,
+// mkdir and cat by their names before Chrome. Here launchers of the test's
+// own, as CHROME_PATH and FFMPEG_PATH, note the PATH they are given and
+// start readlink and dirname by their names, as google-chrome's does, and
+// then the browser or ffmpeg; a dirname put in the folder the run starts
+// in, and one in bin in it, note that they ran. The screenshots are made
+// under a PATH whose first and last entries are "", ".", bin or ./bin, and
+// a demo with its GIF under one that starts with all four: neither dirname
+// runs, and each launcher is given PATH's absolute folders in their order,
+// the browser's after its stand-ins.
+test("every program a run starts gets PATH's absolute folders alone, the browser after its stand-ins, so none it starts by its name comes from the folder the run started in", { skip: (process.platform !== "linux" && "the stand-ins are made on Linux only") || noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 300_000 }, async () => {
+  const root = tempDir();
+  const work = path.join(root, "work");
+  const ran = path.join(root, "ran.log");
+  const said = path.join(root, "path.log");
+  fs.mkdirSync(path.join(work, "bin"), { recursive: true });
+  // A dirname that notes where it is, then answers as dirname does for a
+  // whole path.
+  for (const dir of [work, path.join(work, "bin")]) fs.writeFileSync(path.join(dir, "dirname"), `#!/bin/sh\necho ${sh(dir)} >> ${sh(ran)}\nprintf '%s\\n' "\${1%/*}"\n`, { mode: 0o755 });
+  const launcher = (name, program) => {
+    const file = path.join(root, name);
+    fs.writeFileSync(file, `#!/bin/sh\nprintf '%s %s\\n' ${sh(name)} "$PATH" >> ${sh(said)}\nwrapper="$(readlink -f "$0")"\nhere="$(dirname "$wrapper")"\nexec ${sh(program)} "$@"\n`, { mode: 0o755 });
+    return file;
+  };
+  const programs = { CHROME_PATH: launcher("browser", findChrome()), FFMPEG_PATH: launcher("ffmpeg", findFfmpeg()) };
+  const rest = process.env.PATH;
+  const whole = rest.split(path.delimiter).filter((one) => path.isAbsolute(one));
+  // Each start a launcher noted: its name and the PATH it was given.
+  const given = () => fs.readFileSync(said, "utf8").trim().split("\n").map((line) => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1).split(path.delimiter)]);
+  const noneRan = (what) => assert.equal(fs.existsSync(ran), false, `${what}: ${fs.existsSync(ran) ? fs.readFileSync(ran, "utf8") : ""}`);
+  const { server, origin } = await serve((req, res) => {
+    if (req.url !== "/") return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(simple("Home"));
+  });
+  try {
+    for (const [n, dir] of ["", ".", "bin", "./bin"].entries()) {
+      fs.rmSync(said, { force: true });
+      const out = path.join(root, `shots-${n}`);
+      const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", out], { cwd: work, env: { ...process.env, ...programs, PATH: [dir, rest, dir].join(path.delimiter) } });
+      assert.equal(run.status, 0, `${JSON.stringify(dir)}: ${run.stderr}`);
+      assert.ok(fs.existsSync(path.join(out, "manifest.json")), JSON.stringify(dir));
+      noneRan(JSON.stringify(dir));
+      for (const [name, PATH] of given()) {
+        assert.equal(name, "browser", JSON.stringify(dir));
+        assert.equal(path.basename(PATH[0]), "easyscreenshotkit-handlers", JSON.stringify(dir));
+        assert.deepEqual(PATH.slice(1), whole, JSON.stringify(dir));
+      }
+    }
+    fs.rmSync(said, { force: true });
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 1\n`);
+    const demo = await runCli(["demo", "--steps", steps, "--out", path.join(root, "demo")], { cwd: work, env: { ...process.env, ...programs, PATH: ["", ".", "bin", "./bin", rest].join(path.delimiter) } });
+    assert.equal(demo.status, 0, demo.stderr);
+    noneRan("the demo");
+    const starts = given();
+    assert.deepEqual([...new Set(starts.map(([name]) => name))].sort(), ["browser", "ffmpeg"]);
+    for (const [name, PATH] of starts) {
+      if (name === "browser") assert.equal(path.basename(PATH[0]), "easyscreenshotkit-handlers");
+      assert.deepEqual(name === "browser" ? PATH.slice(1) : PATH, whole, name);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The stand-ins are links, each to itself, and so is the lock of the
 // browser's profile: in a temp folder on a disk that takes no symbolic
 // links, as some mounted ones are, the browser cannot start either. The

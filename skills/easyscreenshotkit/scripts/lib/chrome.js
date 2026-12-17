@@ -18,6 +18,7 @@ const { timeLeft, sleep } = require("./time");
 const { NOT_WEB, UPDATER_HOST, unescaped, shownAddress, digestOf } = require("./address");
 const { startProxy, authorityOfUrl, keyOfUrl, siteOf, wordsFor, RECORDS_MOST, HEADERS_MAX } = require("./proxy");
 const programs = require("./programs");
+const { wholePath } = require("./program");
 
 const MAC = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -1614,7 +1615,9 @@ function notRun(binary, stderr) {
 }
 
 // The browser's environment: the run's, with more (see configIn and
-// standIns). On Linux it has no display either, as it draws headless: the
+// standIns), and PATH's absolute folders alone, after the stand-ins on
+// Linux (program.js wholePath()), as every program the kit starts gets
+// them. On Linux it has no display either, as it draws headless: the
 // desktop's display, X11's or Wayland's, is a way to the desktop too, for
 // the browser and for what it starts. DISPLAY is unset, and so is
 // WAYLAND_SOCKET, a connection handed down open. WAYLAND_DISPLAY is a path
@@ -1629,7 +1632,7 @@ function browserEnv(profile, more) {
     delete env.WAYLAND_SOCKET;
     env.WAYLAND_DISPLAY = path.resolve(profile, "easyscreenshotkit-no-display");
   }
-  return env;
+  return wholePath(env);
 }
 
 // On Linux the browser hands an address of a kind it does not open itself,
@@ -1658,14 +1661,20 @@ function browserEnv(profile, more) {
 // audit's EFK-P13 and P27, D6 of its I2 design). A shell looks on PATH by
 // itself and goes past such a link to a program of that name later on
 // PATH, so this holds for programs started as the browser starts them.
-// The rest of PATH stays as it was. Returns the browser's PATH and bus,
-// once its PATH starts with the folder of stand-ins and each of those
-// names there is a link the system cannot follow, or { problem }: why
-// not, as the temp folder is on a disk that takes no symbolic links,
-// where the browser could not make the lock of its profile either, it
-// cannot be written, as on a disk or a quota that is full, or the temp
-// folder's path has in it the character that parts the folders of PATH,
-// which led the browser to the real programs.
+// After the stand-ins come PATH's absolute folders alone, in their order
+// (program.js wholePath()): a folder of PATH named from the folder a
+// program starts in, as "", "." and bin or ./bin are, was handed on, and
+// google-chrome on PATH, the browser the kit finds there, is a script that
+// starts readlink, dirname, mkdir and cat by their names before the
+// browser, in the folder the run started in, so a program of such a name
+// there, or in a folder named from there, ran where such a folder came
+// first. Returns the browser's PATH and bus, once its PATH starts with the
+// folder of stand-ins and each of those names there is a link the system
+// cannot follow, or { problem }: why not, as the temp folder is on a disk
+// that takes no symbolic links, where the browser could not make the lock
+// of its profile either, it cannot be written, as on a disk or a quota that
+// is full, or the temp folder's path has in it the character that parts the
+// folders of PATH, which led the browser to the real programs.
 const HANDED_TO = ["xdg-open", "xdg-email", "x-www-browser", "www-browser", "sensible-browser"];
 const ASKED = ["xdg-settings", "xdg-mime"];
 
@@ -1683,7 +1692,7 @@ function loops(file) {
 
 function standIns(profile) {
   const dir = path.resolve(profile, "easyscreenshotkit-handlers");
-  const PATH = `${dir}${path.delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`;
+  const { PATH } = wholePath(process.env, { first: [dir] });
   let failed = null;
   try {
     fs.mkdirSync(dir);
