@@ -237,9 +237,9 @@ test("a demo's visit holds its pause when the page moves on to another page with
 // tells it (see measure() in record.js): the demo is made, and a preload
 // notes the steps, the wait's hold and the pages followed, and fails the
 // step at a third page followed within the hold, so a hold with no bound
-// fails the test in those words. The demo's end follows and judges the
-// pages the reloads bring while the page shown last lingers, three at
-// most (see ending() in record.js). Not a page that reloads itself 300 ms after
+// fails the test in those words, a hold at a time. The demo's end follows
+// and judges the pages the reloads bring while the page shown last stays
+// up, three at most (see ending() in record.js). Not a page that reloads itself 300 ms after
 // its load event, as here before: such a page is replaced while ready()
 // still makes it ready, at every depth, so none of its pages is made ready,
 // and since the last depth takes the document such a move brought as one
@@ -272,6 +272,7 @@ Recorder.prototype.run = function (step) {
 };
 Recorder.prototype.holdWhole = async function (...args) {
   holding++;
+  followed = 0;
   tell("hold");
   try {
     return await holdWhole.apply(this, args);
@@ -318,13 +319,78 @@ Recorder.prototype.ending = function (...args) {
     const after = step.slice(step.indexOf("held") + 1);
     assert.deepEqual([step.filter((line) => line === "hold").length, inHold.length, inHold.every((line) => line.endsWith(" in the hold"))], [1, 2, true], why);
     assert.ok(after.length >= 1 && after.length <= 2 && after.every((line) => /^(follow|back)$/.test(line)), why);
-    // The demo's end, as the page shown last lingers: the page's reloads
-    // then are followed and judged too, HOLD_PAGES and one more at most
-    // (see ending() in record.js).
-    const ended = lines.slice(lines.indexOf("ending") + 1);
-    assert.ok(lines.includes("ending") && ended.length <= 3 && ended.every((line) => /^(follow|back)$/.test(line)), why);
+    // The demo's end, held as a wait's hold, as the page shown last stays
+    // up: the page's reloads then are followed and judged too, HOLD_PAGES
+    // within the hold and one more after it at most (see ending() in
+    // record.js).
+    const ended = lines.slice(lines.indexOf("ending") + 1).filter((line) => /^(follow|back)/.test(line));
+    assert.ok(lines.includes("ending") && ended.length <= 3, why);
     assert.equal(wait.opened, `${origin}/`, why);
     assert.ok(wait.end - wait.start < 3, `the wait was recorded as ${(wait.end - wait.start).toFixed(3)} s. ${why}`);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The demo's end, after its last step (see ending() in record.js), lets a
+// move that brings no page go, as a hold does (see holdWhole()), and
+// follows HOLD_PAGES and one more at most: a demo whose last click has its
+// page ask for a refused address every 100 ms, for an address of a scheme
+// of its own every 150 ms, or for one that answers 204 every 200 ms, is
+// made in about the time 0.1.5 took (10.8 s, 13.5 s and 11.7 s with
+// --timeout 120 in the verify of 50d0742), where 50d0742's end followed
+// each such move as it came, about 150 in 52 s, the next one under way each
+// time, ran out the run's time and saved nothing, a hosted worker held 15
+// minutes at the default 900 s. A preload counts what the end follows; the
+// run's own --timeout of 120 s is a bound against a hang alone.
+test("a demo's end lets go a move that brings no page and follows three pages at most: a last click whose page keeps asking for a refused address, an address of its own scheme or a 204 is made", { skip: missing, timeout: 900_000 }, async () => {
+  const page = (title, script) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">${title}</h1><button id="go" style="margin:40px;font:40px sans-serif">Go</button><script>${script}</script></body></html>`;
+  const every = (ms, target) => `document.getElementById("go").addEventListener("click", () => { let n = 0; setInterval(() => { location.href = ${target}; }, ${ms}); });`;
+  const { server, origin } = await serve((req, res) => {
+    const html = { "Content-Type": "text/html; charset=utf-8" };
+    if (req.url === "/refused") return res.writeHead(200, html).end(page("Refused", every(100, '"http://10.0.0.1:8080/" + n++')));
+    if (req.url === "/scheme") return res.writeHead(200, html).end(page("Scheme", every(150, '"acme-app://open/" + n++')));
+    if (req.url === "/empty") return res.writeHead(200, html).end(page("Empty", every(200, '"/nothing?" + n++')));
+    if (req.url.startsWith("/nothing")) return res.writeHead(204).end();
+    res.writeHead(404).end();
+  });
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-end-"));
+  const told = path.join(root, "told.txt");
+  const preload = path.join(root, "told.js");
+  const lib = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/lib");
+  fs.writeFileSync(
+    preload,
+    `const fs = require("fs");
+const { Recorder } = require(${JSON.stringify(path.join(lib, "record"))});
+const tell = (line) => fs.appendFileSync(${JSON.stringify(told)}, line + "\\n");
+for (const name of ["ending", "follow", "back"]) {
+  const real = Recorder.prototype[name];
+  Recorder.prototype[name] = function (...args) {
+    tell(name);
+    return real.apply(this, args);
+  };
+}
+`,
+  );
+  try {
+    for (const name of ["refused", "scheme", "empty"]) {
+      fs.rmSync(told, { force: true });
+      const steps = path.join(root, `${name}.yaml`);
+      fs.writeFileSync(steps, `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n    zoom: false\n`);
+      const out = path.join(root, name);
+      const run = await new Promise((resolve) => {
+        const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "120", "--out", out]);
+        let stderr = "";
+        child.stderr.on("data", (d) => (stderr += d));
+        child.on("close", (status) => resolve({ status, stderr }));
+      });
+      const lines = fs.existsSync(told) ? fs.readFileSync(told, "utf8").trim().split("\n") : [];
+      const end = lines.slice(lines.indexOf("ending") + 1);
+      const why = `${name}: the end followed ${end.length}; ${run.stderr.slice(-400)}`;
+      assert.equal(run.status, 0, why);
+      assert.ok(lines.includes("ending") && end.length <= 3, why);
+    }
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

@@ -2392,25 +2392,38 @@ class Recorder {
   }
 
   // The demo's end, after its last step, before the video is taken (see
-  // demo.js): the page shown last lingers (see linger()), and a move still
-  // under way then, or a document that came with nothing announced and is
-  // not made ready yet, as a page the tab's history brings back after the
-  // last step, is followed and judged as a step's is (see runStep()), so one
-  // that cannot be opened stops the demo in its words. With linger() alone
-  // the hold ended as such a page came, the video was taken as it stood,
-  // and the demo was saved without that page and without a word. A page a
-  // move brings lingers too, HOLD_PAGES of them at most, as the holds of one
-  // step follow (see holdWhole()); past them one is still judged, and the
-  // video ends as it comes in. A page to follow once the run's time is up
-  // ends the demo in the words for time, as a hold does.
+  // demo.js). The page shown last stays up seconds of the video from when
+  // it came, held as a wait's are (see holdWhole()): a move the page makes
+  // meanwhile that brings no page, to a refused address, an address of
+  // another kind or one answered 204, is let go and the page stays on
+  // camera, and one that brings a page is followed and judged, HOLD_PAGES
+  // at most, as the holds of one step follow. Then a move still under way,
+  // waited for as follow() waits, DOC_WAIT_MS at most, is followed and
+  // judged where it brings a page, and let go where it brings none, and else
+  // a document that came with nothing announced and is not made ready, as a
+  // page the tab's history brings back after the last step, is judged (see
+  // back()): one page more at most, so the end follows HOLD_PAGES and one
+  // more, and a page that cannot be opened stops the demo in its words.
+  // With linger() alone the hold ended as such a page came, the video was
+  // taken as it stood, and the demo was saved without that page and without
+  // a word. Following each move as it came, the end of 50d0742 followed a
+  // page that asked for a refused address every 100 ms 283 times, the next
+  // move under way each time, until the run's time was up, and saved
+  // nothing in the words for time, which more time would not have helped.
   async ending(seconds) {
-    for (let pages = 0; ; pages++) {
-      if (pages <= HOLD_PAGES) await this.linger(seconds);
-      if ((!this.navAt && !this.unready) || this.lost()) return;
-      if (timeLeft() <= 0) throw Object.assign(new Error("time ran out while recording; give more with --timeout"), { cut: true });
-      if (this.navAt) await this.follow();
-      if (this.unready) await this.back();
+    const last = this.take.urls[this.take.urls.length - 1];
+    if (last && this.live) {
+      const shown = this.now() - last.t;
+      if (shown < seconds) await this.holdWhole(seconds - shown, null, { pages: 0 });
     }
+    const at = this.navAt;
+    if (at && !this.unready && !this.lost()) {
+      const started = Date.now();
+      while (Date.now() - started < DOC_WAIT_MS && !this.moveOutcome(at) && !(this.unready >= at) && !this.lost()) await sleep(30);
+      if (this.moveOutcome(at) === "page") return void (await this.follow());
+      if (!(this.unready >= at)) this.navAt = 0;
+    }
+    if (this.unready && !this.lost()) await this.back();
   }
 
   // The recording, for compose.js. A demo answers only for the pages its
