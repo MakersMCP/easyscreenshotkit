@@ -727,7 +727,7 @@ test("addresses, page names and the site's name", () => {
   // The query of the address given goes with a view of it, and a --page
   // with a query and a route keeps both.
   assert.deepEqual(pagesAsked(["#/light", "/app/?mode=b#/plants"], "https://acme.com/app/?mode=a#/today", home), ["https://acme.com/app/?mode=a#/light", "https://acme.com/app/?mode=b#/plants"]);
-  assert.throws(() => pagesAsked(["https://other.com/#/x"], "https://acme.com/", home), /is not a page of acme\.com/);
+  assert.throws(() => pagesAsked(["https://other.com/#/x"], "https://acme.com/", home), /is not a page of `acme\.com`/);
   // The host given with the one dot that can end a name is the same site,
   // as the rule for the addresses a run opens reads it, where such a --page
   // stopped the run before any work.

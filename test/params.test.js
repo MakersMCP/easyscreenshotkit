@@ -491,7 +491,7 @@ test("a file --params-once refuses is left as it was, byte for byte, and the ref
     [write("left-blank-demo.json", { command: "demo", url: "  " }), 1, 'Give a website address, for example: {"command": "demo", "url": "acme.com"}'],
     [write("left-empty-demo.json", { command: "demo", url: "" }), 1, 'Give a website address, for example: {"command": "demo", "url": "acme.com"}'],
     [write("left-space.json", { url: "https://ac me.com/" }), 1, "Not a web address: https://ac me.com/"],
-    [write("left-page.json", { url: "acme.com", page: ["https://other.example/"] }), 1, "--page https://other.example/ is not a page of acme.com"],
+    [write("left-page.json", { url: "acme.com", page: ["https://other.example/"] }), 1, "--page https://other.example/ is not a page of `acme.com`"],
     [write("left-size.json", { url: "acme.com", sizes: "desktop,watch" }), 1, "Unknown size: watch. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale"],
     [write("left-colour.json", { command: "demo", url: "acme.com", background: "red, inherit" }), 1, "--background takes a colour, two colours for a gradient, or a picture file, not red, inherit"],
     [write("left-check.json", { "pwa-check": "ftp://acme.com/app.webmanifest" }), 1, "Not a web address: ftp://acme.com/app.webmanifest"],
@@ -513,7 +513,7 @@ test("a file --params-once refuses is left as it was, byte for byte, and the ref
   assert.ok(fs.existsSync(asked));
   // A value whose form the flags' run refuses at its work, with the same
   // words and exit code.
-  for (const [argv, said] of [[["ftp://acme.com/"], "Not a web address: ftp://acme.com/"], [["acme.com", "--page", "https://other.example/"], "--page https://other.example/ is not a page of acme.com"], [["acme.com", "--sizes", "desktop,watch"], "Unknown size: watch. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale"]]) {
+  for (const [argv, said] of [[["ftp://acme.com/"], "Not a web address: ftp://acme.com/"], [["acme.com", "--page", "https://other.example/"], "--page https://other.example/ is not a page of `acme.com`"], [["acme.com", "--sizes", "desktop,watch"], "Unknown size: watch. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale"]]) {
     const flags = kit([...argv, "--out", path.join(dir, "left-flags")]);
     assert.equal(flags.status, 1, flags.stderr);
     assert.equal(flags.stderr, `easyscreenshotkit: ${said}\n`);
@@ -1147,8 +1147,8 @@ test("the work's refusals of a value's form cut it after 100 characters, through
   const cases = [
     [{ url: long("https://ac me") }, [long("https://ac me")], `Not a web address: ${shown(long("https://ac me"))}`],
     [{ url: long("ftp://acme.com/") }, [long("ftp://acme.com/")], `Not a web address: ${shown(long("ftp://acme.com/"))}`],
-    [{ url: "acme.com", page: [long("https://other.example/")] }, ["acme.com", "--page", long("https://other.example/")], `--page ${shown(long("https://other.example/"))} is not a page of acme.com`],
-    [{ url: site, page: ["https://other.example/"] }, [site, "--page", "https://other.example/"], `--page https://other.example/ is not a page of ${shown(site)}`],
+    [{ url: "acme.com", page: [long("https://other.example/")] }, ["acme.com", "--page", long("https://other.example/")], `--page ${shown(long("https://other.example/"))} is not a page of \`acme.com\``],
+    [{ url: site, page: ["https://other.example/"] }, [site, "--page", "https://other.example/"], `--page https://other.example/ is not a page of \`${shown(site)}\``],
     [{ url: "acme.com", sizes: long("desktop,w", "w") }, ["acme.com", "--sizes", long("desktop,w", "w")], `Unknown size: ${shown(long("w", "w"))}. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale`],
     [{ url: "acme.com", sizes: long("desktop@9", "0") }, ["acme.com", "--sizes", long("desktop@9", "0")], `${shown(long("desktop@9", "0"))}: a scale goes from 0.5 to 4`],
     [{ url: "acme.com", sizes: long("100x100@1.", "0") }, ["acme.com", "--sizes", long("100x100@1.", "0")], `${shown(long("100x100@1.", "0"))}: width and height go from 240 to 3840`],

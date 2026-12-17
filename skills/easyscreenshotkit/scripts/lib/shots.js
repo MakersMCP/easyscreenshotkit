@@ -26,7 +26,7 @@ const { launch, browserProblem, openTab, closeTab, navigate, currentUrl, failedW
 const { AROUND, metrics, scrollTo, walk, showsContent, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, showsLoadingSign, looksEmpty, waitForFonts, clearHover, resetPictureWait, capture, captureScreen, capturePage } = require("./page");
 const { clean } = require("./clean");
 const { keyOfUrl } = require("./proxy");
-const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, mdText, quotedWords, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
+const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, mdText, quotedWords, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
 const { pngFileIsWhole, pngSize, tagPng } = require("./png");
 const { PWA_SHOTS, LOOKED_AT, planPwa, checkManifest, cutManifest } = require("./pwa");
 const { renderSheet } = require("./sheet");
@@ -362,7 +362,7 @@ function identity(asked, landed, canonical = "") {
 function pagesAsked(extra, asked, home) {
   return extra.map((raw) => {
     const url = onHomeHost(pageUrl(raw, String(raw).trim().startsWith("#") ? asked : home), new URL(home));
-    if (!url || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${cutText(raw)} is not a page of ${cutText(siteOf(home))}`);
+    if (!url || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${cutText(raw)} is not a page of ${codeSpan(cutText(siteOf(home)))}`);
     return url.href;
   });
 }

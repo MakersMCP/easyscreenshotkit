@@ -52,11 +52,18 @@ const CASES = [
   ["a scale past 4", S("https://example.com", { sizes: "desktop@4.5" }), "desktop@4.5: a scale goes from 0.5 to 4"],
   ["an unknown size", S("https://example.com", { sizes: "tablet" }), "Unknown size: tablet. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale"],
   ["sizes of nothing but white space", S("https://example.com", { sizes: " " }), "--sizes needs at least one size"],
-  ["a page on another port", S("http://127.0.0.1:4000/", { page: ["http://localhost:4001/about"] }), "--page http://localhost:4001/about is not a page of 127.0.0.1"],
-  ["a page of another site", S("https://acme.com", { page: ["https://other.example.com/x"] }), "--page https://other.example.com/x is not a page of acme.com"],
-  ["a demo's page of another site, with no scheme", D("https://acme.com", { page: ["//other.example.com/x"] }), "--page //other.example.com/x is not a page of acme.com"],
-  ["a page that is no web address", S("https://acme.com", { page: ["mailto:team@acme.com"] }), "--page mailto:team@acme.com is not a page of acme.com"],
-  ["a page whose tab makes it another site's", S("https://acme.com", { page: ["/\t/other.example.com/x"] }), "--page /\t/other.example.com/x is not a page of acme.com", "--page /%09/other.example.com/x is not a page of acme.com"],
+  ["a page on another port", S("http://127.0.0.1:4000/", { page: ["http://localhost:4001/about"] }), "--page http://localhost:4001/about is not a page of `127.0.0.1`"],
+  ["a page of another site", S("https://acme.com", { page: ["https://other.example.com/x"] }), "--page https://other.example.com/x is not a page of `acme.com`"],
+  ["a demo's page of another site, with no scheme", D("https://acme.com", { page: ["//other.example.com/x"] }), "--page //other.example.com/x is not a page of `acme.com`"],
+  ["a page that is no web address", S("https://acme.com", { page: ["mailto:team@acme.com"] }), "--page mailto:team@acme.com is not a page of `acme.com`"],
+  ["a page whose tab makes it another site's", S("https://acme.com", { page: ["/\t/other.example.com/x"] }), "--page /\t/other.example.com/x is not a page of `acme.com`", "--page /%09/other.example.com/x is not a page of `acme.com`"],
+  // The URL parser keeps a backtick, *, _, ~, braces and quotes in a host:
+  // the host stands in a code span, fenced past its own backticks, so it
+  // starts no code span, emphasis or strikethrough of its own where an
+  // assistant shows the refusal, where it stood raw.
+  ["a page of another site, whose host holds a backtick and *", S("http://a`b*c.example/", { page: ["https://other.example/x"] }), "--page https://other.example/x is not a page of ``a`b*c.example``"],
+  ["a page of another site, whose host holds emphasis, strikethrough, braces and quotes", S('http://x*y*_z_~w~{q}"r".example/', { page: ["https://other.example/x"] }), '--page https://other.example/x is not a page of `x*y*_z_~w~{q}"r".example`'],
+  ["a page of another site, whose host starts with a backtick", S("http://`t.example/", { page: ["https://other.example/x"] }), "--page https://other.example/x is not a page of `` `t.example ``"],
   ["a background whose ending is no picture's", D("https://example.com", { background: "backdrop.bmp" }), `${COLOUR} backdrop.bmp`],
   ["a background of a folder's path", D("https://example.com", { background: "./pictures" }), `${COLOUR} ./pictures`],
   ["a background of a CSS keyword", D("https://example.com", { background: "inherit" }), `${COLOUR} inherit`],

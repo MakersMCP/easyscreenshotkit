@@ -524,6 +524,23 @@ function mdText(text) {
   return String(text).replace(/[\\`]/g, "\\$&");
 }
 
+// A value from outside in a refusal the kit prints, as the site's host in
+// "--page ... is not a page of <host>": a code span of Markdown, so that
+// what it holds, a backtick, *, _, ~, braces or quotes, all of which the
+// URL parser keeps in a host, is read as it is where an assistant shows the
+// refusal, and starts no code span, emphasis or strikethrough of its own,
+// as the host did written raw. It is fenced by one backtick more than its
+// longest run of them, with a space inside each fence where it starts or
+// ends with one, as CommonMark reads a code span; no control character is
+// in a host.
+function codeSpan(text) {
+  const value = String(text);
+  const longest = Math.max(0, ...(value.match(/`+/g) || []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = /^`|`$/.test(value) ? " " : "";
+  return `${fence}${pad}${value}${pad}${fence}`;
+}
+
 // A site's own words in SCREENSHOTS.md, as its name, a page's title or a
 // heading, and in the words a link is named by (see whyOf()): in quotes,
 // with each backslash, backtick and quote in them escaped, so that they
@@ -1603,6 +1620,7 @@ module.exports = {
   shown,
   mdText,
   quotedWords,
+  codeSpan,
   printed,
   jsonText,
   pathOf,
