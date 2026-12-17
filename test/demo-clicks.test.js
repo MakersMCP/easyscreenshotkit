@@ -1195,18 +1195,18 @@ test("a tour's demo.yaml clicks a link by an href that holds characters that sho
 // in the screenshots' test in shots-limits.test.js: once the page has stored
 // more than 1 GiB in the browser, the demo is stopped, in words that say so,
 // before the page could fill the temp folder's disk, and nothing is saved.
-// The demo lasts until the run stops it, or its time runs out, whatever
-// the disk's speed (kit lessons 8.17 and 8.18): its steps visit the page
-// and wait twice, up to 120 s each, for the words the page shows once it
-// has written 4 GiB, past the demo's 200 s, where a tour of
-// it ended by itself about 20 s into the run, once its waits for the
-// page's load and its picture had run out. Where the page wrote slower
-// than 1 GiB in that time, as in infernevm:22.04's container on Docker
-// Desktop's disk, the tour ended well and the test failed for no fault of
-// the kit's. The page says how much it has written each 64 MB, so a demo
-// that ends some other way fails the test in words that say how much.
+// The page makes a file of 1.2 GiB by a truncate that writes nothing, so it
+// takes no time on any disk (kit lessons 8.17 and 8.18), and the demo lasts
+// until the run stops it, or its time runs out: its steps visit the page
+// and wait twice, up to 120 s each, for words the page never shows, past
+// the demo's 200 s. A page that wrote its data passed the bound only where
+// the disk took it in the run's time: where it wrote slower than 1 GiB in
+// that time, as in infernevm:22.04's container on Docker Desktop's disk, a
+// tour of it ended well and the test failed for no fault of the kit's. The
+// page says how much its file holds, so a demo that ends some other way
+// fails the test in words that say how much.
 test("a demo whose page stores more than 1 GiB in the browser stops before it could fill the disk, in words that say so", { skip: missing, timeout: 240_000 }, async () => {
-  const store = "<script>(async () => { const root = await navigator.storage.getDirectory(); const file = await (await root.getFileHandle('big', { create: true })).createWritable(); const chunk = new Uint8Array(16 * 1024 * 1024).fill(7); for (let mb = 16; mb <= 4096; mb += 16) { await file.write(chunk); if (mb % 64 === 0) fetch('/stored?mb=' + mb).catch(() => {}); } await file.close(); document.querySelector('main').insertAdjacentHTML('beforeend', '<p id=\"stored\">Stored 4 GiB</p>'); })();</script>";
+  const store = "<script>(async () => { const root = await navigator.storage.getDirectory(); const file = await (await root.getFileHandle('big', { create: true })).createWritable(); await file.truncate(1.2 * 1024 ** 3); fetch('/stored?mb=' + Math.round(1.2 * 1024)).catch(() => {}); await file.close(); })();</script>";
   let stored = 0;
   const { server, origin } = await serve((req, res) => {
     if (req.url.startsWith("/stored?")) {
