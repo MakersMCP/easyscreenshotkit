@@ -155,6 +155,18 @@ test("a page that reloads itself right after a screenshot is asked for is taken 
     res.writeHead(404).end("not found");
   });
   const saved = process.env.CHROME_PATH;
+  // The browser each case's relay starts, found before any case points
+  // CHROME_PATH at its relay. Found in each case, it was the case before's
+  // relay, so each relay started all those before it and every relay's
+  // reloads reached the page: the third case's page, meant to reload at its
+  // first three screenshots, reloaded 7 times, at its first four, and was
+  // taken at its fifth, in the last round it had (see MOVES in shots.js). A
+  // reload asked while another was under way ran in the document after it,
+  // later still on a loaded machine: there the third case failed, its size
+  // left out (0.2.0's release suite at 821c055, ffmpeg 8.0.1), and the
+  // every-page case left /features out after 4 of its own 5 reloads, once in
+  // 20 runs here beside a load of 30 to 50.
+  const browser = findChrome();
   const RELOADED = "the page moved on or reloaded as it was captured, each time it was taken anew";
   // Whether a screenshot after the nth was answered: the page was taken anew.
   // The relay keeps from the kit the answer of each screenshot it reloaded
@@ -164,7 +176,7 @@ test("a page that reloads itself right after a screenshot is asked for is taken 
   // captured before its reload came.
   const answeredAfter = (lines, n) => lines.some((line) => Number((/^screenshot (\d+) answered$/.exec(line) || [])[1]) > n);
   const run = async (name, relayed, options = {}) => {
-    const relay = reloadingBrowser(path.join(root, name), findChrome(), relayed);
+    const relay = reloadingBrowser(path.join(root, name), browser, relayed);
     process.env.CHROME_PATH = relay.browser;
     const started = Date.now();
     try {
@@ -200,10 +212,10 @@ test("a page that reloads itself right after a screenshot is asked for is taken 
     assert.ok(third.manifest, third.err && third.err.message);
     assert.deepEqual(third.manifest.pages[0].shots.map((s) => s.file), ["01-home-desktop.png"]);
     assert.ok(third.reloads.includes("reload after screenshot 3") && answeredAfter(third.reloads, 3), third.reloads.join("\n"));
-    // The two runs of a page that reloads at every screenshot took 52.2 s and
-    // 25.4 s here (a load of about 20), the kit's own waits for each round of
+    // The two runs of a page that reloads at every screenshot took 31 s and
+    // 25 s here (a load of about 30), the kit's own waits for each round of
     // the page most of it: each is given 300 s and held to 250 s, which holds
-    // on a machine nearly five times slower, where 0.1.4 waited 60 s for each
+    // on a machine eight times slower, where 0.1.4 waited 60 s for each
     // screenshot lost to the reload.
     const everyPage = await run("every-page", { page: "/features$", first: 1, last: 1_000 }, { pages: 2, extra: ["/features"], timeLimit: 300_000 });
     assert.ok(everyPage.manifest, everyPage.err && everyPage.err.message);
