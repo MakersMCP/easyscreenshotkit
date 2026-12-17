@@ -2,14 +2,19 @@
 
 // One deadline for the whole run. Every wait and every browser call takes
 // what is left of it, so a slow or broken site ends with a clear error
-// instead of a hang.
-let deadline = Date.now() + 120_000;
+// instead of a hang. A run sets it (setTimeLimit); one that does not has
+// 120 s from its first look at it, as the clock is read there and not as
+// the module loads: the kit's load reads nothing outside it (see
+// test/fixtures/pure.js), as makersmcp and MakersMCP-Api load the kit to
+// judge a call before any job.
+let deadline = null;
 
 function setTimeLimit(ms) {
   deadline = Date.now() + ms;
 }
 
 function timeLeft() {
+  if (deadline === null) deadline = Date.now() + 120_000;
   return deadline - Date.now();
 }
 

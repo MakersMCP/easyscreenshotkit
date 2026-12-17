@@ -190,10 +190,19 @@ const V6 = [
   ["::", 128], ["::1", 128], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 32], ["2001:db8::", 32],
   ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
 ];
-const blocked4 = new net.BlockList();
-for (const [address, prefix] of V4) blocked4.addSubnet(address, prefix, "ipv4");
-const blocked6 = new net.BlockList();
-for (const [address, prefix] of V6) blocked6.addSubnet(address, prefix, "ipv6");
+// The two lists, made at their first use and not as the module loads, as
+// the kit's load calls nothing of net's (see test/fixtures/pure.js).
+let blocked = null;
+const blockedLists = () => {
+  if (!blocked) {
+    const v4 = new net.BlockList();
+    for (const [address, prefix] of V4) v4.addSubnet(address, prefix, "ipv4");
+    const v6 = new net.BlockList();
+    for (const [address, prefix] of V6) v6.addSubnet(address, prefix, "ipv6");
+    blocked = { v4, v6 };
+  }
+  return blocked;
+};
 
 // An IPv6 address as its eight 16-bit groups, or null.
 function groupsOf(text) {
@@ -282,13 +291,13 @@ const bareIp = (address) => String(address || "").replace(/^\[|\]$/g, "").replac
 function notPublicIp(address) {
   const ip = bareIp(address);
   const family = net.isIP(ip);
-  if (family === 4) return blocked4.check(ip, "ipv4");
+  if (family === 4) return blockedLists().v4.check(ip, "ipv4");
   if (family !== 6) return true;
   const groups = groupsOf(ip);
   if (!groups) return true;
   const held = heldIpv4(groups);
-  if (held) return blocked4.check(held, "ipv4");
-  return blocked6.check(ip, "ipv6");
+  if (held) return blockedLists().v4.check(held, "ipv4");
+  return blockedLists().v6.check(ip, "ipv6");
 }
 
 // Whether an IP address is this machine's own: "machine" for one of the
@@ -904,15 +913,22 @@ async function standing(hostname) {
 // the public internet. Taken for public, such an address would be judged
 // for nothing: the proxy looks the name up again for itself and connects
 // where that answers, to this machine too.
-const FAKE_IP = new net.BlockList();
-FAKE_IP.addSubnet("198.18.0.0", 15, "ipv4");
+// Made at its first use, as the lists above are.
+let fakeIp = null;
+const fakeRange = () => {
+  if (!fakeIp) {
+    fakeIp = new net.BlockList();
+    fakeIp.addSubnet("198.18.0.0", 15, "ipv4");
+  }
+  return fakeIp;
+};
 
 function inFakeRange(address) {
   const ip = bareIp(address);
-  if (net.isIP(ip) === 4) return FAKE_IP.check(ip, "ipv4");
+  if (net.isIP(ip) === 4) return fakeRange().check(ip, "ipv4");
   const groups = net.isIP(ip) === 6 ? groupsOf(ip) : null;
   const held = groups ? heldIpv4(groups) : "";
-  return Boolean(held) && FAKE_IP.check(held, "ipv4");
+  return Boolean(held) && fakeRange().check(held, "ipv4");
 }
 
 // Why a host refuses() or a lookup finds not on the public internet, or
