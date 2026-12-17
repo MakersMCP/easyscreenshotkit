@@ -129,6 +129,11 @@ const REFUSED = {
   EROFS: "its disk is read-only",
   ENOSPC: "the disk is full",
   EDQUOT: "your disk quota is full",
+  // A name longer than the disk takes, or a path longer than the system
+  // takes, as a folder named after a demo steps file's host may be, where
+  // build() in options.js does not read the host: Node's words were
+  // "ENAMETOOLONG: name too long, mkdir '...'", with the whole path.
+  ENAMETOOLONG: "its path, or a name in it, is longer than its disk takes",
 };
 const refused = (err) => REFUSED[err.errno === -122 ? "EDQUOT" : err.code];
 
@@ -308,6 +313,11 @@ const WHY = {
   EEXIST: "something of that name is in the way",
   ENOSPC: "the disk is full",
   EDQUOT: "your disk quota is full",
+  // A name longer than the disk takes, or a path longer than the system
+  // takes, as a folder named after a demo steps file's host may be, where
+  // build() in options.js does not read the host: Node's words were
+  // "ENAMETOOLONG: name too long, mkdir '...'", with the whole path.
+  ENAMETOOLONG: "its path, or a name in it, is longer than its disk takes",
 };
 
 function reasonOf(run, err) {

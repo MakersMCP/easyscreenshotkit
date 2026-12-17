@@ -216,3 +216,73 @@ test("the main script, loaded not as main, changes nothing in the process, and b
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// The folder a run saves in holds no name longer than a disk takes (see
+// namesOf() in lib/options.js): build() refuses one given by --out, and the
+// folder by default, named after the address's host as the kit names it,
+// where the host makes it too long, before any work, in the kit's words and
+// with exit code 1, by the parameters, a --params-once file left as it was,
+// and by flags; a name of 255 bytes is taken, and a host's "www." counts
+// for nothing, as the folder leaves it out. Until now each failed as the
+// folder was made, in Node's words with the whole path ("ENAMETOOLONG:
+// name too long, mkdir '...'"), the file gone by then. One named after a
+// demo steps file's host, which build() does not read, is told of in the
+// kit's words as the folder is made (see REFUSED in lib/outdir.js).
+test("a folder whose name no disk takes, given by --out or named after a long host, is refused before any work in the kit's words, and a name of 255 bytes is taken", (t) => {
+  const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
+  // A host of n characters, in labels of at most 51.
+  const host = (n) => {
+    const labels = [];
+    let left = n;
+    for (; left > 51; left -= 51) labels.push("a".repeat(50));
+    labels.push("b".repeat(left));
+    return labels.join(".");
+  };
+  const unit = process.platform === "win32" ? "characters" : "bytes";
+  const byDefault = (kind, name) => `The ${kind} folder by default, ${cut(name)}, would have a name of ${name.length} ${unit}, longer than the 255 a disk takes in one name: give a folder with --out`;
+  const longOut = (out, size) => `--out holds a name of ${size} ${unit}, longer than the 255 a disk takes in one name: ${cut(out)}`;
+  const taken = (object) => build(readObject(object));
+  const refused = (object, words) => assert.throws(() => taken(object), (err) => err.message === words && err.exitCode === 1, words.slice(0, 60));
+  // The screenshots' folder, easyscreenshotkit-<site>: 255 bytes at a host
+  // of 237 characters; a demo's, easyscreenshotkit-demo-<site>, at 232.
+  taken({ url: `https://${host(237)}/` });
+  taken({ url: `https://www.${host(237)}/` });
+  refused({ url: `https://${host(238)}/` }, byDefault("screenshots'", `easyscreenshotkit-${host(238)}`));
+  refused({ url: `https://www.${host(238)}/` }, byDefault("screenshots'", `easyscreenshotkit-${host(238)}`));
+  taken({ command: "demo", url: `https://${host(232)}/` });
+  refused({ command: "demo", url: `https://${host(233)}/` }, byDefault("demo's", `easyscreenshotkit-demo-${host(233)}`));
+  // Given a folder, the host's name is no folder's.
+  taken({ url: `https://${host(253)}/`, out: OUT });
+  // --out: each name in its path, 255 bytes at most.
+  const out = (name) => path.join(OUT, name);
+  taken({ url: "https://acme.com", out: out("n".repeat(255)) });
+  refused({ url: "https://acme.com", out: out("n".repeat(256)) }, longOut(out("n".repeat(256)), 256));
+  refused({ command: "demo", url: "https://acme.com", out: path.join(out("n".repeat(300)), "x") }, longOut(path.join(out("n".repeat(300)), "x"), 300));
+  if (process.platform !== "win32") {
+    taken({ url: "https://acme.com", out: out("é".repeat(127)) });
+    refused({ url: "https://acme.com", out: out("é".repeat(128)) }, longOut(out("é".repeat(128)), 256));
+  }
+  // Through the kit: the parameters, with --params-once, and flags.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "easyscreenshotkit-names-"));
+  try {
+    const run = (argv, input) => spawnSync(process.execPath, [CLI, ...argv], { cwd: root, input, encoding: "utf8", timeout: 60_000 });
+    const words = byDefault("screenshots'", `easyscreenshotkit-${host(238)}`);
+    const file = path.join(root, "job.json");
+    fs.writeFileSync(file, JSON.stringify({ url: `https://${host(238)}/` }));
+    const once = run(["--params-once", file]);
+    assert.deepEqual([once.status, once.stderr, fs.existsSync(file)], [1, `easyscreenshotkit: ${words}, and ${file} was left as it was\n`, true]);
+    const flags = run([`https://${host(238)}/`]);
+    assert.deepEqual([flags.status, flags.stderr], [1, `easyscreenshotkit: ${words}\n`]);
+    const given = run(["demo", "https://acme.com", "--out", out("n".repeat(256))]);
+    assert.deepEqual([given.status, given.stderr], [1, `easyscreenshotkit demo: ${longOut(out("n".repeat(256)), 256)}\n`]);
+    assert.deepEqual(fs.readdirSync(root), ["job.json"]);
+    // A demo steps file's host: the folder is refused as it is made.
+    if (!findFfmpeg()) return t.diagnostic("no ffmpeg installed: no demo starts");
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, `url: https://${host(233)}/\nsteps:\n  - visit: /\n`);
+    const fromSteps = run(["demo", "--steps", steps]);
+    assert.deepEqual([fromSteps.status, fromSteps.stderr], [1, `easyscreenshotkit demo: easyscreenshotkit-demo-${host(233)} cannot be made: its path, or a name in it, is longer than its disk takes. Pick another folder with --out.\n`]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

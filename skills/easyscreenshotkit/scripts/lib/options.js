@@ -11,7 +11,7 @@
 
 const { cut, cutJson } = require("./params");
 const { hideRefusal } = require("./steps");
-const { normalizeUrl, parseSizes, pagesAsked } = require("./shots");
+const { normalizeUrl, parseSizes, pagesAsked, folderFor } = require("./shots");
 const { homeOf } = require("./pick");
 const { backdropOf, PICTURE_FILE } = require("./compose");
 
@@ -218,6 +218,42 @@ function formOf(options) {
   }
 }
 
+// The most a disk takes in one name of a path: 255 bytes on Linux's disks
+// and APFS, 255 characters of UTF-16 on NTFS. The folder a run saves in
+// holds no longer name, by --out or by default, easyscreenshotkit-<site>
+// or easyscreenshotkit-demo-<site> as shots.js folderFor() makes it from
+// the address's host: a host of 238 characters or more, 233 for a demo's, as
+// a name of the network may have up to 253, made a name no disk takes, and
+// the run failed as it made the folder, in Node's words and with the whole
+// path, "ENAMETOOLONG: name too long, mkdir '...'", a --params-once file
+// gone by then. So build() refuses it before any work, in the kit's words,
+// with the work's exit code, 1, as launch-film refuses its own (3384922).
+// One whose host comes from a demo's steps file, which build() does not
+// read, is told of in the kit's words as the folder is made (see outdir.js).
+const NAME_MOST = 255;
+const WINDOWS = process.platform === "win32";
+const nameSize = (name) => (WINDOWS ? name.length : Buffer.byteLength(name));
+const NAME_UNIT = WINDOWS ? "characters" : "bytes";
+
+function namesOf(options) {
+  const demo = options.command === "demo";
+  if (options.out !== undefined) {
+    const name = String(options.out).split(WINDOWS ? /[\\/]/ : "/").find((one) => nameSize(one) > NAME_MOST);
+    if (name !== undefined) throw Object.assign(new Error(`--out holds a name of ${nameSize(name)} ${NAME_UNIT}, longer than the ${NAME_MOST} a disk takes in one name: ${cut(options.out)}`), { exitCode: 1 });
+    return;
+  }
+  // A demo's address from its steps file, or an address the work refuses.
+  if (!options.url) return;
+  let asked;
+  try {
+    asked = normalizeUrl(options.url);
+  } catch {
+    return;
+  }
+  const folder = folderFor(demo ? "easyscreenshotkit-demo" : "easyscreenshotkit", asked);
+  if (nameSize(folder) > NAME_MOST) throw Object.assign(new Error(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(folder)}, would have a name of ${nameSize(folder)} ${NAME_UNIT}, longer than the ${NAME_MOST} a disk takes in one name: give a folder with --out`), { exitCode: 1 });
+}
+
 // The bytes of a list's items, with a comma between them, counted only as
 // far as `most` and one more.
 function listBytes(items, most) {
@@ -328,6 +364,7 @@ function build(r) {
   options.url = demo ? rest[0] || "" : rest[0];
   // Flags as a person types them are judged so by the work, as they were.
   if (r.from === "params") formOf(options);
+  if (!options.help && !options.version && !check) namesOf(options);
   return options;
 }
 
