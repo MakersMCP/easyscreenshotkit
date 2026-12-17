@@ -1685,6 +1685,51 @@ test("every program a run starts gets PATH's absolute folders alone, the browser
   }
 });
 
+// The browser starts in its profile, a folder of the run's own, and never
+// in the folder the run started in, which can hold files from anywhere, as
+// a folder of downloads does, and from which the browser, or a program it
+// starts, reads a path from no folder in particular. So each path it is
+// handed is whole, from a temp folder named from the folder the run started
+// in too. Here a launcher of the test's own notes the folder it starts in
+// and its profile's, then starts the browser, for a run from a folder of
+// the test's with the test's temp folder, and with a temp folder named from
+// the folder the run starts in, where its socket fits: the screenshots are
+// made each time by a browser started in its profile, in that temp folder.
+// It started in the folder the run started in; started in its profile with
+// the paths it is handed as they were, it lost its temp folder.
+test("the browser starts in its profile, never in the folder the run started in, a temp folder named from that folder too", { skip: noBrowser, timeout: 240_000 }, async () => {
+  const root = tempDir();
+  const work = path.join(root, "work");
+  fs.mkdirSync(path.join(work, "t"), { recursive: true });
+  const said = path.join(root, "where.txt");
+  const launcher = path.join(root, "launcher");
+  fs.writeFileSync(launcher, `#!/bin/sh\nfor arg; do case "$arg" in --user-data-dir=*) profile="\${arg#--user-data-dir=}";; esac; done\nprintf '%s\\n%s\\n' "$(pwd -P)" "$(cd "$profile" && pwd -P)" > ${sh(said)}\nexec ${sh(findChrome())} "$@"\n`, { mode: 0o755 });
+  const { server, origin } = await serve((req, res) => {
+    if (req.url !== "/") return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(simple("Home"));
+  });
+  // The lock's socket the browser makes in its temp folder, which a temp
+  // folder too deep for it does not take.
+  const fits = Buffer.byteLength(path.join(work, "t", "org.chromium.Chromium.XXXXXX", "SingletonSocket")) <= (process.platform === "darwin" ? 103 : 107);
+  try {
+    for (const [n, tmp] of [os.tmpdir(), ...(fits ? ["t"] : [])].entries()) {
+      fs.rmSync(said, { force: true });
+      const out = path.join(root, `shots-${n}`);
+      const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", out], { cwd: work, env: { ...process.env, CHROME_PATH: launcher, TMPDIR: tmp } });
+      assert.equal(run.status, 0, `${tmp}: ${run.stderr}`);
+      assert.ok(fs.existsSync(path.join(out, "manifest.json")), tmp);
+      const [started, profile] = fs.readFileSync(said, "utf8").split("\n");
+      assert.equal(started, profile, tmp);
+      assert.notEqual(started, fs.realpathSync(work), tmp);
+      assert.match(path.basename(profile), /^easyscreenshotkit-chrome-/, tmp);
+      assert.equal(path.dirname(profile), fs.realpathSync(path.resolve(work, tmp)), tmp);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The stand-ins are links, each to itself, and so is the lock of the
 // browser's profile: in a temp folder on a disk that takes no symbolic
 // links, as some mounted ones are, the browser cannot start either. The

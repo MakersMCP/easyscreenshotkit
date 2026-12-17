@@ -736,7 +736,10 @@ function storedWords(stored, ran, lost) {
 async function start(binary, { args, own, wait = START_MS, proxy }) {
   let profile;
   try {
-    profile = fs.mkdtempSync(path.join(os.tmpdir(), "easyscreenshotkit-chrome-"));
+    // A whole path, even from a temp folder named from the folder the run
+    // started in, as the browser starts in its profile (see below) and
+    // reads each path it is handed from there.
+    profile = path.resolve(fs.mkdtempSync(path.join(os.tmpdir(), "easyscreenshotkit-chrome-")));
   } catch (err) {
     return { unstarted: `${unwritten(err)}.` };
   }
@@ -1021,7 +1024,14 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
         ...(process.getuid && process.getuid() === 0 ? ["--no-sandbox"] : []),
         "about:blank",
       ],
-      { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: browserEnv(profile, { ...configIn(profile), ...downloads, ...(inProfile ? { TMPDIR: profile } : {}), ...apart }) },
+      // The browser starts in its profile, a folder of the run's own, and
+      // never in the folder the run started in, which can hold files from
+      // anywhere, as a folder of downloads does: what the browser, or a
+      // program it starts, reads by a path from no folder in particular is
+      // read from the folder it starts in. So each path it is handed is
+      // whole: its profile, its temp folder and the folders of its PATH
+      // (see standIns).
+      { cwd: profile, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: browserEnv(profile, { ...configIn(profile), ...downloads, ...(inProfile ? { TMPDIR: profile } : tempWhole()), ...apart }) },
     );
   } catch (err) {
     removeProfile(profile);
@@ -1614,6 +1624,16 @@ function notRun(binary, stderr) {
   return programs.told(place, what);
 }
 
+// The temp folder the browser is handed where its profile is not its temp
+// folder: TMPDIR as a whole path where the run's is named from the folder
+// the run started in, as the browser starts in another (see start()), and
+// nothing to add where it is whole or not set. Windows names its temp folder
+// otherwise.
+function tempWhole() {
+  const given = process.env.TMPDIR;
+  return process.platform !== "win32" && given && !path.isAbsolute(given) ? { TMPDIR: path.resolve(given) } : {};
+}
+
 // The browser's environment: the run's, with more (see configIn and
 // standIns), and PATH's absolute folders alone, after the stand-ins on
 // Linux (program.js wholePath()), as every program the kit starts gets
@@ -1666,15 +1686,17 @@ function browserEnv(profile, more) {
 // program starts in, as "", "." and bin or ./bin are, was handed on, and
 // google-chrome on PATH, the browser the kit finds there, is a script that
 // starts readlink, dirname, mkdir and cat by their names before the
-// browser, in the folder the run started in, so a program of such a name
-// there, or in a folder named from there, ran where such a folder came
-// first. Returns the browser's PATH and bus, once its PATH starts with the
-// folder of stand-ins and each of those names there is a link the system
-// cannot follow, or { problem }: why not, as the temp folder is on a disk
-// that takes no symbolic links, where the browser could not make the lock
-// of its profile either, it cannot be written, as on a disk or a quota that
-// is full, or the temp folder's path has in it the character that parts the
-// folders of PATH, which led the browser to the real programs.
+// browser, which started in the folder the run started in, so a program of
+// such a name there, or in a folder named from there, ran where such a
+// folder came first. The browser now starts in its profile (see start()),
+// and no such folder is handed to it either. Returns the browser's PATH and
+// bus, once its PATH starts with the folder of stand-ins and each of those
+// names there is a link the system cannot follow, or { problem }: why not,
+// as the temp folder is on a disk that takes no symbolic links, where the
+// browser could not make the lock of its profile either, it cannot be
+// written, as on a disk or a quota that is full, or the temp folder's path
+// has in it the character that parts the folders of PATH, which led the
+// browser to the real programs.
 const HANDED_TO = ["xdg-open", "xdg-email", "x-www-browser", "www-browser", "sensible-browser"];
 const ASKED = ["xdg-settings", "xdg-mime"];
 
