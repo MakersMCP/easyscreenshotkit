@@ -2,12 +2,11 @@
 "use strict";
 
 const fs = require("fs");
-const { takeShots, normalizeUrl, schemeHint, parseSizes, pagesAsked } = require("./lib/shots");
-const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, homeOf, fromStart, shownPath } = require("./lib/pick");
+const { takeShots, normalizeUrl, schemeHint } = require("./lib/shots");
+const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, fromStart, shownPath } = require("./lib/pick");
 const { stopOnSignals } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
-const { backdropOf, PICTURE_FILE } = require("./lib/compose");
 const { refusalsProblem, stopLookups, throughNoProxy } = require("./lib/address");
 const { readArgv, readObject, build, VALUED, EXAMPLES } = require("./lib/options");
 const version = require("./lib/version");
@@ -321,43 +320,6 @@ function failed(name, message, { json }) {
   process.exitCode = 1;
 }
 
-// The form of the values a run's work reads first, for a run made with the
-// parameters, checked with the work's own functions before a --params-once
-// file goes, so a value its work would refuse leaves the file, and the
-// refusal has the work's words and its exit code, 1 (the lead's PARAMS-FIX
-// 1b): the sizes, the address and each page of the site, and a demo's
-// background given as colours. What the world says, as whether a file is
-// there, the folder, the browser and the network, is the work's, after the
-// file has gone. An address of nothing but white space gives its example as
-// the parameters' object, where the work's words give a command line, and
-// so does a --pwa-check of nothing but white space, the check's (see
-// blankCheck()). Whether the check reads any other value as a file or as
-// an address is the disk's to say, where a file of that name may be, so a
-// value given without a scheme is judged once the file has gone; one with
-// a scheme is an address whatever the disk holds, and is judged here.
-function formOf(options) {
-  try {
-    if (options.command === "check") {
-      const blank = blankCheck(options.pwaCheck, EXAMPLES.check[1]);
-      if (blank) throw blank;
-      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(options.pwaCheck)) manifestTarget(options.pwaCheck);
-      return;
-    }
-    if (options.command === "screenshots") parseSizes(options.sizes);
-    const demo = options.command === "demo";
-    // A demo given no address takes its steps file's, which the work reads.
-    if (!(demo && !options.url && options.steps !== undefined)) {
-      if (!String(options.url).trim()) throw new Error(`Give a website address, for example: ${EXAMPLES[options.command][1]}`);
-      const asked = normalizeUrl(options.url);
-      const text = String(options.background || "").trim();
-      if (demo && text && !PICTURE_FILE.test(text)) backdropOf(text);
-      if (!(demo && options.steps !== undefined)) pagesAsked(options.extra, asked, homeOf(asked));
-    }
-  } catch (err) {
-    throw Object.assign(err, { exitCode: 1 });
-  }
-}
-
 async function main() {
   // First, before any write: when a write to stdout or stderr fails, as
   // when whatever reads it went away (EPIPE: a pipe into head or true), a
@@ -390,12 +352,13 @@ async function main() {
     // the kit refuses them (lib/params.js takeParams()).
     form = paramsForm(argv, VALUED);
     if (form) {
+      // build() judges the form of the values the work reads first too, as
+      // makersmcp and MakersMCP-Api judge a call with it alone (see formOf()
+      // in lib/options.js).
       options = await takeParams(form, (object) => {
         json = object.json === true;
         demo = object.command === "demo";
-        const built = build(readObject(object));
-        formOf(built);
-        return built;
+        return build(readObject(object));
       });
     } else options = build(readArgv(argv));
   } catch (err) {

@@ -29,7 +29,7 @@ const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
 const { guardFor, hostRefusals, unresolvedError, refusedError, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
 const { begin, checkDir } = require("./outdir");
-const { readArgv, build } = require("./options");
+const { readArgv, build, DEMO_DEFAULTS } = require("./options");
 const programs = require("./programs");
 const version = require("./version");
 
@@ -199,9 +199,10 @@ on Linux runs without the demo's switches or with its own after them. The
 demo drives the browser over a pipe, so the browser opens no port; the
 demo's one port is that proxy's, on 127.0.0.1.`;
 
-// The demo's options where none is given, which build() in options.js
-// starts a demo's from (makersmcp's facts test reads its fps here).
-const DEFAULTS = { pages: 4, extra: [], hide: [], zoom: 1.5, frame: true, background: "", fps: 30, theme: "light", lang: "", reducedMotion: false, clean: true, gif: true, json: false, timeout: 900 };
+// The demo's options where none is given, kept in options.js, whose
+// build() starts a demo's from them (see DEMO_DEFAULTS there); makersmcp's
+// facts test reads its fps here.
+const DEFAULTS = DEMO_DEFAULTS;
 
 // The demo's options a command line after the word demo gives, read as the
 // command line and the parameters are (see options.js), for the kit's tests

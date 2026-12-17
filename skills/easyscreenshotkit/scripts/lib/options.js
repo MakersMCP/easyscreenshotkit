@@ -11,6 +11,9 @@
 
 const { cut, cutJson } = require("./params");
 const { hideRefusal } = require("./steps");
+const { normalizeUrl, parseSizes, pagesAsked } = require("./shots");
+const { homeOf } = require("./pick");
+const { backdropOf, PICTURE_FILE } = require("./compose");
 
 // Each option by its flag's name without the two dashes, as the parameters
 // name it too: the screenshots' (and the check's) and the demo's.
@@ -168,6 +171,52 @@ const EXAMPLES = {
 };
 const exampleOf = (r, command) => EXAMPLES[command][r.from === "params" ? 1 : 0];
 
+// The demo's options as it runs with none given, which demo.js takes from
+// here (DEFAULTS there): build() requires nothing as it runs, as makersmcp
+// and MakersMCP-Api judge a call with it in a worker thread before any job
+// (the lead's decision of 2026-12-17), where a require("./demo") in it read
+// the disk to find demo.js.
+const DEMO_DEFAULTS = { pages: 4, extra: [], hide: [], zoom: 1.5, frame: true, background: "", fps: 30, theme: "light", lang: "", reducedMotion: false, clean: true, gif: true, json: false, timeout: 900 };
+
+// The form of the values a run's work reads first, for a run made with the
+// parameters, checked with the work's own functions within build(), so a
+// value its work would refuse is refused before a --params-once file goes,
+// in the work's words and with its exit code, 1 (the lead's PARAMS-FIX 1b),
+// and makersmcp and MakersMCP-Api, which judge a call with build() alone,
+// refuse it too: the sizes, the address and each page of the site, and a
+// demo's background given as colours. Until 0.2.0's release these were made
+// in easyscreenshotkit.js, after build(), which took them: 18 of makersmcp's
+// own cases (its RULE_CASES) were values build() took and the kit then
+// refused. What the world says, as whether a file is there, the folder, the
+// browser and the network, is the work's, after the file has gone: a
+// background that names a picture by its ending is such a file, and so is a
+// --pwa-check given with no scheme, as a file of that name may be on the
+// disk. An address of nothing but white space gives its example as the
+// parameters' object, where the work's words give a command line, and so
+// does a --pwa-check of nothing but white space, the check's. Every check
+// here reads the values alone: no file, no name and no setting.
+function formOf(options) {
+  try {
+    if (options.command === "check") {
+      if (!String(options.pwaCheck).trim()) throw new Error(`--pwa-check takes the manifest's file or address, or the site's address, for example: ${EXAMPLES.check[1]}`);
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(options.pwaCheck)) normalizeUrl(options.pwaCheck);
+      return;
+    }
+    if (options.command === "screenshots") parseSizes(options.sizes);
+    const demo = options.command === "demo";
+    // A demo given no address takes its steps file's, which the work reads.
+    if (!(demo && !options.url && options.steps !== undefined)) {
+      if (!String(options.url).trim()) throw new Error(`Give a website address, for example: ${EXAMPLES[options.command][1]}`);
+      const asked = normalizeUrl(options.url);
+      const text = String(options.background || "").trim();
+      if (demo && text && !PICTURE_FILE.test(text)) backdropOf(text);
+      if (!(demo && options.steps !== undefined)) pagesAsked(options.extra, asked, homeOf(asked));
+    }
+  } catch (err) {
+    throw Object.assign(err, { exitCode: 1 });
+  }
+}
+
 // The bytes of a list's items, with a comma between them, counted only as
 // far as `most` and one more.
 function listBytes(items, most) {
@@ -212,10 +261,9 @@ function build(r) {
     if (!ONLY.screenshots.has(name)) throw new Error(r.from === "params" ? `${given} is an option of the demo, which "command": "demo" asks for, not of the screenshots` : `${given} is an option of easyscreenshotkit demo, not of the screenshots; see easyscreenshotkit demo --help`);
   }
 
-  // The demo's defaults are demo.js's, required here once both are loaded,
-  // as demo.js reads its options through this file.
+  // The demo's defaults are kept here (see DEMO_DEFAULTS).
   const options = demo
-    ? { ...require("./demo").DEFAULTS, extra: [], hide: [] }
+    ? { ...DEMO_DEFAULTS, extra: [], hide: [] }
     : { pages: 5, extra: [], hide: [], sizes: "desktop,mobile,full", theme: "light", lang: "", reducedMotion: false, clean: true, pwa: false, pwaCheck: "", json: false, timeout: 300 };
   options.command = command;
   if (r.help) options.help = true;
@@ -277,7 +325,9 @@ function build(r) {
   if (demo && options.steps !== undefined && r.given.some((given) => given === "--page" || given === "--pages")) throw new Error("--pages and --page are for the tour; a steps file says which pages to visit");
   if (!options.help && !options.version && !check && (demo ? rest.length > 1 || (!rest.length && options.steps === undefined) : rest.length !== 1)) throw new Error(`Give one website address, for example: ${exampleOf(r, command)}`);
   options.url = demo ? rest[0] || "" : rest[0];
+  // Flags as a person types them are judged so by the work, as they were.
+  if (r.from === "params") formOf(options);
   return options;
 }
 
-module.exports = { readArgv, readObject, build, record, VALUED, MEMBERS, EXAMPLES, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST };
+module.exports = { readArgv, readObject, build, record, VALUED, MEMBERS, EXAMPLES, DEMO_DEFAULTS, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST };
