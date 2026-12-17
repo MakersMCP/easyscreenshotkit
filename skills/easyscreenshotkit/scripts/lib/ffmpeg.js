@@ -28,10 +28,12 @@ const FIX = {
 
 // Where this run's ffmpeg is: { name, file, variable, value, where, fix,
 // problem } (see programs.js), or null where there is none. FFMPEG_PATH is
-// a path, taken from the folder the run starts in, or a name looked up on
-// PATH. Else the first ffmpeg on PATH this user may run, or the first thing
-// by that name there, to say what is wrong with it, and only where PATH has
-// nothing by that name, the one where a package manager puts it. An
+// a whole path, or a name looked up on PATH, and a relative path in it is
+// refused. Else the first ffmpeg in PATH's absolute folders this user may
+// run, or the first thing by that name there, to say what is wrong with it,
+// and only where PATH has nothing by that name, the one where a package
+// manager puts it: never one in the folder the run starts in, which a
+// relative entry of PATH stands for (programs.js lookOnPath). An
 // FFMPEG_PATH that names the ffmpeg the run finds with it unset, as one a
 // tool sets to what it found does, is told to install another: unset, it
 // gives the same one.
@@ -383,29 +385,31 @@ const GIF_TRIES = [
 
 // The palette is a PNG file of its own, written as one picture and read
 // back as one, palette.png in `dir`, which both passes are started in and
-// given it by that name alone. ffmpeg reads a % in a picture's path as a
-// frame number (frame%03d.png), so a folder named like "run%dx", with a d
-// or a digit after its %, failed the GIF with any ffmpeg, and ffmpeg 4
-// failed under any % ("Q3 100%") and wrote the palette outside the folder,
-// at the path cut short at its %. And ffmpeg 4.4 to 7 hold the path of a
-// picture their image2 muxer writes in 1024 bytes, and cut a longer one
-// there: 4.4.2 wrote a palette meant for a path of 1033 bytes as p, its
-// first 1023 bytes, in the same folder, and one meant for a path of 1100
-// bytes, cut inside a folder's name, into the folder above as a file of
-// that cut name, each ending with 0, and the GIF's pass then found no
-// palette, so a demo into an out folder of 1000 or 1100 bytes failed at
-// its end and left that file behind, where 8.0.1 and 9.0.2 wrote each
-// whole. The video and the GIF go by their whole paths, which no version
-// cut, about 1150 bytes in such a demo. Each pass decodes the video with
-// GIF_THREADS threads: given none, ffmpeg takes one more than the cores it
-// counts, each with frames of its own. With ffmpeg 8.0.1 on 24 cores, on
-// that video of noise (see ENCODE_THREADS), the palette's pass at 960
-// pixels took 427 MB at most and the GIF's 315 MB, and with 2 threads 289
-// MB and 179 MB, each about a second longer.
+// given it as ./palette.png, never with the folder's path, which is only
+// the folder ffmpeg starts in; ffmpeg itself is started by its whole path,
+// as the run found it, so no program in `dir` is taken for it. ffmpeg
+// reads a % in a picture's path as a frame number (frame%03d.png), so a
+// folder named like "run%dx", with a d or a digit after its %, failed the
+// GIF with any ffmpeg, and ffmpeg 4 failed under any % ("Q3 100%") and
+// wrote the palette outside the folder, at the path cut short at its %.
+// And ffmpeg 4.4 to 7 hold the path of a picture their image2 muxer writes
+// in 1024 bytes, and cut a longer one there: 4.4.2 wrote a palette meant
+// for a path of 1033 bytes as p, its first 1023 bytes, in the same folder,
+// and one meant for a path of 1100 bytes, cut inside a folder's name, into
+// the folder above as a file of that cut name, each ending with 0, and the
+// GIF's pass then found no palette, so a demo into an out folder of 1000
+// or 1100 bytes failed at its end and left that file behind, where 8.0.1
+// and 9.0.2 wrote each whole. The video and the GIF go by their whole
+// paths, which no version cut, about 1150 bytes in such a demo. Each pass
+// decodes the video with GIF_THREADS threads: given none, ffmpeg takes one
+// more than the cores it counts, each with frames of its own. With ffmpeg
+// 8.0.1 on 24 cores, on that video of noise (see ENCODE_THREADS), the
+// palette's pass at 960 pixels took 427 MB at most and the GIF's 315 MB,
+// and with 2 threads 289 MB and 179 MB, each about a second longer.
 const GIF_THREADS = 2;
 
 async function makeGif(binary, video, file, { budget = 8 * 1024 * 1024, dir }) {
-  const palette = "palette.png";
+  const palette = "./palette.png";
   const input = ["-threads", String(GIF_THREADS), "-i", video];
   let last = null;
   try {

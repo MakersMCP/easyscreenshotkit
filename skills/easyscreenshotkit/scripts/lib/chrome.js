@@ -48,9 +48,10 @@ const FIX = {
 
 // Where this run's browser is: { name, file, variable, value, where, fix,
 // problem } (see programs.js), or null where there is none. CHROME_PATH is
-// a path, taken from the folder the run starts in, or a name looked up on
-// PATH, as a shell would. Else where macOS and Windows install a browser,
-// and on Linux each of its names on PATH: the first program this user may
+// a whole path, or a name looked up on PATH, and a relative path in it is
+// refused. Else where macOS and Windows install a browser, and on Linux
+// each of its names in PATH's absolute folders, never in the folder the
+// run starts in (programs.js lookOnPath): the first program this user may
 // run, or else the first thing by such a name, as a folder or a file that
 // may not be run, to say what is wrong with it. A CHROME_PATH that names the
 // browser the run finds with it unset, as one a tool sets to what it found

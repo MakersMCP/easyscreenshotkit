@@ -325,8 +325,8 @@ test("demo.gif is made in a folder whose path holds a %, and nothing is written 
 // path of 1033 bytes to another name in its folder, and one meant for a
 // path of 1100 bytes into the folder above, each with exit 0, and the GIF
 // then failed, so a demo into an out folder of 1000 or 1100 bytes failed at
-// its end and left that file behind. The palette goes to ffmpeg by its name
-// alone, both passes started in its folder. The recorder stands in for
+// its end and left that file behind. The palette goes to ffmpeg as
+// ./palette.png, both passes started in its folder. The recorder stands in for
 // ffmpeg and notes, for each run, the longest word it was given that names
 // a picture, and the folder it was started in.
 
@@ -360,7 +360,7 @@ function pictureRecorder(root) {
   return { file, runs };
 }
 
-test("demo.gif is made in a folder whose palette's path passes 1023 bytes, which ffmpeg 4.4 to 7 cut, the palette given by its name alone, and nothing is written outside it", { skip: (!ffmpeg && "no ffmpeg installed") || (process.platform === "win32" && "the recorder is a shell script"), timeout: 120_000 }, async () => {
+test("demo.gif is made in a folder whose palette's path passes 1023 bytes, which ffmpeg 4.4 to 7 cut, the palette given as ./palette.png from its folder, and nothing is written outside it", { skip: (!ffmpeg && "no ffmpeg installed") || (process.platform === "win32" && "the recorder is a shell script"), timeout: 120_000 }, async () => {
   const root = tempDir();
   try {
     const video = path.join(root, "demo.mp4");
@@ -381,15 +381,15 @@ test("demo.gif is made in a folder whose palette's path passes 1023 bytes, which
       // The palette is gone, and no file of a cut name is anywhere.
       assert.deepEqual(filesUnder(base), [], `${bytes}: nothing is left under the folder`);
     }
-    // Each pass of each GIF named the palette by its name alone, started in
-    // its folder.
-    assert.deepEqual(tools.runs(), started.map((at) => [11, at]));
+    // Each pass of each GIF named the palette ./palette.png, 13 bytes,
+    // started in its folder.
+    assert.deepEqual(tools.runs(), started.map((at) => [13, at]));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its GIF's palette given to ffmpeg by its name alone, and writes nothing outside it", { skip: missing || (process.platform === "win32" && "the recorder is a shell script"), timeout: 300_000 }, async () => {
+test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its GIF's palette given to ffmpeg as ./palette.png from its folder, and writes nothing outside it", { skip: missing || (process.platform === "win32" && "the recorder is a shell script"), timeout: 300_000 }, async () => {
   const { server, origin } = await fixture();
   const root = tempDir();
   const steps = path.join(root, "steps.yaml");
@@ -409,13 +409,13 @@ test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its
       assert.ok(gifIsWhole(fs.readFileSync(path.join(out, "demo.gif"))), `${bytes}: the GIF is whole`);
       assert.ok(mp4Frames(path.join(out, "demo.mp4")) > 0, `${bytes}: the video is whole`);
     }
-    // Every run of ffmpeg that named a picture named the palette alone,
-    // started in the frames folder of the demo's part folder in the out
-    // folder; the others named none.
+    // Every run of ffmpeg that named a picture named the palette
+    // ./palette.png, started in the frames folder of the demo's part folder
+    // in the out folder; the others named none.
     const named = tools.runs().filter(([n]) => n > 0);
     assert.ok(named.length >= 4, `${named.length} runs named a picture`);
     for (const [n, at] of named) {
-      assert.equal(n, 11, `ffmpeg was given a picture's path of ${n} bytes`);
+      assert.equal(n, 13, `ffmpeg was given a picture's path of ${n} bytes`);
       assert.equal(path.basename(at), "frames");
       assert.match(path.basename(path.dirname(at)), /^\.easyscreenshotkit-part-/);
       assert.ok(outs.includes(path.dirname(path.dirname(at))), "in an out folder");

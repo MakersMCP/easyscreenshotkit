@@ -13,6 +13,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { getSystemErrorMap } = require("node:util");
+const { findProgram, programPath, placesOf } = require("./program");
 
 const WINDOWS = process.platform === "win32";
 
@@ -47,26 +48,27 @@ function there(file) {
   }
 }
 
-// On PATH, the first program by a name that this user may run, as a shell
-// finds it, and the first thing by that name that is none, such as a
-// folder or a file without the permission to run it, which a shell passes
-// over: { file, other }, each "" when there is none. A folder of PATH given
-// from the current folder is taken from the folder the run started in, so
-// the program is found when it runs in another folder. Folders `skip`
-// passes over are not looked in. `within`: another PATH to look on, as the
-// one a program is started with.
-function lookOnPath(name, { skip = () => false, within = process.env.PATH } = {}) {
-  let other = "";
-  for (const dir of String(within || "").split(path.delimiter)) {
-    if (!dir || skip(dir)) continue;
-    const file = path.resolve(dir, name);
-    if (runnable(file)) return { file, other };
-    if (!other && there(file)) other = file;
-  }
-  return { file: "", other };
+// On PATH, the first program by a name that this user may run, and, where
+// there is none, the first thing by that name that is none, such as a
+// folder or a file without the permission to run it, which is passed over:
+// { file, other }, each "" when there is none. It is looked for in PATH's
+// absolute folders only, once a run, and the program is started by the
+// whole path found (program.js): never in the folder a program starts in,
+// which Windows looks in first and which an empty entry of PATH, "." or
+// any other relative entry stands for, as that folder can hold files
+// downloaded from anywhere. Until 0.2.0 a relative entry was taken from the
+// folder the run started in, so a program put there ran.
+function lookOnPath(name) {
+  const file = findProgram(name, { accept: runnable }) || "";
+  return { file, other: file ? "" : placesOf(name).find(there) || "" };
 }
 
-const onPath = (name, options) => lookOnPath(name, options).file;
+const onPath = (name) => lookOnPath(name).file;
+
+// What keeps a relative path in a setting that names a program, as
+// CHROME_PATH or FFMPEG_PATH, from being one: the folder it is read from
+// would be the one the program starts in (program.js).
+const RELATIVE = "a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH";
 
 // ─── what is at a path ────────────────────────────────────────────────────
 
@@ -496,18 +498,19 @@ const places = new Map();
 // A program named by a variable: { name, role, variable, value, file, fix,
 // problem }, `problem` being what keeps it from being one this user may
 // run ("" when nothing does), and `fix` how to point to one that works.
-// null when the variable is not set.
+// null when the variable is not set. The variable is a whole path, or a
+// name looked up on PATH as above; a relative path in it is refused, with
+// no file (program.js programPath).
 function named(variable, { name, role = name, fix }) {
   const value = process.env[variable];
   if (!value) return null;
+  const set = programPath(value, { accept: runnable });
+  if (set.relative) return { name, role, variable, value, file: "", fix, problem: RELATIVE };
   if (bare(value)) {
-    const found = lookOnPath(value);
-    const other = WINDOWS && !found.file ? lookOnPath(exe(value)) : { file: "", other: "" };
-    const file = found.file || other.file || found.other || other.other;
+    const file = set.file || lookOnPath(value).other;
     return { name, role, variable, value, file, fix, problem: file ? inspect(file) : "and no program by that name is on PATH" };
   }
-  const file = path.resolve(value);
-  return { name, role, variable, value, file, fix, problem: inspect(file) };
+  return { name, role, variable, value, file: set.file, fix, problem: inspect(set.file) };
 }
 
 // A program found where it was looked for, `where` ("on PATH", "next to
