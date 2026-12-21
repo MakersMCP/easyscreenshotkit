@@ -9,6 +9,7 @@
 // goes back through a reader of words: an address or a folder named --help
 // or --out=/x is that value.
 
+const fs = require("fs");
 const path = require("path");
 const { cut, cutJson } = require("./params");
 const { hideRefusal } = require("./steps");
@@ -219,8 +220,10 @@ function formOf(options) {
   }
 }
 
-// The most a disk takes in one name of a path: 255 bytes on Linux's disks
-// and APFS, 255 characters of UTF-16 on NTFS. The folder a run saves in
+// The most any disk takes in one name of a path: 255 characters of UTF-16
+// on NTFS, on Linux too, and 255 bytes on ext4 and APFS, which no more
+// characters fit in. What a name's own disk takes is asked of it once the
+// parameters are taken (onDisk()). The folder a run saves in
 // holds no longer name, by --out or by default, easyscreenshotkit-<site>
 // or easyscreenshotkit-demo-<site> as shots.js folderFor() makes it from
 // the address's host: a host of 238 characters or more, 233 for a demo's, as
@@ -234,13 +237,11 @@ function formOf(options) {
 // is the room for what a demo writes in it (pathsOf()).
 const NAME_MOST = 255;
 const WINDOWS = process.platform === "win32";
-const nameSize = (name) => (WINDOWS ? name.length : Buffer.byteLength(name));
-const NAME_UNIT = WINDOWS ? "characters" : "bytes";
 
 function namesOf(options) {
   const named = (option, value) => {
-    const name = String(value).split(WINDOWS ? /[\\/]/ : "/").find((one) => nameSize(one) > NAME_MOST);
-    if (name !== undefined) throw Object.assign(new Error(`${option} holds a name of ${nameSize(name)} ${NAME_UNIT}, longer than the ${NAME_MOST} a disk takes in one name: ${cut(value)}`), { exitCode: 1 });
+    const name = String(value).split(WINDOWS ? /[\\/]/ : "/").find((one) => one.length > NAME_MOST);
+    if (name !== undefined) throw Object.assign(new Error(`${option} holds a name of ${name.length} characters, longer than the ${NAME_MOST} a disk takes in one name: ${cut(value)}`), { exitCode: 1 });
   };
   // The files a run reads by their path, which held such a name too, and
   // failed as they were read in Node's words or in words that said there
@@ -264,7 +265,7 @@ function namesOf(options) {
     return;
   }
   const folder = folderFor(demo ? "easyscreenshotkit-demo" : "easyscreenshotkit", asked);
-  if (nameSize(folder) > NAME_MOST) throw Object.assign(new Error(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(folder)}, would have a name of ${nameSize(folder)} ${NAME_UNIT}, longer than the ${NAME_MOST} a disk takes in one name: give a folder with --out`), { exitCode: 1 });
+  if (folder.length > NAME_MOST) throw Object.assign(new Error(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(folder)}, would have a name of ${folder.length} characters, longer than the ${NAME_MOST} a disk takes in one name: give a folder with --out`), { exitCode: 1 });
 }
 
 // The room a run needs in the folder it saves in, in bytes past that
@@ -360,6 +361,71 @@ function pathsOf(options, cwd) {
     if (at && bytes(at) > WHOLE_MOST) refuse(pastWhole("--background", text, at, "a picture file"));
   }
   return options;
+}
+
+// Why the disk of the path `value` does not take it, or "": a name in it
+// longer than that disk takes, as ext4 and APFS take 255 bytes, or the
+// whole path, as macOS takes none of 1024 bytes. The disk is asked with
+// lstat, which answers ENAMETOOLONG where making the file would and makes
+// nothing; a name past a folder that is not there is not looked at, so each
+// is asked for right under the nearest one that is. No disk takes less than
+// 143 bytes in a name, eCryptfs's, so a shorter one is not at fault.
+const NAME_LEAST = 143;
+function longForDisk(value) {
+  const past = (file) => {
+    try {
+      fs.lstatSync(file);
+      return false;
+    } catch (err) {
+      return err.code === "ENAMETOOLONG";
+    }
+  };
+  const whole = path.resolve(String(value));
+  const names = [];
+  let at = whole;
+  while (!fs.existsSync(at) && path.dirname(at) !== at) {
+    names.unshift(path.basename(at));
+    at = path.dirname(at);
+  }
+  const name = names.find((each) => past(path.join(at, each)));
+  if (name !== undefined && bytes(name) > NAME_LEAST) return `holds a name of ${bytes(name)} bytes, longer than its disk takes`;
+  return name !== undefined || past(whole) ? `is ${bytes(whole)} bytes as a whole path, longer than the system takes` : "";
+}
+
+// Every path a run takes is asked of its disk (longForDisk()) once the
+// parameters are taken and before any work, as no name on the disk but the
+// parameters' own is looked at before a --params-once file is gone: one with
+// a name its disk does not take is refused in words that name it, where the
+// run said that the path, or a name in it, was too long, as it read the file
+// or made the folder, the folders above it made by then. The paths are
+// pathsOf()'s.
+function onDisk(options) {
+  const refuse = (message) => {
+    throw Object.assign(new Error(message), { exitCode: 1 });
+  };
+  const asked = (option, value) => {
+    const why = longForDisk(value);
+    if (why) refuse(`${option} ${why}: ${cut(value)}`);
+  };
+  if (options.command === "check") {
+    if (fileByForm(options.pwaCheck)) asked("--pwa-check", options.pwaCheck);
+    return;
+  }
+  const demo = options.command === "demo";
+  if (demo && options.steps !== undefined) asked("--steps", options.steps);
+  const picture = String(options.background || "").trim();
+  if (demo && picture && PICTURE_FILE.test(picture)) asked("--background", picture);
+  if (options.out !== undefined) return asked("--out", options.out);
+  if (!options.url) return;
+  let folder;
+  try {
+    folder = folderFor(demo ? "easyscreenshotkit-demo" : "easyscreenshotkit", normalizeUrl(options.url));
+  } catch {
+    // Refused by the work, in its words.
+    return;
+  }
+  const why = longForDisk(folder);
+  if (why) refuse(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(folder)}, ${why}: give a folder with --out`);
 }
 
 // The bytes of a list's items, with a comma between them, counted only as
@@ -476,4 +542,4 @@ function build(r) {
   return pathsOf(options);
 }
 
-module.exports = { readArgv, readObject, build, namesOf, pathsOf, fileByForm, record, VALUED, MEMBERS, EXAMPLES, DEMO_DEFAULTS, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST, ROOM, OUT_MOST };
+module.exports = { readArgv, readObject, build, namesOf, pathsOf, onDisk, fileByForm, record, VALUED, MEMBERS, EXAMPLES, DEMO_DEFAULTS, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST, ROOM, OUT_MOST };

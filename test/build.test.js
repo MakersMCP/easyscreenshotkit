@@ -58,21 +58,22 @@ test("build() refuses each value the kit refuses before any work from the values
 // folder by default, named after the address's host as the kit names it,
 // where the host makes it too long, before any work, in the kit's words and
 // with exit code 1, by the parameters, a --params-once file left as it was,
-// and by flags; a name of 255 bytes is taken, and a host's "www." counts
-// for nothing, as the folder leaves it out. Until now each failed as the
+// and by flags; a name of 255 characters is taken, as NTFS takes one in any
+// script, and a host's "www." counts for nothing, as the folder leaves it
+// out; what the name's own disk takes is asked by the run (see onDisk() in
+// lib/options.js and its tests below). Until now each failed as the
 // folder was made, in Node's words with the whole path ("ENAMETOOLONG:
 // name too long, mkdir '...'"), the file gone by then. One named after a
 // demo steps file's host, which build() does not read, is refused in the
 // same words once the work has read that file, before the folder is made
 // (see makeDemo() in lib/demo.js).
-test("a folder whose name no disk takes, given by --out or named after a long host, is refused before any work in the kit's words, and a name of 255 bytes is taken", () => {
+test("a folder whose name no disk takes, given by --out or named after a long host, is refused before any work in the kit's words, and a name of 255 characters is taken", () => {
   const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
-  const unit = process.platform === "win32" ? "characters" : "bytes";
-  const byDefault = (kind, name) => `The ${kind} folder by default, ${cut(name)}, would have a name of ${name.length} ${unit}, longer than the 255 a disk takes in one name: give a folder with --out`;
-  const longOut = (out, size) => `--out holds a name of ${size} ${unit}, longer than the 255 a disk takes in one name: ${cut(out)}`;
+  const byDefault = (kind, name) => `The ${kind} folder by default, ${cut(name)}, would have a name of ${name.length} characters, longer than the 255 a disk takes in one name: give a folder with --out`;
+  const longOut = (out, size) => `--out holds a name of ${size} characters, longer than the 255 a disk takes in one name: ${cut(out)}`;
   const taken = (object) => build(readObject(object));
   const refused = (object, words) => assert.throws(() => taken(object), (err) => err.message === words && err.exitCode === 1, words.slice(0, 60));
-  // The screenshots' folder, easyscreenshotkit-<site>: 255 bytes at a host
+  // The screenshots' folder, easyscreenshotkit-<site>: 255 characters at a host
   // of 237 characters; a demo's, easyscreenshotkit-demo-<site>, at 232.
   taken({ url: `https://${host(237)}/` });
   taken({ url: `https://www.${host(237)}/` });
@@ -82,15 +83,15 @@ test("a folder whose name no disk takes, given by --out or named after a long ho
   refused({ command: "demo", url: `https://${host(233)}/` }, byDefault("demo's", `easyscreenshotkit-demo-${host(233)}`));
   // Given a folder, the host's name is no folder's.
   taken({ url: `https://${host(253)}/`, out: OUT });
-  // --out: each name in its path, 255 bytes at most.
+  // --out: each name in its path, 255 characters at most, however many bytes.
   const out = (name) => path.join(OUT, name);
   taken({ url: "https://acme.com", out: out("n".repeat(255)) });
   refused({ url: "https://acme.com", out: out("n".repeat(256)) }, longOut(out("n".repeat(256)), 256));
   refused({ command: "demo", url: "https://acme.com", out: path.join(out("n".repeat(300)), "x") }, longOut(path.join(out("n".repeat(300)), "x"), 300));
-  if (process.platform !== "win32") {
-    taken({ url: "https://acme.com", out: out("é".repeat(127)) });
-    refused({ url: "https://acme.com", out: out("é".repeat(128)) }, longOut(out("é".repeat(128)), 256));
-  }
+  taken({ url: "https://acme.com", out: out("é".repeat(255)) });
+  refused({ url: "https://acme.com", out: out("é".repeat(256)) }, longOut(out("é".repeat(256)), 256));
+  taken({ url: "https://acme.com", out: out(`${"🙂".repeat(127)}a`) });
+  refused({ url: "https://acme.com", out: out("🙂".repeat(128)) }, longOut(out("🙂".repeat(128)), 256));
   // Through the kit: the parameters, with --params-once, and flags.
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "easyscreenshotkit-names-"));
   try {
@@ -128,15 +129,15 @@ test("a folder whose name no disk takes, given by --out or named after a long ho
 // and at 4031 for a demo and refused a byte past, and a demo's steps file
 // and background picture and the manifest file of --pwa-check, taken at
 // 4095 and refused at 4096, each in letters of two bytes and of four, in
-// the kit's words with exit code 1; and a name of more than 255 bytes in
-// any of them. A path from the folder the run starts in is the run's to
+// the kit's words with exit code 1; and a name of more than 255 characters
+// in any of them. A path from the folder the run starts in is the run's to
 // judge (see the next test), and a colour or an address names no file.
 // Each path was held to 4096 bytes as given: a folder past its room failed
 // once the work was under way, in Node's words, at the lock, at the part
 // folder, at the folder of a demo's frames, or as it was made at 4096; a
 // steps file of 4096 bytes in Node's words within the kit's, a background
 // as "no such picture file" and a manifest file as "ENAMETOOLONG." alone.
-test("build() holds the folder a run saves in to 4095 bytes less the room the run writes in it, 3918 for the screenshots and 4031 for a demo, and a file it reads to 4095, as whole paths, and a name in each to 255 bytes", () => {
+test("build() holds the folder a run saves in to 4095 bytes less the room the run writes in it, 3918 for the screenshots and 4031 for a demo, and a file it reads to 4095, as whole paths, and a name in each to 255 characters", () => {
   const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
   const bytes = (text) => Buffer.byteLength(text);
   const taken = (object) => build(readObject(object));
@@ -165,15 +166,14 @@ test("build() holds the folder a run saves in to 4095 bytes less the room the ru
   taken(D("https://acme.com", { steps: exact("steps", 4000, "🙂", "steps.yaml") }));
   taken(D("https://acme.com", { background: "#000, navy" }));
   taken({ "pwa-check": `acme.com/${"m".repeat(4000)}.json` });
-  if (process.platform === "win32") return;
-  // A name of 255 bytes, in letters of two bytes and of four, is taken in
-  // each file a run reads, and one of 256 refused.
-  const name = (fill, n, end) => fill.repeat(Math.floor((n - end.length) / bytes(fill))) + "a".repeat((n - end.length) % bytes(fill)) + end;
+  // A name of 255 characters, in letters of two bytes and of four, is taken
+  // in each file a run reads, and one of 256 refused.
+  const name = (fill, n, end) => fill.repeat(Math.floor((n - end.length) / fill.length)) + "a".repeat((n - end.length) % fill.length) + end;
   for (const fill of ["é", "🙂"]) {
     for (const [key, end, object] of [["steps", ".yaml", (v) => D("https://acme.com", { steps: v })], ["background", ".png", (v) => D("https://acme.com", { background: v })], ["pwa-check", ".json", (v) => ({ "pwa-check": v })]]) {
       taken(object(path.join(OUT, name(fill, 255, end))));
       const file = path.join(OUT, name(fill, 256, end));
-      refused(object(file), `--${key} holds a name of 256 bytes, longer than the 255 a disk takes in one name: ${cut(file)}`);
+      refused(object(file), `--${key} holds a name of 256 characters, longer than the 255 a disk takes in one name: ${cut(file)}`);
     }
   }
 });
@@ -262,6 +262,98 @@ test("a path from the folder a run starts in, and the folder by default there, a
       refused(files, ["demo", "acme.com", "--background", file(105, ".png")], { command: "demo", url: "acme.com", background: file(105, ".png") }, "easyscreenshotkit demo", past("--background", file(105, ".png"), path.join(files, file(105, ".png")), "a picture file"));
       taken(files, ["--pwa-check", file(104, ".json")], { "pwa-check": file(104, ".json") }, /there is no such file/);
       refused(files, ["--pwa-check", file(105, ".json")], { "pwa-check": file(105, ".json") }, "easyscreenshotkit", past("--pwa-check", file(105, ".json"), path.join(files, file(105, ".json")), "a manifest file"));
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Whether the disk of `folder` takes `name`, asked as the kit asks it.
+const takes = (folder, name) => {
+  try {
+    fs.lstatSync(path.join(folder, name));
+  } catch (err) {
+    return err.code === "ENOENT";
+  }
+  return true;
+};
+
+// What a name's own disk takes, 255 bytes on ext4 and APFS and 255
+// characters on NTFS, is asked of it once the parameters are taken, before
+// any work (see onDisk() in lib/options.js): each path a run takes, with a
+// name of 256 bytes, is refused in words that name it, by flags and by
+// --params-once, whose file is gone by then as they say, and no folder is
+// made, for an --out still to be made as well; with a name of 255 bytes the
+// run goes on to its work.
+test("a name its own disk does not take, in a path a run takes, is told before any work in the kit's words, with no folder made, and one of as many bytes as it takes is taken", { skip: takes(os.tmpdir(), "é".repeat(128)) && "the disk of the temp folder takes a name of 256 bytes" }, () => {
+  const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-disk-"));
+  const env = { ...process.env, CHROME_PATH: path.join(root, "no-browser"), FFMPEG_PATH: path.join(root, "no-ffmpeg") };
+  const run = (argv) => spawnSync(process.execPath, [CLI, ...argv], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
+  const name = (n, end) => `${"é".repeat(Math.floor((n - end.length) / 2))}${(n - end.length) % 2 ? "a" : ""}${end}`;
+  const cases = [
+    ["out", "", (v) => ["acme.com", "--out", v], (v) => ({ url: "acme.com", out: v }), /CHROME_PATH/],
+    ["out", "", (v) => ["demo", "acme.com", "--out", v], (v) => ({ command: "demo", url: "acme.com", out: v }), /FFMPEG_PATH/],
+    ["steps", ".yaml", (v) => ["demo", "--steps", v], (v) => ({ command: "demo", steps: v }), /no such file/],
+    ["background", ".png", (v) => ["demo", "acme.com", "--background", v], (v) => ({ command: "demo", url: "acme.com", background: v }), /no such picture file/],
+    ["pwa-check", ".json", (v) => ["--pwa-check", v], (v) => ({ "pwa-check": v }), /there is no such file/],
+  ];
+  try {
+    for (const [key, end, flags, object, goesOn] of cases) {
+      const kit = flags("x")[0] === "demo" ? "easyscreenshotkit demo" : "easyscreenshotkit";
+      for (const at of [(n) => `./${n}`, (n) => path.join("new", n), (n) => path.join(root, "new", "of it", n)]) {
+        const file = at(name(256, end));
+        const words = `${kit}: --${key} holds a name of 256 bytes, longer than its disk takes: ${cut(file)}`;
+        const typed = run(flags(file));
+        assert.deepEqual([typed.status, typed.stderr], [1, `${words}\n`]);
+        const job = path.join(root, "job.json");
+        fs.writeFileSync(job, JSON.stringify(object(file)));
+        const once = run(["--params-once", job]);
+        assert.deepEqual([once.status, once.stderr, fs.existsSync(job)], [1, `${words}, and ${job} was removed\n`, false]);
+        const fits = run(flags(at(name(255, end))));
+        assert.equal(fits.status, 1, fits.stderr);
+        assert.match(fits.stderr, goesOn);
+      }
+    }
+    assert.deepEqual(fs.readdirSync(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// NTFS takes 255 characters in a name, on Linux too, and a bound of 255
+// bytes refused a file or a folder there that easyscreenshotkit 0.1.5 took.
+test("on an NTFS disk a run started in a folder named in 99 Japanese letters, with names of 255 characters in every path it takes, goes on to its work, as with 0.1.5", { skip: ["mkntfs", "ntfs-3g", "fusermount"].some((tool) => spawnSync("sh", ["-c", `command -v ${tool}`]).status !== 0) && "mkntfs, ntfs-3g or fusermount is not on this system" }, (t) => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-ntfs-"));
+  const image = path.join(root, "names.img");
+  const mount = path.join(root, "disk");
+  try {
+    fs.mkdirSync(mount);
+    fs.closeSync(fs.openSync(image, "w"));
+    fs.truncateSync(image, 24 * 1048576);
+    const formatted = spawnSync("mkntfs", ["-F", "-f", "-Q", image], { encoding: "utf8" });
+    assert.equal(formatted.status, 0, formatted.stderr);
+    const mounted = spawnSync("ntfs-3g", ["-o", `uid=${process.getuid()},gid=${process.getgid()}`, image, mount], { encoding: "utf8" });
+    if (mounted.status !== 0) return t.skip(`ntfs-3g could not mount the image here: ${mounted.stderr.trim()}`);
+    try {
+      const start = path.join(mount, "日".repeat(99));
+      fs.mkdirSync(start);
+      const steps = `${"日".repeat(250)}.yaml`;
+      fs.writeFileSync(path.join(start, steps), "url: https://acme.com/\nsteps:\n  - visit: /\n");
+      const env = { ...process.env, CHROME_PATH: path.join(root, "no-browser"), FFMPEG_PATH: path.join(root, "no-ffmpeg") };
+      for (const [argv, stop] of [
+        [["acme.com"], /CHROME_PATH/],
+        [["acme.com", "--out", "é".repeat(255)], /CHROME_PATH/],
+        [["demo", "--steps", steps, "--out", path.join(mount, "🙂".repeat(127), "日".repeat(255))], /FFMPEG_PATH/],
+        [["demo", "acme.com", "--background", `${"日".repeat(251)}.png`], /no such picture file/],
+        [["--pwa-check", `${"日".repeat(250)}.json`], /there is no such file/],
+      ]) {
+        const r = spawnSync(process.execPath, [CLI, ...argv], { cwd: start, env, encoding: "utf8", timeout: 60_000 });
+        assert.equal(r.status, 1, r.stderr);
+        assert.match(r.stderr, stop);
+      }
+    } finally {
+      spawnSync("fusermount", ["-u", "-z", mount]);
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

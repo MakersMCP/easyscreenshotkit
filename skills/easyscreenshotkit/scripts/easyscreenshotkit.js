@@ -8,7 +8,7 @@ const { stopOnSignals } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
 const { refusalsProblem, stopLookups, throughNoProxy } = require("./lib/address");
-const { readArgv, readObject, build, pathsOf, fileByForm, VALUED, EXAMPLES } = require("./lib/options");
+const { readArgv, readObject, build, pathsOf, onDisk, fileByForm, VALUED, EXAMPLES } = require("./lib/options");
 const version = require("./lib/version");
 
 const USAGE = `Usage: easyscreenshotkit <url> [options]
@@ -398,6 +398,13 @@ async function main() {
     process.stderr.write(printed(`${name}: ${lineOf(message)}\n`));
     process.exitCode = 2;
     return;
+  }
+  // A path with a name its own disk does not take is refused before any work
+  // (see onDisk() in lib/options.js).
+  try {
+    onDisk(options);
+  } catch (err) {
+    return failed(name, removedWords(err.message, form), options);
   }
   if (options.command === "check") return pwaCheck(options, form);
   stopOnSignals({ name, json: options.json });

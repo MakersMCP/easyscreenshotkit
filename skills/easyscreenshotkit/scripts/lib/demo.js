@@ -29,7 +29,7 @@ const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
 const { guardFor, hostRefusals, unresolvedError, refusedError, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
 const { begin, checkDir } = require("./outdir");
-const { readArgv, build, namesOf, pathsOf, DEMO_DEFAULTS } = require("./options");
+const { readArgv, build, namesOf, pathsOf, onDisk, DEMO_DEFAULTS } = require("./options");
 const programs = require("./programs");
 const version = require("./version");
 
@@ -651,6 +651,7 @@ async function makeDemo(rawUrl, options = {}) {
     const named = { command: "demo", url: rawUrl || script.url };
     namesOf(named);
     pathsOf(named, process.cwd());
+    onDisk(named);
   }
   const backdrop = backdropOf(background);
   // ffmpeg before any work: one that is not there, or that cannot be
