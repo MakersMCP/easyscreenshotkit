@@ -655,7 +655,7 @@ test("a run whose out folder another folder, a link or nothing comes in the plac
   const root = inRoot(t);
   const start = process.cwd();
   const WHY = new RegExp(
-    `^(Could not move this run's files into \\S+shots: )?(Cannot write to \\S+shots: (another folder came in its place while the run worked\\.|it was moved or removed while the run worked\\.|${LINK.replace(/\./g, "\\.")})|the folder they were built in is not there any more|\\S+/\\.easyscreenshotkit-commit: it is not there any more|\\S+shots cannot be written to: the folder the run had just made there)|^Could not save \\S+ in \\S+shots: the folder this run builds its files in is not there any more`,
+    `^(Could not move this run's files into \\S+shots: )?((?:Cannot write to \\S+shots: )?(another folder came in its place while the run worked\\.|it was moved or removed while the run worked\\.|${LINK.replace(/\./g, "\\.")})|the folder they were built in is not there any more|\\S+/\\.easyscreenshotkit-commit: it is not there any more|\\S+shots cannot be written to: the folder the run had just made there)|^Could not save \\S+ in \\S+shots: the folder this run builds its files in is not there any more`,
   );
   let count = 0;
   const once = ({ at = 0, kind = "" } = {}) => {
@@ -665,13 +665,14 @@ test("a run whose out folder another folder, a link or nothing comes in the plac
     putAll(mine, OTHERS);
     const real = Object.fromEntries(CALLS.map((call) => [call, fs[call]]));
     const [wait, now] = [Atomics.wait, Date.now];
-    let [calls, waited, changed, said] = [0, 0, false, ""];
+    let [calls, waited, changed, said, last] = [0, 0, false, "", 0];
     // No wait of a run's takes time here.
     Atomics.wait = (array, index, value, ms) => ((waited += ms), "timed-out");
     Date.now = () => now() + waited;
     for (const call of CALLS) {
       fs[call] = (...args) => {
         const meets = typeof args[0] === "string" && (path.isAbsolute(args[0]) ? args[0] === dir || args[0].startsWith(dir + path.sep) : process.cwd() !== start);
+        if (call === "renameSync" && path.basename(args[1]) === "manifest.json") last = calls + 1;
         if (meets && ++calls === at) {
           changed = true;
           real.renameSync(dir, away);
@@ -698,16 +699,18 @@ test("a run whose out folder another folder, a link or nothing comes in the plac
     const first = changed && !said && fs.existsSync(dir) && filesIn(dir)["01-home-desktop.png"] === "new";
     if (!first) {
       assert.deepEqual([filesIn(theirs), parts(theirs)], [OTHERS, []], told);
-      // Its files move from inside its part folder, so with that they go where
-      // the run's own folder is by then.
       assert.deepEqual(filesIn(there, (name) => name.startsWith(".easyscreenshotkit-")), said ? EARLIER : NEW, told);
-      if (said) assert.match(said, WHY, told);
+      // All its files are in only once its manifest is: before that, a run that
+      // says nothing would name a folder its files are not in.
+      if (said || at < whole) assert.match(said, WHY, told);
     }
     fs.rmSync(place, { recursive: true, force: true });
-    return { calls, first };
+    return { calls, first, last };
   };
-  const { calls } = once();
-  assert.ok(calls > 100, `${calls} calls`);
+  let whole = 0;
+  const { calls, last } = once();
+  assert.ok(calls > 100 && last > 50 && last < calls, `${calls} calls, the manifest in by ${last}`);
+  whole = last;
   for (const kind of ["folder", "link", "gone"]) {
     for (let at = 1; at <= calls; at++) if (once({ at, kind }).first) assert.ok(at <= 3, `${kind}: another folder was the run's own after ${at - 1} looks at the first`);
   }
@@ -880,6 +883,21 @@ test("a run that has saved its files tidies its own out folder alone, and not on
   assert.deepEqual(filesIn(path.join(root, "away"), (name) => name.startsWith(".easyscreenshotkit-")), { "01-home-desktop.png": "new", "manifest.json": MANIFEST });
   assert.ok(fs.existsSync(path.join(dir, "pwa", "screenshots")));
   assert.deepEqual(parts(dir), [".easyscreenshotkit-part-99999999-0123abcd"]);
+});
+
+// A run's own manifest is a few MB at most, and one of any size in a folder the
+// run was pointed at was read whole, into memory, to see whose it is.
+test("a manifest of more than 64 MiB is not read, and the folder it is in is refused as one of something else's", (t) => {
+  const dir = path.join(inRoot(t), "shots");
+  putAll(dir, EARLIER);
+  const manifest = path.join(dir, "manifest.json");
+  fs.appendFileSync(manifest, Buffer.alloc(64 * 1024 * 1024 - MANIFEST.length, " "));
+  const run = openShots(dir, { pwa: true });
+  run.abort();
+  fs.appendFileSync(manifest, " ");
+  assert.throws(() => openShots(dir, { pwa: true }), /shots is not empty and holds no earlier easyscreenshotkit run\./);
+  assert.equal(fs.statSync(manifest).size, 64 * 1024 * 1024 + 1);
+  assert.deepEqual(parts(dir), []);
 });
 
 // A file in the out folder is looked at by its name and then read, and where

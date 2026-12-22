@@ -722,8 +722,11 @@ function putInPlace(run, fresh, dirs) {
   const aside = path.join(work, "earlier");
   const moved = [];
   const madeHere = [];
+  // The files would go in the run's own folder wherever that is by now, and its
+  // summary would name the path it was given: so that one is asked about too.
   const look = () => {
-    if (!still()) throw Object.assign(new Error(GONE), { told: GONE });
+    const why = still() ? run.way.wrong() : GONE;
+    if (why) throw Object.assign(new Error(why), { told: why });
   };
   const move = (from, to, rel, old = false) => {
     try {
