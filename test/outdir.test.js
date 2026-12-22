@@ -340,3 +340,21 @@ test("a link another user put on the way to the out folder is not gone through, 
   ownedBy((file) => (file === link ? 0 : undefined), () => prepareDir(at));
   prepareDir(at);
 });
+
+// Node.js works fs.realpathSync out by itself, but for its native form: it
+// takes a ".." in a link's text back by the text, where the system goes up
+// from where the name before it leads, and on a link such as out to y/../out
+// it can go on without end. What a run writes, starts or removes is judged by
+// where the system goes.
+test("no code of the kit asks Node.js, and not the system, where a path leads", () => {
+  const scripts = path.dirname(CLI);
+  const files = fs.readdirSync(scripts, { recursive: true }).map(String).filter((name) => name.endsWith(".js"));
+  assert.ok(files.length > 25, files.join(" "));
+  const own = files.flatMap((name) =>
+    fs
+      .readFileSync(path.join(scripts, name), "utf8")
+      .split("\n")
+      .flatMap((line, i) => (/realpathSync(?!\.native\b)|\bfs\.realpath\b/.test(line) ? [`${name}:${i + 1}`] : [])),
+  );
+  assert.deepEqual(own, []);
+});

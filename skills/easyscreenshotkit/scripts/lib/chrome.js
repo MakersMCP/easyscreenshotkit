@@ -3576,7 +3576,7 @@ function lockFolderOf(profile) {
     const socket = fs.readlinkSync(path.join(profile, "SingletonSocket"));
     if (path.basename(socket) !== "SingletonSocket") return "";
     const folder = path.dirname(socket);
-    return path.dirname(fs.realpathSync(folder)) === fs.realpathSync(os.tmpdir()) ? folder : "";
+    return path.dirname(fs.realpathSync.native(folder)) === fs.realpathSync.native(os.tmpdir()) ? folder : "";
   } catch {
     return "";
   }

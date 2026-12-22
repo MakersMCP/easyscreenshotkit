@@ -276,14 +276,13 @@ function makeFolder(dir, target) {
 
 // Refuses a folder that a run would save in over a link that can lead it
 // elsewhere, by the rule every kit has (links.js). A file in the way and a
-// link that leads nowhere are inTheWay()'s to name.
+// link that leads nowhere are inTheWay()'s to name, and a path the disk does
+// not take, or this user may not look into, makeFolder()'s.
 function overNoLink(dir, target) {
   try {
     if (inTheWay(target)) return;
   } catch {
-    // A path the disk does not take, or that this user may not look into:
-    // nothing is made or saved there, and makeFolder() says why.
-    return;
+    // Judged all the same.
   }
   const why = throughLink(dir, { kit: "easyscreenshotkit", start: startedIn() });
   if (why) throw new Error(`Cannot write to ${dir}: ${why}.`);
