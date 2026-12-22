@@ -2703,6 +2703,69 @@ guardFor("https://dead.example/").then(({ unresolved }) => {
   }
 });
 
+// Node.js's permission model lets a process start no program: the shell the
+// process would hand its place to is refused with an error, which stood
+// after the run's own words as a stack trace. The process waits then, here
+// until its next listener opens the pipe that holds the thread.
+test("a run that is over where Node.js lets it start no program waits as before, with no word on it", holds, () => {
+  const { root, preload, env } = heldFolder();
+  try {
+    const script = path.join(root, "run.js");
+    fs.writeFileSync(script, `const { guardFor, stopLookups, endPastLookups } = require(${JSON.stringify(require.resolve("../skills/easyscreenshotkit/scripts/lib/address"))});
+const fs = require("fs");
+guardFor("https://dead.example/").then(({ unresolved }) => {
+  stopLookups();
+  process.stdout.write(unresolved + "\\n");
+  process.exitCode = 1;
+  endPastLookups();
+  process.on("exit", () => fs.openSync(process.env.HELD_PIPE, "w"));
+});
+`);
+    const run = spawnSync(process.execPath, ["--permission", "--allow-fs-read=*", "--allow-fs-write=*", "--require", preload, script], { env, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+    assert.deepEqual([run.status, run.signal, run.stdout], [1, null, "no answer in 10 s\n"], run.stderr);
+    assert.doesNotMatch(run.stderr, /Error|^\s+at /m);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The first process of a container is not ended by the signal it sends
+// itself once it has said that it was stopped (see stopOnSignals() in
+// outdir.js), so it ends by its exit code, which waited for the name the
+// system still looked up. process.kill() does nothing here, as there.
+test("a run stopped where its own signal does not end it, as the first process of a container, ends while the system still looks up a name", holds, async () => {
+  const { root, env } = heldFolder();
+  try {
+    const preload = path.join(root, "first.js");
+    fs.writeFileSync(preload, `const fs = require("fs");
+const dns = require("dns");
+dns.lookup = () => {
+  fs.open(process.env.HELD_PIPE, "r", () => {});
+  fs.writeSync(2, "looked up\\n");
+};
+process.kill = () => true;
+`);
+    const cli = require.resolve("../skills/easyscreenshotkit/scripts/easyscreenshotkit.js");
+    const child = spawn(process.execPath, ["--require", preload, cli, "https://dead.example/", "--out", path.join(root, "kit")], { env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    let timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    child.stderr.on("data", (data) => {
+      const asked = stderr.includes("looked up");
+      stderr += data;
+      if (asked || !stderr.includes("looked up")) return;
+      child.kill("SIGTERM");
+      clearTimeout(timer);
+      timer = setTimeout(() => child.kill("SIGKILL"), 9_000);
+    });
+    const ended = await new Promise((resolve) => child.on("close", (...how) => resolve(how)));
+    clearTimeout(timer);
+    assert.deepEqual(ended, [143, null], stderr);
+    assert.match(stderr, /stopped\. Nothing was saved\./);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a run that cannot reach the address given says that the kit does not use the proxy a setting names", () => {
   const names = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"];
   const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));

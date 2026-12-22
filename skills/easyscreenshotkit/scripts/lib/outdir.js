@@ -22,6 +22,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
+const { endPastLookups } = require("./address");
 const { killBrowsers, removeProfiles } = require("./chrome");
 const { killChildren } = require("./ffmpeg");
 const { throughLink } = require("./links");
@@ -946,8 +947,13 @@ function stopOnSignals({ name, json = false }) {
         // Windows cannot raise every signal.
         process.exit(code);
       }
-      // Only reached where that signal does not end a process.
-      setTimeout(() => process.exit(code), 100);
+      // Only reached where that signal does not end a process, as the first
+      // one of a container, whose exit waits for a name the system still
+      // looks up (see endPastLookups() in address.js).
+      setTimeout(() => {
+        endPastLookups();
+        process.exit(code);
+      }, 100);
     });
   }
 }

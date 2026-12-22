@@ -892,7 +892,8 @@ function stopLookups() {
 // its exit code: execve() waits for no thread. Where execve() fails Node.js
 // ends the process by SIGABRT, so the same shell is run once before, and
 // where that gives not the code asked for, as on Windows and with a Node.js
-// before 22.15, which have no execve(), the process waits as it did. The
+// before 22.15, which have no execve(), or under Node.js's permission model
+// where it lets no program start, the process waits as it did. The
 // pipe it wrote to is set back to blocking, as Node.js does when it ends by
 // itself: another program of the shell that started the run may write on
 // into it.
@@ -900,9 +901,14 @@ const SHELL = "/bin/sh";
 function endPastLookups(streams = [process.stdout, process.stderr]) {
   if (!looking || process.platform === "win32" || typeof process.execve !== "function") return;
   process.once("exit", (code) => {
-    if (!looking || spawnSync(SHELL, ["-c", "exit 7"], { env: {}, stdio: "ignore", timeout: 2_000 }).status !== 7) return;
-    for (const { _handle: handle } of streams) if (handle && handle.setBlocking) handle.setBlocking(true);
-    process.execve(SHELL, ["sh", "-c", `exit ${code}`], {});
+    if (!looking) return;
+    try {
+      if (spawnSync(SHELL, ["-c", "exit 7"], { env: {}, stdio: "ignore", timeout: 2_000 }).status !== 7) return;
+      for (const { _handle: handle } of streams) if (handle && handle.setBlocking) handle.setBlocking(true);
+      process.execve(SHELL, ["sh", "-c", `exit ${code}`], {});
+    } catch {
+      // No program may be started: the process waits for the system.
+    }
   });
   const timer = setInterval(() => {
     if (!looking) clearInterval(timer);
