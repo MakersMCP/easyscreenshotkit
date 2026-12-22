@@ -828,8 +828,13 @@ async function startProxy(ruleOf) {
         if (head && head.length) socket.write(head);
         socket.pipe(client);
         client.pipe(socket);
-        socket.on("close", () => client.destroy());
-        client.on("close", () => socket.destroy());
+        // Each end goes once what is still to be written to it has gone, as
+        // easyfontkit's do. Destroyed as the other closed, the browser's
+        // lost the end of a body that it had not read yet, where a site
+        // closed its connection as it had sent its answer.
+        const endAfter = (one) => one.destroyed || one.end(() => one.destroy());
+        socket.on("close", () => endAfter(client));
+        client.on("close", () => endAfter(socket));
       },
       () => end("502 Bad Gateway", ""),
     );

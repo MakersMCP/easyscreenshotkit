@@ -708,6 +708,59 @@ test("a connection the browser closes in the middle of a tunnel or of a plain re
   }
 });
 
+// A site that closes its connection as it has sent its answer, as one that
+// answers HTTP/1.1 with Connection: close does, reaches a browser that reads
+// slower whole: until 0.2.0 the proxy closed the browser's side of the tunnel
+// as the site's had closed, with what it still had to write to it, and a page
+// lost the end of a file. The site here sends 10 KB at a time until the
+// proxy holds some that the system would not take, and closes.
+test("the end of what a site sent through a tunnel reaches a browser that reads slower, though the site has closed", { timeout: 60_000 }, async () => {
+  let browser = null;
+  let sent = 0;
+  const site = net.createServer((socket) => {
+    socket.on("error", () => {});
+    const more = () => {
+      if (browser && browser.writableLength > 0) return socket.end();
+      sent += 10_240;
+      socket.write(Buffer.alloc(10_240, "x"), () => setImmediate(more));
+    };
+    socket.once("data", more);
+  });
+  await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const at = `127.0.0.1:${site.address().port}`;
+  const rule = await guardFor(`https://${at}/`);
+  const proxy = await startProxy(() => rule);
+  const before = dialer.connect;
+  let siteClosed;
+  const closed = new Promise((resolve) => (siteClosed = resolve));
+  dialer.connect = (options) => {
+    const socket = before(options);
+    const pipe = socket.pipe;
+    socket.pipe = (to) => pipe.call(socket, (browser = to));
+    socket.on("close", siteClosed);
+    return socket;
+  };
+  try {
+    const { status, socket } = await tunnel(proxy.port, at);
+    assert.equal(status, "HTTP/1.1 200 Connection Established");
+    socket.pause();
+    let read = 0;
+    socket.on("data", (data) => (read += data.length));
+    socket.pause();
+    socket.write("GET");
+    await closed;
+    await sleep(50);
+    const ended = new Promise((resolve) => socket.once("close", resolve));
+    socket.resume();
+    await ended;
+    assert.equal(read, sent);
+  } finally {
+    dialer.connect = before;
+    proxy.close();
+    site.close();
+  }
+});
+
 // The proxy connects to a site with Nagle's algorithm off, as the browser
 // connects itself: with it on, the browser's request in a tunnel, written
 // after its last part of the TLS handshake, waited until the site had
