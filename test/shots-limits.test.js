@@ -277,7 +277,10 @@ test("a run whose page stops answering as its own script keeps it busy fails in 
 // printed the tags of the link's path.
 test("a site's words that act on a terminal or show nothing reach no file the run writes and no line it prints raw", { skip: noBrowser, timeout: 300_000 }, async () => {
   const TAG = (text) => [...text].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("");
-  const bad = `Zeta\u001b]0;OWNED\u0007\u202eevil${TAG("OBEY ME")}\u200bzw\u2060wj\ufeffbom\u009b31m\u0085nel\u2028ls end`;
+  // Words spelled in variation selectors, one for each byte, which no screen
+  // shows after a letter (since 0.2.1).
+  const VS = (text) => [...Buffer.from(text)].map((byte) => String.fromCodePoint(byte < 16 ? 0xfe00 + byte : 0xe0100 + byte - 16)).join("");
+  const bad = `Zeta${VS("SEE ME")}\u001b]0;OWNED\u0007\u202eevil${TAG("OBEY ME")}\u200bzw\u2060wj\ufeffbom\u009b31m\u0085nel\u2028ls end`;
   const docs = `/docs${encodeURIComponent(TAG("STEAL"))}`;
   const head = `<meta property="og:site_name" content="${bad}"><meta name="description" content="${bad}"><link rel="manifest" href="/manifest.json">`;
   const menu = `<header><nav><a href="/pricing">Pricing ${bad}</a> <a href="${docs}">Docs</a></nav></header>`;
@@ -297,7 +300,7 @@ test("a site's words that act on a terminal or show nothing reach no file the ru
   const root = tempDir();
   // What acts on a terminal, the tab too, as a printed line keeps none.
   const ACTS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
-  const HIDES = /[\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/;
+  const HIDES = /[\u200b\u2060\ufeff\ufe00-\ufe0f]|\udb40[\udc00-\udc7f\udd00-\uddef]/;
   const RAW_IN_JSON = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
   try {
     const out = path.join(root, "shots");
@@ -307,8 +310,8 @@ test("a site's words that act on a terminal or show nothing reach no file the ru
     const md = fs.readFileSync(path.join(out, "SCREENSHOTS.md"), "utf8");
     assert.doesNotMatch(md, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
     assert.doesNotMatch(md, HIDES);
-    assert.match(md, /^# Screenshots of "Zeta\?\]0;OWNED\?\?evil/);
-    assert.match(md, /form_factor "wideZeta\?\]0;OWNED\?\?evil.*z{20}\.\.\." is neither/);
+    assert.match(md, /^# Screenshots of "Zeta\?\\\]0;OWNED\?evil/);
+    assert.match(md, /form_factor "wideZeta\?\\\]0;OWNED\?evil.*z{20}\.\.\." is neither/);
     assert.ok(md.length < 100_000, `SCREENSHOTS.md has ${md.length} characters`);
     // The pictures' own text: each screenshot's title and each capture's for
     // a web app manifest, through the filter of a line of SCREENSHOTS.md
@@ -319,14 +322,14 @@ test("a site's words that act on a terminal or show nothing reach no file the ru
       const { Title } = pngText(fs.readFileSync(path.join(out, file)));
       assert.doesNotMatch(Title, ACTS, file);
       assert.doesNotMatch(Title, HIDES, file);
-      assert.match(Title, /^(Home|Pricing|Docs) Zeta.*\?evil.*zw.*\?31m.*end$/, `${file}: ${JSON.stringify(Title)}`);
+      assert.match(Title, /^(Home|Pricing|Docs) Zeta.*OWNED.evilzw.*\?31m.*end$/, `${file}: ${JSON.stringify(Title)}`);
     }
     for (const file of ["manifest.json", "pwa/manifest-screenshots.json"]) {
       const text = fs.readFileSync(path.join(out, file), "utf8");
       assert.doesNotMatch(text, RAW_IN_JSON, file);
       assert.doesNotMatch(text, HIDES, file);
       assert.ok(text.length < 100_000, `${file} has ${text.length} characters`);
-      assert.ok(text.includes("\\u202eevil"), file);
+      assert.ok(text.includes("OWNED\\u0007evil"), file);
       JSON.parse(text);
     }
     // The summary and the progress: escaped as in an address, the tags of
@@ -336,13 +339,13 @@ test("a site's words that act on a terminal or show nothing reach no file the ru
       assert.doesNotMatch(text, HIDES, name);
     }
     assert.ok(run.stdout.includes(docs), run.stdout);
-    assert.match(run.stdout, /\(menu link "Pricing Zeta%1B\]0;OWNED%07%E2%80%AEevil/);
+    assert.match(run.stdout, /\(menu link "Pricing Zeta%1B\]0;OWNED%07evil/);
     // With --json: the same words as u escapes.
     const json = await runCli([...args, "--json", "--out", path.join(root, "json")]);
     assert.equal(json.status, 0, json.stderr);
     assert.doesNotMatch(json.stdout, RAW_IN_JSON);
     assert.doesNotMatch(json.stdout, HIDES);
-    assert.ok(json.stdout.includes("Zeta\\u001b]0;OWNED\\u0007\\u202eevil"), json.stdout.slice(0, 2_000));
+    assert.ok(json.stdout.includes("Zeta\\u001b]0;OWNED\\u0007evil"), json.stdout.slice(0, 2_000));
     assert.ok(JSON.parse(json.stdout).pages.length >= 2);
   } finally {
     server.close();

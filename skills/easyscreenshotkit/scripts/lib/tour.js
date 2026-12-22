@@ -16,6 +16,7 @@ const { waitForContent, settle, walk, watchRequests, watchFiles } = require("./p
 const { readInfo, readLinks, rejectAtOnce, rejectReason, slugOf, siteName, identity, pagesAsked, waitForView, notOpened, alternateNote, watchFailedMoves } = require("./shots");
 const { homeOf, pageKey, routeOf, viewKey, pathOf, readable, siteOf, atHomeHost, sitesOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, kindOf, alternateFor, inLanguage, ROUTE_LINK, ROUTE_ELSEWHERE } = require("./pick");
 const { TOP_COVER } = require("./record");
+const { pageWords } = require("./text");
 const { timeLeft } = require("./time");
 const { NOT_WEB, hostOf, shownAddress } = require("./address");
 
@@ -374,7 +375,7 @@ function heldTops(value) {
   const read = value && typeof value === "object" ? value : {};
   const tops = [];
   for (const top of Array.isArray(read.tops) ? read.tops.slice(0, MANY_SECTIONS) : []) {
-    if (top && typeof top.heading === "string") tops.push({ top: number(top.top), heading: top.heading.slice(0, 80) });
+    if (top && typeof top.heading === "string") tops.push({ top: number(top.top), heading: pageWords(top.heading.slice(0, 80)) });
   }
   return { max: number(read.max), tops };
 }

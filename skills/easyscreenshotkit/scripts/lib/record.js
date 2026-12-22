@@ -29,6 +29,7 @@ const { shownAddress, digestOf } = require("./address");
 const { clean } = require("./clean");
 const { readInfo, siteName, lostFiles, cutWords, LOSS, CUT_WORDS } = require("./shots");
 const { routeOf, viewOf, viewKey, LONG_LINK } = require("./pick");
+const { pageWords, withoutHidden } = require("./text");
 const { ease, clamp, moveDuration, scrollDuration, curve, pointAt } = require("./motion");
 const { lightnessOf } = require("./compose");
 const { sleep, timeLeft } = require("./time");
@@ -179,7 +180,8 @@ const DEEPER = Symbol("deeper");
 // for a CSS selector the browser cannot read, { error: NOT_CSS }.
 const NOT_CSS = "is not a CSS selector the browser can read";
 const LOCATE = `((spec) => {
-  const norm = (s) => String(s || "").replace(/[\\u200b\\u2060\\ufeff\\u{e0000}-\\u{e007f}]/gu, "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const seen = ${withoutHidden};
+  const norm = (s) => seen(String(s || "").replace(/[\\u200b\\u2060\\ufeff\\u{e0000}-\\u{e007f}]/gu, "")).replace(/\\s+/g, " ").trim().toLowerCase();
   const shown = (el) => {
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
@@ -252,7 +254,7 @@ function heldPlace(value) {
     width: number(value.width),
     height: number(value.height),
     covered: value.covered === true,
-    text: typeof value.text === "string" ? value.text.slice(0, 60) : "",
+    text: typeof value.text === "string" ? pageWords(value.text.slice(0, 60)) : "",
     attribute: typeof value.attribute === "string" && value.attribute.length <= LONG_LINK ? value.attribute : "",
     newTab: value.newTab === true,
   };
@@ -1318,7 +1320,7 @@ class Recorder {
   // The title of the page shown, cut in the page and held here as readInfo()
   // cuts and holds a title (see shots.js READ_INFO and cutWords()).
   async viewTitle() {
-    return cutWords(await this.eval(`${CUT_WORDS}(document.title.trim())`)).trim();
+    return pageWords(cutWords(await this.eval(`${CUT_WORDS}(document.title.trim())`)));
   }
 
   // Waits for the load event of the page that came after at, as follow()

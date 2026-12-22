@@ -978,7 +978,10 @@ test("the demo's summary keeps each step's label and note on one line, with no t
 // them raw into steps.json and demo.yaml.
 test("a tour of a site whose words act on a terminal or show nothing: its files and lines hold none of them raw, and its demo.yaml records again", { skip: missing, timeout: 600_000 }, async () => {
   const TAG = (text) => [...text].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("");
-  const bad = `Zeta\u001b]0;OWNED\u0007\u202eevil${TAG("OBEY ME")}\u200bzw\u2060wj\ufeffbom\u009b31m\u0085nel\u2028ls end`;
+  // Words spelled in variation selectors, one for each byte, which no screen
+  // shows after a letter (since 0.2.1).
+  const VS = (text) => [...Buffer.from(text)].map((byte) => String.fromCodePoint(byte < 16 ? 0xfe00 + byte : 0xe0100 + byte - 16)).join("");
+  const bad = `Zeta${VS("SEE ME")}\u001b]0;OWNED\u0007\u202eevil${TAG("OBEY ME")}\u200bzw\u2060wj\ufeffbom\u009b31m\u0085nel\u2028ls end`;
   const menu = `<header><nav><a href="/features">Features</a> <a href="/pricing">Pricing ${bad}</a></nav></header>`;
   const sections = (name) => `<main><h1>${name}</h1>${[1, 2, 3].map((i) => `<section style="height:700px"><h2>Part ${i} ${bad}</h2><p>Words.</p></section>`).join("")}</main>`;
   const { server, origin } = await serve((req, res) => {
@@ -998,7 +1001,7 @@ test("a tour of a site whose words act on a terminal or show nothing: its files 
       child.on("close", (status) => resolve({ status, stdout, stderr }));
     });
   const ACTS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
-  const HIDES = /[\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/;
+  const HIDES = /[\u200b\u2060\ufeff\ufe00-\ufe0f]|\udb40[\udc00-\udc7f\udd00-\uddef]/;
   const RAW_IN_JSON = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
   const root = tempDir();
   try {
@@ -1011,18 +1014,18 @@ test("a tour of a site whose words act on a terminal or show nothing: its files 
       assert.doesNotMatch(text, RAW_IN_JSON, name);
       assert.doesNotMatch(text.replace(/\n/g, ""), ACTS, name);
       assert.doesNotMatch(text, HIDES, name);
-      // The link's words cut to 40 characters for its label: the cut, inside
-      // the tag characters, leaves none of them and no half of one.
-      assert.ok(text.includes('Click \\"Pricing Zeta\\u001b]0;OWNED\\u0007\\u202eevil…\\"'), `${name}: ${text.slice(0, 3_000)}`);
+      // The first 60 characters of the link's words, as the page gives them,
+      // without those that show nothing.
+      assert.ok(text.includes('Click \\"Pricing Zeta\\u001b]0;OWNED\\u0007evilzwwj\\"'), `${name}: ${text.slice(0, 3_000)}`);
       assert.doesNotMatch(text, /\\ud[89a-f][0-9a-f]{2}/i, name);
     }
     const labels = JSON.parse(steps).steps.map((step) => step.label);
-    assert.ok(labels.includes("Click \"Pricing Zeta\u001b]0;OWNED\u0007\u202eevil…\""), labels.join("\n"));
+    assert.ok(labels.includes("Click \"Pricing Zeta\u001b]0;OWNED\u0007evilzwwj\""), labels.join("\n"));
     for (const [name, text] of [["the summary", tour.stdout], ["the progress", tour.stderr]]) {
       assert.doesNotMatch(text.replace(/\n/g, ""), ACTS, name);
       assert.doesNotMatch(text, HIDES, name);
     }
-    assert.ok(tour.stdout.includes('Click "Pricing Zeta%1B]0;OWNED%07%E2%80%AEevil…"'), tour.stdout);
+    assert.ok(tour.stdout.includes('Click "Pricing Zeta%1B]0;OWNED%07evilzwwj"'), tour.stdout);
     // The poster's title: the site's name through the filter of a line of
     // SCREENSHOTS.md, none of it raw (W43-1). 0.1.4 wrote the name raw into
     // the poster and the video, and 0.1.5 filtered into the video's title,
@@ -1030,7 +1033,7 @@ test("a tour of a site whose words act on a terminal or show nothing: its files 
     const titled = pngText(fs.readFileSync(path.join(dir, "poster.png"))).Title;
     assert.doesNotMatch(titled, ACTS);
     assert.doesNotMatch(titled, HIDES);
-    assert.ok(titled.startsWith("Zeta?]0;OWNED??evilzw") && titled.endsWith(" demo"), JSON.stringify(titled));
+    assert.ok(titled.startsWith("Zeta?]0;OWNED?evilzw") && titled.endsWith(" demo"), JSON.stringify(titled));
     const video = fs.readFileSync(path.join(dir, "demo.mp4"));
     assert.ok(!video.includes(Buffer.from(titled)), "demo.mp4 holds no title of the site's");
     for (const raw of [bad.slice(0, 13), TAG("OBEY ME"), `${String.fromCodePoint(0x202e)}evil`]) assert.ok(!video.includes(Buffer.from(raw)), `demo.mp4 holds ${JSON.stringify(raw)} raw`);
@@ -1042,7 +1045,7 @@ test("a tour of a site whose words act on a terminal or show nothing: its files 
     assert.doesNotMatch(again.stdout, HIDES);
     const made = JSON.parse(again.stdout);
     assert.ok(made.pages.some((shown) => new URL(shown.url).pathname === "/pricing"), JSON.stringify(made.pages));
-    assert.ok(again.stdout.includes("Zeta\\u001b]0;OWNED\\u0007\\u202eevil"), again.stdout.slice(0, 2_000));
+    assert.ok(again.stdout.includes("Zeta\\u001b]0;OWNED\\u0007evil"), again.stdout.slice(0, 2_000));
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

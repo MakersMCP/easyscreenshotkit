@@ -27,7 +27,8 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { pngSize } = require("./png");
-const { oneLine, mdText, quotedWords, paramsText, TOO_LONG } = require("./pick");
+const { oneLine, linePart, quotedWords, paramsText, TOO_LONG } = require("./pick");
+const { pageWords, withoutHidden } = require("./text");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
 const version = require("./version");
 
@@ -148,7 +149,7 @@ function readEntry(raw, i, image) {
     src: typeof entry.src === "string" ? entry.src.trim() : "",
     sizes: text("sizes"),
     type: text("type"),
-    label: text("label"),
+    label: pageWords(text("label")),
     formFactor: text("form_factor"),
     image: image && !image.error && !image.unread ? image : null,
     error: image && image.error ? image.error : "",
@@ -163,7 +164,7 @@ function readEntry(raw, i, image) {
 // Why Chrome can show a screenshot nowhere, or "".
 function unusable(shot) {
   if (!shot.src) return "no src";
-  if (shot.error) return `could not be loaded (${mdText(shot.error)})`;
+  if (shot.error) return `could not be loaded (${linePart(shot.error)})`;
   if (!shot.image) return "";
   const { format, width, height } = shot.image;
   if (!format) return "not an image";
@@ -193,7 +194,7 @@ function sizeProblem(shot) {
   const first = shot.sizes.split(/\s+/)[0];
   if (/^any$/i.test(first)) return `sizes starts with "any"; give the size in pixels, ${image ? dims(image) : "WIDTHxHEIGHT"}`;
   const m = /^(\d+)[xX](\d+)$/.exec(first);
-  if (!m) return `sizes ${quotedWords(shot.sizes)} is not WIDTHxHEIGHT`;
+  if (!m) return `sizes ${quotedWords(withoutHidden(shot.sizes))} is not WIDTHxHEIGHT`;
   if (image && (Number(m[1]) !== image.width || Number(m[2]) !== image.height)) {
     const to = scaledTo(image, Math.max(Number(m[1]), Number(m[2])));
     return `sizes says ${m[1]}x${m[2]} and the file is ${dims(image)}${to ? `, so Chrome shows a copy scaled down to ${to}` : ""}`;
@@ -210,10 +211,11 @@ function sizeProblem(shot) {
 // says so, and a side with no screenshot shown and one not read is not
 // said to get the plain install dialog. It was, and the check failed a
 // manifest whose screenshots Chrome shows. The manifest's words in these
-// texts are written as SCREENSHOTS.md writes what a site gave, as the texts
-// go into it: a type, sizes and a form_factor in quotes (see quotedWords()
-// in pick.js), and a src and the reasons that name its addresses with their
-// backslashes and backticks escaped (see mdText()). A type stood unquoted,
+// texts are escaped as in every line that goes to the terminal, the JSON
+// and SCREENSHOTS.md alike: a type, sizes and a form_factor in quotes (see
+// quotedWords() in pick.js), without the characters no screen shows, and a
+// src and the reasons that name its addresses with their backslashes and
+// backticks escaped (see linePart()). A type stood unquoted,
 // under the file's line that says what a manifest says stands in quotes,
 // and a manifest can give one of 200 characters that reads as the kit's.
 function checkScreenshots(list, images = [], options = {}) {
@@ -238,11 +240,11 @@ function checkScreenshots(list, images = [], options = {}) {
     if (!shot.src) continue;
     if (!shot.type) shot.tips.push(`no type; add "${MIME[format] || "image/png"}"`);
     else if (MIME[format] && shot.type.toLowerCase() !== MIME[format] && !(format === "jpeg" && /^image\/jpg$/i.test(shot.type))) {
-      shot.tips.push(`type says ${quotedWords(shot.type)} and the file is ${NAMES[format]}`);
+      shot.tips.push(`type says ${quotedWords(withoutHidden(shot.type))} and the file is ${NAMES[format]}`);
     }
     if (!shot.label) shot.tips.push("no label, the text screen readers read out");
     if (shot.formFactor && !/^(wide|narrow)$/i.test(shot.formFactor)) {
-      shot.tips.push(`form_factor ${quotedWords(shot.formFactor)} is neither "wide" nor "narrow", which Chrome takes as none: phones only`);
+      shot.tips.push(`form_factor ${quotedWords(withoutHidden(shot.formFactor))} is neither "wide" nor "narrow", which Chrome takes as none: phones only`);
     }
   }
   const shown = { desktop: [], phone: [] };
@@ -298,7 +300,7 @@ function checkScreenshots(list, images = [], options = {}) {
     const texts = new Map();
     for (const shot of shots) for (const text of of(shot)) texts.set(text, [...(texts.get(text) || []), shot]);
     return [...texts].map(([text, list]) => {
-      const one = list.length === 1 && list[0].src ? ` (${mdText(cutManifest(list[0].src))})` : "";
+      const one = list.length === 1 && list[0].src ? ` (${linePart(cutManifest(list[0].src))})` : "";
       const name = numbers(list.map((shot) => shot.n));
       return `${name.charAt(0).toUpperCase()}${name.slice(1)}${one}: ${worded(text, list.length > 1)}.`;
     });
@@ -308,7 +310,7 @@ function checkScreenshots(list, images = [], options = {}) {
   const they = (why, many) => (many ? why.replace(/^it is /, "they are ").replace(/^it leads to /, "they lead to ") : why);
   problems.push(...grouped((shot) => shot.problems, (text, many) => text.replace(/^(could not be loaded \()(.*)\)$/s, (all, head, why) => `${head}${they(why, many)})`)));
   tips.push(...grouped((shot) => shot.tips));
-  unchecked.push(...grouped((shot) => (shot.unread ? [mdText(shot.unread)] : []), (why, many) => `not read, as ${they(why, many)}: the check cannot say whether Chrome shows ${many ? "them" : "it"}`));
+  unchecked.push(...grouped((shot) => (shot.unread ? [linePart(shot.unread)] : []), (why, many) => `not read, as ${they(why, many)}: the check cannot say whether Chrome shows ${many ? "them" : "it"}`));
   if ("description" in options) {
     const text = typeof options.description === "string" ? options.description.trim() : "";
     if (!text) tips.push(`There is no description. Chrome shows it above the screenshots, about ${DESCRIPTION_SHOWN} characters of it.`);
@@ -763,7 +765,7 @@ async function checkManifest(target, { guard: given = null, timeLimit = 300_000 
     ok: report.ok,
     manifest: found.where,
     page: found.page || "",
-    name: cutManifest(String(json.name || json.short_name || "")),
+    name: pageWords(cutManifest(String(json.name || json.short_name || ""))),
     ...report,
   };
 }

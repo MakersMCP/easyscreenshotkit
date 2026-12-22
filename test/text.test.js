@@ -1,0 +1,154 @@
+"use strict";
+
+// What a site wrote, as the kit takes it in and writes it: the characters no
+// screen shows go where a page's title, its headings and the words of its
+// links come in (lib/text.js), and what starts something of Markdown's own
+// is escaped where they go into SCREENSHOTS.md (lib/pick.js mdLine()).
+
+const assert = require("node:assert/strict");
+const os = require("node:os");
+const test = require("node:test");
+const { withoutHidden, pageWords } = require("../skills/easyscreenshotkit/scripts/lib/text");
+const pick = require("../skills/easyscreenshotkit/scripts/lib/pick");
+const { readInfo, readLinks, readHeadings, readSections, writeMarkdown } = require("../skills/easyscreenshotkit/scripts/lib/shots");
+const { checkScreenshots } = require("../skills/easyscreenshotkit/scripts/lib/pwa");
+const { Recorder, heldPlace } = require("../skills/easyscreenshotkit/scripts/lib/record");
+const { heldTops } = require("../skills/easyscreenshotkit/scripts/lib/tour");
+
+// Words spelled in variation selectors, one for each byte: after a letter
+// no screen shows them, and a program that reads the text gets them whole.
+const spelled = (text) => [...Buffer.from(text)].map((byte) => String.fromCodePoint(byte < 16 ? 0xfe00 + byte : 0xe0100 + byte - 16)).join("");
+const readBack = (text) => Buffer.from([...text].map((c) => c.codePointAt(0)).filter((c) => (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0100 && c <= 0xe01ef)).map((c) => (c < 0x10000 ? c - 0xfe00 : c - 0xe0100 + 16))).toString("utf8");
+const TAG = (text) => [...text].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("");
+
+test("a page's words lose the characters no screen shows and keep those a script or an emoji needs", () => {
+  const gone = [
+    [`Ac${spelled("hidden words")}me`, "Acme"],
+    [`Acme${TAG("OBEY ME")}`, "Acme"],
+    ["Daten\u00adschutz", "Datenschutz"],
+    ["a\u200bb\u2060c\u2063d\u034fe\u3164f\uffa0g", "abcdefg"],
+    ["\u202eevil\u202c \u2066iso\u2069 \u200emark\u200f\u061c", "evil iso mark"],
+    ["note\ufff9\ufffa\ufffb", "note"],
+    ["one\ufefftwo", "one two"],
+    ["x\u200dy\u200cz", "xyz"],
+    ["\u200dstart", "start"],
+    ["A\ufe0f", "A"],
+    [`❤\ufe0f${spelled("more")}`, "❤\ufe0f"],
+  ];
+  for (const [text, left] of gone) assert.equal(withoutHidden(text), left, JSON.stringify(text));
+  const kept = [
+    "Acme",
+    "Fiyatlar – Acme Şirketi",
+    "❤\ufe0f 1\ufe0f\u20e3",
+    "👩\u200d💻 👍🏽",
+    "می\u200cخواهم",
+    "क्\u200dष",
+    "葛\u{e0100}城",
+    "ᠰᠠᠶ\u180bᠢᠨ",
+    `🏴${TAG("gbeng")}${String.fromCodePoint(0xe007f)}`,
+    "מחירים",
+  ];
+  for (const text of kept) assert.equal(withoutHidden(text), text, JSON.stringify(text));
+  assert.equal(pageWords(` \u200b Acme ${spelled("x")} `), "Acme");
+  assert.equal(pageWords("\u200b\u2060"), "");
+});
+
+// Each read of a page's words, with a stand-in for the tab that answers with
+// what the page's own script gave.
+test("a page's title, names, headings and the words of its links lose them where the kit takes them in", async () => {
+  const bad = (words) => `${words.slice(0, 2)}${spelled("hidden words")}${words.slice(2)}\u200b`;
+  const stand = (value) => ({
+    targetId: "main",
+    async send(method) {
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+      return { result: { value } };
+    },
+  });
+  const read = { title: "Acme plans", description: "Payments.", siteName: "Acme", ogTitle: "Acme pricing", appName: "Acme app", heading: "Plans", viewHeading: "Yearly" };
+  const info = await readInfo(stand(Object.fromEntries(Object.entries(read).map(([key, words]) => [key, bad(words)]))));
+  for (const [key, words] of Object.entries(read)) assert.equal(info[key], words, key);
+  const links = await readLinks(stand([{ href: "https://acme.com/pricing", text: bad("Pricing"), where: "header" }]));
+  assert.deepEqual(links, [{ href: "https://acme.com/pricing", text: "Pricing", where: "header" }]);
+  const { candidates } = await pick.rankLinks(links, [], { home: "https://acme.com/" });
+  assert.equal(candidates[0].why, 'menu link "Pricing"');
+  assert.deepEqual(await readHeadings(stand([{ text: bad("Plans"), level: 1, box: [0, 1, 2, 3] }, { text: "\u200b", level: 2, box: [0, 1, 2, 3] }]), 1), [{ text: "Plans", level: 1, box: [0, 1, 2, 3] }]);
+  assert.deepEqual(await readSections(stand([{ heading: bad("Part one"), top: 0, height: 10 }]), 1, 100), [{ heading: "Part one", top: 0, height: 10 }]);
+  assert.deepEqual(heldTops({ max: 10, tops: [{ top: 5, heading: bad("Part one") }] }), { max: 10, tops: [{ top: 5, heading: "Part one" }] });
+  assert.equal(heldPlace({ text: bad("Pricing") }).text, "Pricing");
+  const recorder = new Recorder(null, { dir: os.tmpdir(), base: "https://acme.com/" });
+  recorder.tab = stand(bad("Acme plans"));
+  assert.equal(await recorder.viewTitle(), "Acme plans");
+  // A site's manifest, in the words of the check: its type, sizes and
+  // form_factor as they are quoted, its label as it is kept.
+  const report = checkScreenshots([{ src: "/a.png", sizes: bad("1x"), type: bad("image/webp"), form_factor: bad("wide"), label: bad("Home") }], [{ format: "png", width: 1280, height: 720 }]);
+  assert.equal(readBack(JSON.stringify([report.problems, report.tips, report.unchecked, report.screenshots[0].label])), "");
+  assert.equal(report.screenshots[0].label, "Home");
+});
+
+// An address read back to its letters, as the summary, a step's label and
+// SCREENSHOTS.md name it, keeps the escape of a character no screen shows.
+test("an address read back to its letters keeps the escapes of the characters no screen shows", () => {
+  const words = encodeURIComponent(spelled("hi"));
+  assert.equal(pick.readable(`https://acme.com/pricing${words}`), `https://acme.com/pricing${words}`);
+  assert.equal(pick.readable("https://acme.com/%C2%AD%E3%85%A4x%CD%8F"), "https://acme.com/%C2%AD%E3%85%A4x%CD%8F");
+  assert.equal(pick.readable("https://acme.com/%E2%9D%A4%EF%B8%8F/%D9%85%DB%8C%E2%80%8C%D8%AE"), "https://acme.com/❤\ufe0f/می\u200cخ");
+  assert.equal(pick.readable("https://acme.com/uygulama%20%C3%A7al%C4%B1%C5%9Fma/"), "https://acme.com/uygulama çalışma/");
+});
+
+// A line of SCREENSHOTS.md as CommonMark reads it shows what a site wrote
+// as text: until 0.2.0 a title could hold a picture or a link of its own,
+// from any address, which the file showed where it is viewed.
+test("SCREENSHOTS.md escapes what starts a picture, a link, emphasis, HTML or a character reference in a site's words, and keeps an address to be copied", () => {
+  const title = "![p](http://pic.invalid/p.png) <img src=http://pic.invalid/i.png> *a* _b_ ~~c~~ &lt;d &#60; a_b";
+  const said = "!\\[p\\](http://pic.invalid/p.png) \\<img src=http://pic.invalid/i.png\\> \\*a\\* \\_b\\_ \\~\\~c\\~\\~ \\&lt;d &\\#60; a_b";
+  const site = checkScreenshots([{ src: "/home_wide.png", sizes: "1920x1080", type: `image/png ${title}`, form_factor: "wide", label: "Home" }], [{ format: "png", width: 1920, height: 1080 }]);
+  const manifest = {
+    url: "https://acme.com/about_us?utm_source=a&copy=1",
+    site: `Acme ${title}`,
+    takenAt: "2026-12-22T10:00:00.000Z",
+    pages: [
+      {
+        n: 1,
+        slug: "home",
+        url: "https://acme.com/![p](http://pic.invalid/p.png)",
+        why: `menu link ${pick.quotedWords(title)}`,
+        title,
+        heading: title,
+        notes: [`a note on ${title} and https://acme.com/a_b/~c.`, "at 10.0.0.1, an address MAKERSMCP_REFUSE_ADDRESSES refuses"],
+        shots: [
+          { file: "01-home-desktop.png", size: "desktop", full: false, theme: "light", width: 3200, height: 1800, headings: [{ text: title, level: 1, box: [0, 1, 2, 3] }] },
+          { file: "01-home-full.png", size: "full", full: true, theme: "light", width: 1600, height: 4000, sections: [{ heading: title, top: 0, height: 100 }] },
+        ],
+      },
+    ],
+    sheet: null,
+    pwa: { file: "pwa/manifest-screenshots.json", screenshots: [{ file: "pwa/screenshots/wide-01.png", page: 1, sizes: "1920x1080", form_factor: "wide", label: `Label | ${title}` }], leftOut: [], problems: [], site },
+    candidates: [{ url: "https://acme.com/#/plants", kind: "other", why: `menu link ${pick.quotedWords(title)}` }],
+    skipped: [{ url: "https://acme.com/x*y", reason: `a reason ${title}` }],
+    notes: [`a note &\u200bcopy; ${title}`],
+  };
+  let text = "";
+  writeMarkdown(manifest, { write: (rel, data) => (text = data) });
+  const lines = text.split("\n");
+  for (const line of [
+    `# Screenshots of "Acme ${said}"`,
+    `Taken from https://acme.com/about_us?utm_source=a&copy=1 on 2026-12-22 by easyscreenshotkit ${require("../skills/easyscreenshotkit/scripts/lib/version")}.`,
+    "- Address: <https://acme.com/![p](http://pic.invalid/p.png)>",
+    `- Why: menu link "${said}"`,
+    `- Title: "${said}"`,
+    `- Main heading: "${said}"`,
+    `- Notes: a note on ${said} and <https://acme.com/a_b/~c>.; at 10.0.0.1, an address MAKERSMCP_REFUSE_ADDRESSES refuses`,
+    `- H1 "${said}" at 0, 1, 2, 3`,
+    `- "${said}" at 0, 100 high`,
+    `| pwa/screenshots/wide-01.png | 1920x1080 | wide | 01 home | "Label \\| ${said}" |`,
+    `- Screenshot 1 (/home_wide.png): type says "image/png ${said}" and the file is PNG.`,
+    `- <https://acme.com/x*y>: a reason ${said}`,
+    `- <https://acme.com/#/plants> (other, menu link "${said}")`,
+    `- a note \\&copy; ${said}`,
+  ]) {
+    assert.ok(lines.includes(line), `${line}\n\n${text}`);
+  }
+  // The same words where they go to the terminal and into the JSON keep
+  // their own characters.
+  assert.ok(site.tips.some((tip) => tip.includes(`type says "image/png ${title}"`)), site.tips.join("\n"));
+});

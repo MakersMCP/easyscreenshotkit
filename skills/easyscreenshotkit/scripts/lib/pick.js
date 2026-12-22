@@ -16,6 +16,7 @@ const path = require("path");
 const zlib = require("zlib");
 const { guardFor, getChecked, hostOf, hostFits, sharedAddresses, unescaped, noEnd, shownAddress } = require("./address");
 const { TURN, pacer, timeLeft } = require("./time");
+const { UNSEEN } = require("./text");
 
 const fold = (text) =>
   String(text || "")
@@ -470,8 +471,9 @@ const MARKS = /^[\u061c\u200e\u200f]$/;
 // /uygulama%20%C3%A7al%C4%B1%C5%9Fma/ is /uygulama çalışma/. An escape that
 // stands for /, ?, # or the like stays as it is, and so does one for a
 // character that would act on the terminal it is printed on (%1B, %0A) or
-// that shows nothing (%E2%80%8B, %F3%A0%81%81): the address as it is
-// written, never with letters in it that no one sees.
+// that shows nothing (%E2%80%8B, %F3%A0%81%81), a variation selector after
+// a character it is not made for among them (see UNSEEN in text.js): the
+// address as it is written, never with letters in it that no one sees.
 function readable(text) {
   let out = String(text);
   try {
@@ -479,7 +481,7 @@ function readable(text) {
   } catch {
     // An escape that is not one: the text as it is written.
   }
-  return out.replace(ACTING, encodeURIComponent);
+  return out.replace(ACTING, encodeURIComponent).replace(UNSEEN, encodeURIComponent);
 }
 
 // Text for the terminal: a page's words or an address in a summary, a log
@@ -516,13 +518,68 @@ function shown(text) {
   return oneLine(text).replace(HIDDEN, "").replace(SHOWN_NOT, "?");
 }
 
-// What a site or an input gave, in a line of SCREENSHOTS.md: each backslash
-// and backtick in it escaped (kit-lessons 3.18), so that it starts no code
-// span of its own, which reads as the kit's own words and can look like a
-// command to run. An address can hold both raw, in its query.
-function mdText(text) {
+// What a site or an input gave, as a part of a line that goes to the
+// terminal, into the JSON and into SCREENSHOTS.md alike: each backslash and
+// backtick in it escaped (kit-lessons 3.18), so that it starts no code span
+// of its own, which reads as the kit's own words and can look like a
+// command to run. An address can hold both raw, in its query. The line's
+// way into SCREENSHOTS.md is mdLine(), which escapes the rest.
+function linePart(text) {
   return String(text).replace(/[\\`]/g, "\\$&");
 }
+
+// A line, or a part of one, on its way into SCREENSHOTS.md, whose
+// backslashes and backticks are escaped (see linePart() and quotedWords()):
+// the other characters that start something of Markdown's in it escaped too,
+// a link or a picture, emphasis, HTML, a heading, a table's cell, a line
+// through the words and a named character, the set easyfontkit's
+// escapeMarkdown() escapes (its lib/text.js). Until 0.2.0 they were not, so
+// a page's title could show a picture of its own, from any address, or a
+// link where the file is viewed. An underscore between two letters or digits
+// starts nothing and stays, as in a file's name. So does a web address, to
+// be copied as it is: in angle brackets, as the browser writes it, where it
+// holds one of those characters, and as text where it holds a backslash or a
+// backtick. An address ends at a space, < or >, and the end of a sentence or
+// a closing bracket that it opened none for is not part of it, as in
+// GitHub's Markdown. What shows nothing goes first (HIDDEN), as shown()
+// takes it out, so that it parts no & from the name after it.
+const MARKDOWN = /[*[\]<>|#~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|&(?=[a-z][a-z0-9]*;)/giu;
+const ADDRESS_IN = /\bhttps?:\/\/[^\s<>]+/g;
+function addressLength(address) {
+  let end = address.length;
+  let open = 0;
+  let close = 0;
+  for (const char of address) {
+    if (char === "(") open++;
+    else if (char === ")") close++;
+  }
+  while (end > 0) {
+    const last = address[end - 1];
+    if (".,;:!?'\"".includes(last)) end--;
+    else if (last === ")" && close > open) {
+      end--;
+      close--;
+    } else break;
+  }
+  return end;
+}
+function mdLine(text) {
+  const line = String(text).replace(HIDDEN, "");
+  const escaped = (part) => part.replace(MARKDOWN, "\\$&");
+  let out = "";
+  let at = 0;
+  for (const found of line.matchAll(ADDRESS_IN)) {
+    const end = found.index + addressLength(found[0]);
+    if (end <= found.index + "https://".length) continue;
+    const address = line.slice(found.index, end);
+    out += escaped(line.slice(at, found.index)) + (/[\\`]/.test(address) ? escaped(address) : escaped(address) === address ? address : `<${address}>`);
+    at = end;
+  }
+  return out + escaped(line.slice(at));
+}
+
+// What a site or an input gave, in a line of SCREENSHOTS.md alone.
+const mdText = (text) => mdLine(linePart(text));
 
 // A value from outside in a refusal the kit prints, as the site's host in
 // "--page ... is not a page of <host>": a code span of Markdown, so that
@@ -551,6 +608,10 @@ function codeSpan(text) {
 function quotedWords(text) {
   return `"${String(text).replace(/[\\`"]/g, "\\$&")}"`;
 }
+
+// The same in a line of SCREENSHOTS.md alone, with every character of
+// Markdown's in them escaped (see mdLine()), an address they hold among them.
+const mdQuoted = (text) => quotedWords(String(text).replace(HIDDEN, "")).replace(MARKDOWN, "\\$&");
 
 // The folder the run was started in, from which the paths it is given are
 // read: build() judges whole paths alone, and the run judges every path it
@@ -1656,7 +1717,10 @@ module.exports = {
   oneLine,
   HIDDEN,
   shown,
+  linePart,
   mdText,
+  mdLine,
+  mdQuoted,
   quotedWords,
   codeSpan,
   printed,

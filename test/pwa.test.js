@@ -1183,8 +1183,8 @@ test("--pwa-check keeps its verdict within 48,000 characters for a manifest's lo
 // 2,000,000 characters and what acts on a terminal or shows nothing. The
 // report keeps its verdict within 48,000 characters and shows each such
 // character escaped or not at all; --json writes the name and the label cut
-// to 200 characters, with u escapes for the C1 and direction controls, and
-// no tag character (ESAFETY-2, ESAFETY-3).
+// to 200 characters, with u escapes for the C1 controls, and no tag
+// character and no control of a text's direction (ESAFETY-2, ESAFETY-3).
 test("--pwa-check of a manifest file with long and hostile words: the report and --json hold their verdict and no character that acts or hides", { timeout: 60_000 }, () => {
   const TAG = (text) => [...text].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("");
   const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-long-"));
@@ -1199,13 +1199,13 @@ test("--pwa-check of a manifest file with long and hostile words: the report and
     assert.match(plain.stdout, /\nTo fix:\n/);
     assert.doesNotMatch(plain.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/);
     // The separator at its end goes as the manifest's words are trimmed.
-    assert.ok(plain.stdout.includes('form_factor "wide%1B]0;owned%07%C2%9B31m%E2%80%AEevil" is neither'), plain.stdout);
+    assert.ok(plain.stdout.includes('form_factor "wide%1B]0;owned%07%C2%9B31mevil" is neither'), plain.stdout);
     const json = spawnSync(process.execPath, [CLI, "--pwa-check", path.join(dir, "manifest.json"), "--json"], { encoding: "utf8", timeout: 30_000 });
     assert.equal(json.status, 1, json.stderr);
     assert.ok(json.stdout.length < 48_000, `--json has ${json.stdout.length} characters`);
     assert.doesNotMatch(json.stdout, /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/);
     const report = JSON.parse(json.stdout);
-    const cut = `\u001b]0;owned\u0007\u009b31m\u202eevil${TAG("OBEY ME")}\u200b\u2028${"y".repeat(200 - bad.length)}...`.replace(/[\u200b]|\udb40[\udc00-\udc7f]/g, "");
+    const cut = `\u001b]0;owned\u0007\u009b31m\u202eevil${TAG("OBEY ME")}\u200b\u2028${"y".repeat(200 - bad.length)}...`.replace(/[\u200b\u202e]|\udb40[\udc00-\udc7f]/g, "");
     assert.equal(report.name, cut);
     assert.equal(report.screenshots[0].label, cut);
     assert.equal(report.screenshots[0].formFactor, "wide\u001b]0;owned\u0007\u009b31m\u202eevil");

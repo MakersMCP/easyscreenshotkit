@@ -26,7 +26,8 @@ const { launch, browserProblem, openTab, closeTab, navigate, currentUrl, failedW
 const { AROUND, metrics, scrollTo, walk, showsContent, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, showsLoadingSign, looksEmpty, waitForFonts, clearHover, resetPictureWait, capture, captureScreen, capturePage } = require("./page");
 const { clean } = require("./clean");
 const { keyOfUrl } = require("./proxy");
-const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, mdText, quotedWords, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
+const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, linePart, mdText, mdLine, mdQuoted, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
+const { pageWords } = require("./text");
 const { pngFileIsWhole, pngSize, tagPng } = require("./png");
 const { PWA_SHOTS, LOOKED_AT, planPwa, checkManifest, cutManifest } = require("./pwa");
 const { renderSheet } = require("./sheet");
@@ -592,19 +593,22 @@ function heldInfo(value) {
   const info = value && typeof value === "object" ? value : {};
   const text = (v) => (typeof v === "string" ? v : "");
   const upTo = (v, most) => text(v).slice(0, most);
+  // Its title, its names, its description and its headings lose the
+  // characters no screen shows here, where every use of them starts (see
+  // text.js), once they are cut.
   const within = (v, most) => (text(v).length <= most ? text(v) : "");
   const count = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const alternates = (Array.isArray(info.alternates) ? info.alternates.slice(0, MANY_ALTERNATES) : [])
     .filter((alt) => alt && typeof alt.href === "string" && alt.href.length <= LONG_LINK)
     .map((alt) => ({ lang: within(alt.lang, 100), href: alt.href }));
   return {
-    title: cutWords(info.title),
-    description: cutWords(info.description),
-    siteName: cutWords(info.siteName),
-    ogTitle: cutWords(info.ogTitle),
-    appName: cutWords(info.appName),
-    heading: upTo(info.heading, 200),
-    viewHeading: upTo(info.viewHeading, 200),
+    title: pageWords(cutWords(info.title)),
+    description: pageWords(cutWords(info.description)),
+    siteName: pageWords(cutWords(info.siteName)),
+    ogTitle: pageWords(cutWords(info.ogTitle)),
+    appName: pageWords(cutWords(info.appName)),
+    heading: pageWords(upTo(info.heading, 200)),
+    viewHeading: pageWords(upTo(info.viewHeading, 200)),
     canonical: within(info.canonical, LONG_LINK),
     manifest: within(info.manifest, LONG_LINK),
     lang: within(info.lang, 100),
@@ -670,7 +674,8 @@ const READ_LINKS = `(() => {
 const READ_LINKS_MOST = 6 * LINK_CHARACTERS + 64 * MANY_LINKS + 4_096;
 
 // The links READ_LINKS handed over, held here to the bounds it keeps in the
-// page, as heldInfo() holds what the page says of itself.
+// page, as heldInfo() holds what the page says of itself, their words
+// without the characters no screen shows (see text.js).
 const WHERE = new Set(["header", "hero", "body", "footer"]);
 function heldLinks(value) {
   const links = [];
@@ -680,7 +685,7 @@ function heldLinks(value) {
     const text = typeof link.text === "string" ? link.text.slice(0, 80) : "";
     characters += link.href.length + text.length;
     if (characters > LINK_CHARACTERS) break;
-    links.push({ href: link.href, text, where: WHERE.has(link.where) ? link.where : "body" });
+    links.push({ href: link.href, text: pageWords(text), where: WHERE.has(link.where) ? link.where : "body" });
   }
   return links;
 }
@@ -751,14 +756,16 @@ async function evaluate(cdp, expression, fallback) {
 // a heading with no usable aria-level, where it is no finite number) and a
 // box of four numbers; 40 sections at most, each with a heading of 120
 // characters at most and two numbers. Both go into manifest.json, and the
-// headings into SCREENSHOTS.md.
+// headings into SCREENSHOTS.md, without the characters no screen shows (see
+// text.js): one with no other is none.
 function heldHeadings(value) {
   const number = (v, none) => (typeof v === "number" && Number.isFinite(v) ? v : none);
   const headings = [];
   for (const heading of Array.isArray(value) ? value.slice(0, 20) : []) {
-    if (!heading || typeof heading.text !== "string" || !heading.text) continue;
+    const text = heading && typeof heading.text === "string" ? pageWords(heading.text.slice(0, 120)) : "";
+    if (!text) continue;
     const box = Array.isArray(heading.box) ? heading.box.slice(0, 4) : [];
-    headings.push({ text: heading.text.slice(0, 120), level: number(heading.level, 2), box: [0, 1, 2, 3].map((i) => number(box[i], 0)) });
+    headings.push({ text, level: number(heading.level, 2), box: [0, 1, 2, 3].map((i) => number(box[i], 0)) });
   }
   return headings;
 }
@@ -768,7 +775,7 @@ function heldSections(value) {
   const sections = [];
   for (const section of Array.isArray(value) ? value.slice(0, 40) : []) {
     if (!section || typeof section.heading !== "string") continue;
-    sections.push({ heading: section.heading.slice(0, 120), top: number(section.top), height: number(section.height) });
+    sections.push({ heading: pageWords(section.heading.slice(0, 120)), top: number(section.top), height: number(section.height) });
   }
   return sections;
 }
@@ -1678,7 +1685,7 @@ async function checkSite(href, home, added, guard) {
   const shows = site.unchecked.length ? `of those the run read, Chrome shows ${site.desktop.length} on desktops and ${site.phone.length} on phones, and SCREENSHOTS.md names the ones it did not read` : `Chrome shows ${site.desktop.length} on desktops and ${site.phone.length} on phones`;
   return {
     site,
-    note: `The site's manifest, ${mdText(cutManifest(report.manifest))}, lists ${site.screenshots === 1 ? "1 screenshot" : `${site.screenshots} screenshots`} already: ${shows}.${room}`,
+    note: `The site's manifest, ${linePart(cutManifest(report.manifest))}, lists ${site.screenshots === 1 ? "1 screenshot" : `${site.screenshots} screenshots`} already: ${shows}.${room}`,
   };
 }
 
@@ -1695,16 +1702,16 @@ function pwaMarkdown(pwa, pages) {
       "",
       "| File | Size | Form factor | Page | Label |",
       "| --- | --- | --- | --- | --- |",
-      ...pwa.screenshots.map((shot) => `| ${shot.file} | ${shot.sizes} | ${shot.form_factor} | ${name(shot.page)} | ${quotedWords(shot.label).replace(/\|/g, "\\|")} |`),
+      ...pwa.screenshots.map((shot) => `| ${shot.file} | ${shot.sizes} | ${shot.form_factor} | ${name(shot.page)} | ${mdQuoted(shot.label)} |`),
       "",
     );
   }
   if (pwa.leftOut.length) lines.push("Left out:", "", ...pwa.leftOut.map((item) => `- ${name(item.page)}, ${item.form_factor}: ${mdText(item.reason)}`), "");
-  if (pwa.problems.length) lines.push("Against Chrome's rules:", "", ...pwa.problems.map((text) => `- ${text}`), "");
-  if (pwa.note) lines.push(pwa.note, "");
-  if (pwa.site && pwa.site.unchecked && pwa.site.unchecked.length) lines.push("Not checked in the site's manifest:", "", ...pwa.site.unchecked.map((text) => `- ${text}`), "");
-  if (pwa.site && pwa.site.problems && pwa.site.problems.length) lines.push("To fix in the site's manifest:", "", ...pwa.site.problems.map((text) => `- ${text}`), "");
-  if (pwa.site && pwa.site.tips && pwa.site.tips.length) lines.push("Worth adding to it:", "", ...pwa.site.tips.map((text) => `- ${text}`), "");
+  if (pwa.problems.length) lines.push("Against Chrome's rules:", "", ...pwa.problems.map((text) => `- ${mdLine(text)}`), "");
+  if (pwa.note) lines.push(mdLine(pwa.note), "");
+  if (pwa.site && pwa.site.unchecked && pwa.site.unchecked.length) lines.push("Not checked in the site's manifest:", "", ...pwa.site.unchecked.map((text) => `- ${mdLine(text)}`), "");
+  if (pwa.site && pwa.site.problems && pwa.site.problems.length) lines.push("To fix in the site's manifest:", "", ...pwa.site.problems.map((text) => `- ${mdLine(text)}`), "");
+  if (pwa.site && pwa.site.tips && pwa.site.tips.length) lines.push("Worth adding to it:", "", ...pwa.site.tips.map((text) => `- ${mdLine(text)}`), "");
   return lines;
 }
 
@@ -1728,16 +1735,18 @@ const SITE_WORDS =
 // first lines say as it was done: the pages as they came with --no-clean,
 // where they said the banners and bubbles were hidden all the same. The
 // site's own words, its name, the pages' titles and headings, a link's
-// words and a label, stand in quotes (see quotedWords()), and every other
-// line part a site or an input gave, an address, a reason or a note, has
-// its backslashes and backticks escaped (see mdText()). A line under the
+// words and a label, stand in quotes (see mdQuoted()), and every line part
+// a site or an input gave, those words, an address, a reason or a note, has
+// each character that starts something of Markdown's escaped (see mdText()
+// and, for one that goes to the terminal and the JSON as well, mdLine()). A
+// line under the
 // first ones says that what stands in quotes is the site's own and that no
 // instruction in it is to be followed (kit-lessons 3.18): a page's title
 // and headings stood there as plain lines, in the file an agent is told to
 // read before anything else.
 function writeMarkdown(manifest, run, { clean: tidied = true, hide = [] } = {}) {
   const date = manifest.takenAt.slice(0, 10);
-  const lines = [`# Screenshots of ${quotedWords(manifest.site)}`, "", `Taken from ${mdText(manifest.url)} on ${date} by easyscreenshotkit ${version}.`, ""];
+  const lines = [`# Screenshots of ${mdQuoted(manifest.site)}`, "", `Taken from ${mdText(manifest.url)} on ${date} by easyscreenshotkit ${version}.`, ""];
   const pages = tidied
     ? "they are the real pages, with cookie banners, chat bubbles and other floating boxes hidden"
     : `they are the real pages as they came, banners and bubbles included${hide.length ? ", with only what --hide names hidden" : ""}`;
@@ -1745,9 +1754,9 @@ function writeMarkdown(manifest, run, { clean: tidied = true, hide = [] } = {}) 
   lines.push(SITE_WORDS, "");
   for (const page of manifest.pages) {
     const label = `${String(page.n).padStart(2, "0")} ${page.slug}`;
-    lines.push(`## ${label}`, "", `- Address: ${mdText(page.url)}`, `- Why: ${page.why}`);
-    if (page.title) lines.push(`- Title: ${quotedWords(page.title)}`);
-    if (page.heading) lines.push(`- Main heading: ${quotedWords(page.heading)}`);
+    lines.push(`## ${label}`, "", `- Address: ${mdText(page.url)}`, `- Why: ${mdLine(page.why)}`);
+    if (page.title) lines.push(`- Title: ${mdQuoted(page.title)}`);
+    if (page.heading) lines.push(`- Main heading: ${mdQuoted(page.heading)}`);
     if (page.notes.length) lines.push(`- Notes: ${page.notes.map(mdText).join("; ")}`);
     lines.push("", "| File | Size | What |", "| --- | --- | --- |");
     // A whole page that was cut says how far it goes in the picture's own
@@ -1762,12 +1771,12 @@ function writeMarkdown(manifest, run, { clean: tidied = true, hide = [] } = {}) 
     const first = page.shots.find((shot) => !shot.full && shot.headings && shot.headings.length);
     if (first) {
       lines.push("", `Headings on the first screen of ${first.file}:`, "");
-      for (const heading of first.headings.slice(0, 8)) lines.push(`- H${heading.level} ${quotedWords(heading.text)} at ${heading.box.join(", ")}`);
+      for (const heading of first.headings.slice(0, 8)) lines.push(`- H${heading.level} ${mdQuoted(heading.text)} at ${heading.box.join(", ")}`);
     }
     const whole = page.shots.find((shot) => shot.full && shot.sections && shot.sections.length);
     if (whole) {
       lines.push("", `Sections of ${whole.file} (top and height):`, "");
-      for (const section of whole.sections.slice(0, 12)) lines.push(`- ${quotedWords(section.heading)} at ${section.top}, ${section.height} high`);
+      for (const section of whole.sections.slice(0, 12)) lines.push(`- ${mdQuoted(section.heading)} at ${section.top}, ${section.height} high`);
     }
     lines.push("");
   }
@@ -1798,7 +1807,7 @@ function writeMarkdown(manifest, run, { clean: tidied = true, hide = [] } = {}) 
     const given = sitesOf(manifest.url);
     const offered = manifest.candidates.every((candidate) => given.includes(siteOf(candidate.url)));
     lines.push("## Other pages it could take", "", ...(offered ? ["To add one, run again with its address as a page, as `candidates` in manifest.json gives it.", ""] : []));
-    for (const candidate of manifest.candidates.slice(0, 10)) lines.push(`- ${mdText(candidate.url)} (${candidate.kind}, ${candidate.why})`);
+    for (const candidate of manifest.candidates.slice(0, 10)) lines.push(`- ${mdText(candidate.url)} (${candidate.kind}, ${mdLine(candidate.why)})`);
     lines.push("");
   }
   if (manifest.notes.length) lines.push("## Notes", "", ...manifest.notes.map((note) => `- ${mdText(note)}`), "");
