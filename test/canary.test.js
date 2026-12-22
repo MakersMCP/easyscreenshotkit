@@ -5,14 +5,16 @@
 // makersmcp starts it, runs with a canary in every value from outside, the
 // pages' texts included, while every process of the machine this user may
 // read is looked at every 50 ms and each program the kit starts is noted.
-// No process holds the canary on its command line or in its environment
-// but ffmpeg, as part of an absolute path: the run's own folder, given or
-// named from the host by default (I3, and D7 of the I2 design, its one
-// exception), and the outputs hold it only where the kit writes what it was
-// given and what the pages hold, as data. The browser's stand-ins for the
-// programs it hands an address of another kind to stop each start of one
-// with ELOOP, so a page's mailto:, a scheme of its own and news: start no
-// program (D6), as strace sees, where it is here.
+// No process holds the canary on its command line or in its environment, the
+// name of the run's own folder, given or taken from the host (I3), included:
+// ffmpeg is started in that folder and given its files as the folder has
+// them. Until 0.2.0 it was given them by whole paths, which a script that
+// stands in for ffmpeg still is (D7 of the I2 design, its one exception). The
+// outputs hold it only where the kit writes what it was given and what the
+// pages hold, as data. The browser's stand-ins for the programs it hands an
+// address of another kind to stop each start of one with ELOOP, so a page's
+// mailto:, a scheme of its own and news: start no program (D6), as strace
+// sees, where it is here.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -23,6 +25,7 @@ const test = require("node:test");
 const { spawn, spawnSync } = require("node:child_process");
 const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
+const { kindOf } = require("../skills/easyscreenshotkit/scripts/lib/programs");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { tempProblem, missingOnCi } = require("./helpers");
 
@@ -35,12 +38,12 @@ const noTemp = tempProblem();
 const missing = (process.platform !== "linux" && "reads /proc") || (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || (!findFfmpeg() && "no ffmpeg installed") || noTemp;
 
 // Every 50 ms, each process this user may read: the canary in its command
-// line or its environment, other than as part of an absolute path given to
-// ffmpeg. A process that holds it is named by its pid, its program and the
-// argument or the variable that holds it, never by their text, which would
-// carry the machine's own variables into a test's log; seen counts the
-// looks and the kit's own processes and the browsers it saw, so a watcher
-// that never ran beside a kit fails the test.
+// line or its environment, those with it as part of an absolute path given to
+// ffmpeg counted apart (tolerated). A process that holds it is named by its
+// pid, its program and the argument or the variable that holds it, never by
+// their text, which would carry the machine's own variables into a test's
+// log; seen counts the looks and the kit's own processes and the browsers it
+// saw, so a watcher that never ran beside a kit fails the test.
 function watcher(canary) {
   const held = [];
   const seen = { looks: 0, kits: 0, browsers: 0, ffmpegs: 0 };
@@ -91,11 +94,11 @@ function watcher(canary) {
 // Loaded in each node process of a run through NODE_OPTIONS, as the test
 // writes it to a file: each program started, through any of child_process's
 // ways, as a line in the file CANARY_SPAWNS names, with its name, whether
-// its arguments, but for an absolute path given to ffmpeg, or its
-// environment hold the canary in the file CANARY_WORDS names, and whether
-// the file CANARY_WATCH names, a --params-once file, is still there. It
-// sees every program the kit starts, where /proc read every 50 ms can miss
-// one that ends sooner.
+// its arguments, but for an absolute path given to ffmpeg, which is counted
+// (absolute), or its environment hold the canary in the file CANARY_WORDS
+// names, and whether the file CANARY_WATCH names, a --params-once file, is
+// still there. It sees every program the kit starts, where /proc read every
+// 50 ms can miss one that ends sooner.
 function canarySpawns() {
   const fs = require("node:fs");
   const path = require("node:path");
@@ -195,7 +198,7 @@ test("strace's execs are read whatever the width of their pid, and whole where a
   assert.equal(execs.length, 4, execs.join("\n"));
 });
 
-test("the canary of I9: the screenshots, a demo and the check, given through --params -, --params-once and --params, as SKILL.md runs one and as makersmcp starts one, with a canary in every value from outside and in the pages, put it on no command line but ffmpeg's absolute paths and in no environment, the outputs hold it only as data, and the browser starts no program for a page's mailto:, scheme of its own or news:", { skip: missing, timeout: 900_000 }, async (t) => {
+test("the canary of I9: the screenshots, a demo and the check, given through --params -, --params-once and --params, as SKILL.md runs one and as makersmcp starts one, with a canary in every value from outside and in the pages, put it on no command line and in no environment, the outputs hold it only as data, and the browser starts no program for a page's mailto:, scheme of its own or news:", { skip: missing, timeout: 900_000 }, async (t) => {
   // Lower case, as a scheme is lowercased once read, so a page's scheme of
   // the canary's is matched as the browser hands it on.
   const canary = `zq${Math.random().toString(36).slice(2, 8).padEnd(6, "0")}`;
@@ -330,11 +333,13 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
   assert.equal(runs.kept.status, 1, runs.kept.stderr);
   assert.equal(JSON.parse(runs.kept.stdout).name, `Acme ${canary}`);
   assert.ok(!fs.existsSync(once) && !fs.existsSync(skillFile) && fs.existsSync(kept));
-  // No process held it, but ffmpeg as part of an absolute path, the demo's
-  // folder named from the address's host: the watcher saw the kit's
-  // processes, the browsers and the demo's ffmpeg with it.
+  // No process held it, ffmpeg neither, though the demo's folder is named
+  // from the address's host: the watcher saw the kit's processes, the
+  // browsers and the demo's ffmpeg. A script that stands in for ffmpeg is
+  // given the folder by its whole path.
+  const byPath = Boolean(kindOf(findFfmpeg()).script);
   assert.deepEqual(watched.held, []);
-  assert.ok(watched.seen.looks > 20 && watched.seen.kits >= 5 && watched.seen.browsers >= 5 && watched.seen.ffmpegs >= 1 && watched.seen.tolerated >= 1, JSON.stringify(watched.seen));
+  assert.ok(watched.seen.looks > 20 && watched.seen.kits >= 5 && watched.seen.browsers >= 5 && watched.seen.ffmpegs >= 1 && Boolean(watched.seen.tolerated) === byPath, JSON.stringify(watched.seen));
   const demoDir = path.join(dir, `easyscreenshotkit-demo-${canary}.localhost`);
   assert.ok(fs.existsSync(path.join(demoDir, "demo.mp4")), "the demo saved in the folder named from the address's host");
   // No program a node process of the runs started held it, and each
@@ -342,10 +347,8 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
   const started = fs.readFileSync(spawns, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
   assert.ok(started.length >= 8, `${started.length} programs started`);
   assert.deepEqual(started.filter((p) => p.argv || p.env || p.there), []);
-  // The one exception, named: ffmpeg given the demo's folder, named from
-  // the host, as an absolute path.
-  assert.ok(started.some((p) => p.program === "ffmpeg" && p.absolute > 0), "ffmpeg was given the demo's folder");
-  assert.ok(started.every((p) => p.program === "ffmpeg" || !p.absolute), JSON.stringify(started.filter((p) => p.program !== "ffmpeg" && p.absolute)));
+  assert.ok(started.some((p) => p.program === "ffmpeg"), "the demo started ffmpeg");
+  assert.deepEqual(started.filter((p) => p.absolute && !(byPath && p.program === "ffmpeg")), []);
   // The pages' addresses of another kind reached the browser, which tried
   // to hand them on, and the kit's notes name them as not opened; no
   // program of those names ran, the test's own after the stand-ins neither.
