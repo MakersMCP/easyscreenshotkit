@@ -1787,7 +1787,13 @@ function configIn(profile) {
 // user-dirs.dirs of the config folder (XDG_CONFIG_HOME, ~/.config by
 // default), so the browser gets a config folder in its profile whose
 // user-dirs.dirs names the profile's Downloads folder, which goes with the
-// profile. That folder links to every other entry of the user's own config
+// profile, by way of the folder the browser starts in, which is its profile
+// (see start()). The line is the same for every profile: the browser reads
+// the file by lines, 511 bytes at most at a time, and until 0.2.0 it held
+// the profile's own path, which a line feed in it, or its length, cut
+// there, so that with such a temp folder the first bytes of a download went
+// to the folder that the part before the cut names, outside the profile.
+// That config folder links to every other entry of the user's own config
 // folder, so the browser reads the user's fonts and other settings as
 // before; the links go with the profile and what they lead to stays. On
 // Linux that config folder is what moves the file: with the profile's
@@ -1798,7 +1804,6 @@ function configIn(profile) {
 function downloadsIn(profile) {
   if (process.platform !== "linux") return {};
   const config = path.resolve(profile, "easyscreenshotkit-config");
-  const downloads = path.resolve(profile, "Downloads");
   fs.mkdirSync(config);
   const given = process.env.XDG_CONFIG_HOME;
   const own = path.resolve(given && path.isAbsolute(given) ? given : path.join(process.env.HOME || os.homedir(), ".config"));
@@ -1816,9 +1821,7 @@ function downloadsIn(profile) {
       // Left out.
     }
   }
-  // The path in quotes, with a backslash before a quote, a backslash, a $
-  // or a backquote, as the file is read.
-  fs.writeFileSync(path.join(config, "user-dirs.dirs"), `XDG_DOWNLOAD_DIR="${downloads.replace(/["\\$`]/g, (c) => `\\${c}`)}"\n`);
+  fs.writeFileSync(path.join(config, "user-dirs.dirs"), 'XDG_DOWNLOAD_DIR="/proc/self/cwd/Downloads"\n');
   return { XDG_CONFIG_HOME: config };
 }
 

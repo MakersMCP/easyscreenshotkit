@@ -5948,6 +5948,60 @@ test("a download the browser refuses writes nothing in the Downloads folder of t
   }
 });
 
+// The same with a temp folder whose path has a line feed in it, and with one
+// so long that the line of user-dirs.dirs that names the profile's folder
+// was cut at the 511 bytes the browser reads of one: until 0.2.0 the site's
+// first bytes came into the folder that the part before the cut names.
+test("a download the browser refuses writes nothing outside its profile where the temp folder's path has a line feed in it or is too long for a line of user-dirs.dirs", { skip: noBrowser || (process.platform !== "linux" && "Chrome reads where it saves a download from user-dirs.dirs on Linux only"), timeout: 240_000 }, async () => {
+  const seen = [];
+  const big = Buffer.alloc(3 * 1024 * 1024, 120);
+  const { server, origin } = await serve((req, res) => {
+    seen.push(req.url);
+    if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Thanks", '<h1>Thanks for downloading</h1><div style="height:1400px"></div><script>setTimeout(() => { location.href = "/big.bin"; }, 300);</script>'));
+    if (req.url === "/big.bin") {
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="from-the-site.bin"', "Content-Length": big.length });
+      res.write(big.subarray(0, 1024 * 1024));
+      return setTimeout(() => res.end(big.subarray(1024 * 1024)), 300);
+    }
+    res.writeHead(404).end("not found");
+  });
+  const root = tempDir();
+  const home = path.join(root, "home");
+  fs.mkdirSync(path.join(home, "Downloads"), { recursive: true });
+  // Each folder the part before the cut names, and the temp folder beside it.
+  const cut = path.join(root, "cut");
+  const most = 511 - Buffer.byteLength('XDG_DOWNLOAD_DIR="');
+  let long = root;
+  while (Buffer.byteLength(long) < most - 201) long = path.join(long, "d".repeat(200));
+  long = path.join(long, "e".repeat(most - Buffer.byteLength(long) - 1));
+  assert.equal(Buffer.byteLength(long), most);
+  try {
+    for (const [name, outside, temp] of [["a line feed", cut, `${cut}\nb`], ["a long path", long, `${long}x`]]) {
+      fs.mkdirSync(outside, { recursive: true });
+      fs.mkdirSync(temp);
+      const env = { ...process.env, HOME: home, TMPDIR: temp };
+      delete env.XDG_CONFIG_HOME;
+      delete env.XDG_DOWNLOAD_DIR;
+      const events = [];
+      const watchers = [outside, path.join(home, "Downloads")].map((folder) => fs.watch(folder, (type, file) => events.push(`${type} ${file}`)));
+      seen.length = 0;
+      try {
+        const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", path.join(root, "shots")], { env });
+        assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+        assert.ok(seen.includes("/big.bin"), `${name}: the page sent the browser to the file`);
+        await sleep(500);
+        assert.deepEqual(events, [], name);
+        assert.deepEqual(fs.readdirSync(temp), [], `${name}: the profile goes with the run`);
+      } finally {
+        for (const watcher of watchers) watcher.close();
+      }
+    }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // An address that answers with a file, at once or after a redirect, is no
 // page to take. It is refused, the report says why, and the browser saves
 // nothing: closing the tab right after the answer saved the file, as a
