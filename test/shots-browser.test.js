@@ -5790,27 +5790,33 @@ test("the folders a browser left for its own downloads since it started go with 
 });
 
 // A browser whose lock folder has a longer name than room was left for in
-// its profile does not start there: it starts again with the temp folder as
-// its own. Here a stand-in that makes such a lock folder in its temp folder
-// and ends, as Chrome ends when its socket does not fit.
-test("a browser whose lock does not fit in its profile starts again with the temp folder as its own", { skip: (process.platform !== "linux" && "the profile is the browser's temp folder on Linux only") || noTemp, timeout: 60_000 }, async (t) => {
+// its profile does not start there: it starts again, told its temp folder as
+// ".", the folder it starts in, which is its new profile and leaves room for
+// any name. Here a stand-in that makes such a lock folder in its temp folder
+// and ends, as Chrome ends when its socket does not fit. All of both starts
+// goes with their profiles.
+test("a browser whose lock does not fit in its profile by its whole path starts again in a profile it is told as the folder it starts in", { skip: (process.platform !== "linux" && "the profile is the browser's temp folder on Linux only") || noTemp, timeout: 60_000 }, async (t) => {
   const tmp = os.tmpdir();
   if (!roomIn(path.join(tmp, "easyscreenshotkit-chrome-XXXXXX"))) return t.skip(`${tmp} leaves no room for the browser's lock in a profile`);
   const root = tempDir();
-  // Too deep for a socket in a profile, not in the temp folder itself.
+  // Too deep for a socket in a profile told by its whole path.
   const lock = `com.example.${"x".repeat(75 - Buffer.byteLength(tmp) - 19)}.Ab12Cd`;
   const log = path.join(root, "temp-folders.txt");
   const fake = path.join(root, "browser");
-  fs.writeFileSync(fake, `#!/bin/sh\nT="\${TMPDIR:-/tmp}"\necho "$T" >> ${sh(log)}\nmkdir "$T/${lock}"\nexit 1\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\nT="\${TMPDIR:-/tmp}"\nprintf '%s\\n%s\\n' "$T" "$(pwd)" >> ${sh(log)}\nmkdir "$T/${lock}"\nexit 1\n`, { mode: 0o755 });
   const before = process.env.CHROME_PATH;
   process.env.CHROME_PATH = fake;
   try {
     await assert.rejects(launch(), /^Error: browser did not start\. Try again, or point CHROME_PATH at another browser\.$/);
     const tried = fs.readFileSync(log, "utf8").trim().split("\n");
-    assert.equal(tried.length, 2, tried.join("\n"));
-    assert.match(path.basename(tried[0]), /^easyscreenshotkit-chrome-/);
-    assert.equal(tried[1], tmp);
-    assert.equal(fs.existsSync(tried[0]), false, "the first profile went");
+    assert.equal(tried.length, 4, tried.join("\n"));
+    const [temp, folder, again, second] = tried;
+    assert.match(path.basename(temp), /^easyscreenshotkit-chrome-/);
+    assert.equal(folder, fs.realpathSync(path.dirname(temp)) + path.sep + path.basename(temp));
+    assert.equal(again, ".");
+    assert.match(path.basename(second), /^easyscreenshotkit-chrome-/);
+    assert.notEqual(second, folder);
+    for (const gone of [temp, second, path.join(tmp, lock)]) assert.equal(fs.existsSync(gone), false, gone);
   } finally {
     if (before === undefined) delete process.env.CHROME_PATH;
     else process.env.CHROME_PATH = before;
