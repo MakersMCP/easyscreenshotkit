@@ -565,7 +565,9 @@ test("params.js says at its top what a kit gives it, (a) to (h), so another kit 
   for (const old of ["readParams", "fileFate", "refusalWords", "err.form", "err.once", "endWith"]) assert.ok(!bin.includes(old), old);
   const failed = bin.slice(bin.indexOf("function failed("), bin.indexOf("\n}\n", bin.indexOf("function failed(")));
   assert.doesNotMatch(`${failed}${main}`, /process\.exit\(/);
-  assert.match(bin, /main\(\)\.finally\(\(\) => require\("\.\/lib\/params"\)\.endInTime\(\)\)/);
+  // Main's end first of all sets the bound for a reader that takes nothing,
+  // and then lets no name still looked up hold the process.
+  assert.match(bin, /main\(\)\.finally\(\(\) => \{\s*require\("\.\/lib\/params"\)\.endInTime\(\);\s*endPastLookups\(\);\s*\}\);/);
 });
 
 // A list or an object whose reads are counted: each member read that the

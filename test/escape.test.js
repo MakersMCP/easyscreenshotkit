@@ -136,6 +136,7 @@ test("no control character a page, a manifest, a steps file, a folder's name or 
     for (const [name, text] of written) assert.doesNotMatch(text, RAW, `${path.basename(folder)}/${name}`);
   }
   // The reports name the site's words, escaped, as the rule asks.
-  assert.ok(fs.readFileSync(path.join(shots, "SCREENSHOTS.md"), "utf8").includes("Tools a?[31mred?[2J"), "SCREENSHOTS.md");
+  const report = fs.readFileSync(path.join(shots, "SCREENSHOTS.md"), "utf8");
+  assert.ok(report.includes("Tools a?\\[31mred?\\[2J"), report.slice(0, 1500));
   assert.ok(fs.readFileSync(path.join(dir, "demo", "steps.json"), "utf8").includes("Open a\\u001b[31mred"), "steps.json");
 });
