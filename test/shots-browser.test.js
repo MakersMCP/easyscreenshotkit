@@ -5526,6 +5526,39 @@ test("a browser whose profile did not keep its mode is given a temp folder of it
   }
 });
 
+// The browser itself, on a disk that keeps every mode: it answers with a
+// temp folder of its own, which goes with its profile as it is closed, and
+// as a run that is stopped kills it.
+test("a browser whose profile did not keep its mode answers, and its own temp folder goes as it is closed and as it is killed", { skip: noBrowser || (process.platform !== "linux" && "the browser is told its temp folder on Linux only"), timeout: 120_000 }, async () => {
+  const root = tempDir();
+  const saved = process.env.TMPDIR;
+  const make = fs.mkdtempSync;
+  const own = [];
+  process.env.TMPDIR = root;
+  fs.mkdtempSync = (prefix, ...rest) => {
+    const made = make(prefix, ...rest);
+    if (OWN_TEMP.test(path.basename(made))) own.push(made);
+    else if (made.startsWith(root)) fs.chmodSync(made, 0o777);
+    return made;
+  };
+  try {
+    for (const end of [(chrome) => chrome.close(), () => removeProfiles(killBrowsers())]) {
+      const chrome = await launch();
+      const temp = own[own.length - 1];
+      assert.ok(temp && fs.readdirSync(temp).length, `the browser made nothing in ${temp}`);
+      await end(chrome);
+      assert.equal(fs.existsSync(temp), false, temp);
+      assert.deepEqual(fs.readdirSync(root), []);
+    }
+    assert.equal(own.length, 2);
+  } finally {
+    fs.mkdtempSync = make;
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The browser starts in its profile, so a temp folder named from the folder
 // the run started in is told to it by its whole path, whichever of the
 // variables names it (see tempWhole() in chrome.js); a whole one stays.
