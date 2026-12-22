@@ -448,6 +448,10 @@ test("the work says a path the system refuses as too long is too long, in the ki
   for (const file of paths(".png")) assert.throws(() => backdropOf(file), { message: `--background: ${cut(file)}: ${said}` });
   for (const file of paths(".yaml")) assert.throws(() => readSteps(file), { message: `could not read ${file}: ${said}` });
   for (const file of paths(".json")) await assert.rejects(checkManifest({ file }), { message: `Could not read ${file}: ${said}.` });
+  // A web address is no path, however long it is: no such file is there.
+  const address = `https://acme.com/${"a/".repeat(2_100)}b`;
+  assert.throws(() => backdropOf(`${address}.png`), { message: `--background: no such picture file: ${address}.png` });
+  assert.throws(() => readSteps(`${address}.yaml`), { message: `could not read ${address}.yaml: no such file` });
 });
 
 // The room a folder to save in leaves is the longest path a run makes in

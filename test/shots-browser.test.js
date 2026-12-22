@@ -21,7 +21,7 @@ const { PassThrough } = require("node:stream");
 const test = require("node:test");
 const vm = require("node:vm");
 const { takeShots, fileNotes, pictureNotes, lostFile, lostFiles, DEVICES } = require("../skills/easyscreenshotkit/scripts/lib/shots");
-const { findChrome, launch, startWait, openTab, closeTab, navigate, pipeTo, currentUrl, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, BARRED, CAME, HALTED, CLOSED_UNDER } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { findChrome, launch, startWait, openTab, closeTab, navigate, pipeTo, currentUrl, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, BARRED, CAME, HALTED, CLOSED_UNDER, CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor, KEPT_OUT } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { keyOf } = require("../skills/easyscreenshotkit/scripts/lib/proxy");
 const { setTimeLimit, timeLeft, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
@@ -31,6 +31,7 @@ const { refusalNotes, pageEntries } = require("../skills/easyscreenshotkit/scrip
 const { stopAll } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { readPng, pngOf, serve, near, descendants, relayBrowser, crashingBrowser, runUntilOver, tempProblem, missingOnCi, sh, reachAt, onTestClock } = require("./helpers");
+const { exact } = require("./build-cases");
 const { CLI, MAGENTA, page, fixture, runCli, tempDir, preloadedRun, profilesOf, lockOf, stopCli, standIns, endStandIns, turn, navigating, unreachedBy, filesTab, asked, withNames, NOT_GIVEN, OTHER_PORT, noOpenssl } = require("./shots-helpers");
 
 // On CI a browser or an ffmpeg this machine lacks fails the file here.
@@ -5020,6 +5021,97 @@ chrome.openTab = async (...args) => {
 // picture that holds up the load event, or the data a view waits for.
 const HELD_BACK = "/held-back";
 
+// A page that crashes as its tab opens can be gone before the tab's own
+// session is told of crashes, and answers nothing after: the browser says so
+// itself (Target.targetCrashed), of the kit's own pages and of a site's.
+// Until 0.2.0 a run waited 60 s and said that the browser had opened no
+// window, as on GitHub's Ubuntu 26.04 (2026-12-22, with a Chrome newer than
+// 155). The browser sits behind a relay that holds the kit's own call to
+// attach to the tab until it has crashed the tab's page, as the system can
+// end one for its memory, and passes on neither what the tab's session says
+// after that, its crash included, which Chrome 155 tells there too, nor an
+// answer of its.
+test("a tab whose page crashes as it opens is said to have crashed, at once", { skip: noBrowser || (process.platform === "win32" && "the relay is started by a shell script"), timeout: 200_000 }, async () => {
+  const root = tempDir();
+  const script = path.join(root, "relay.js");
+  fs.writeFileSync(
+    script,
+    `"use strict";
+const fs = require("fs");
+const { spawn } = require("child_process");
+const child = spawn(${JSON.stringify(findChrome())}, process.argv.slice(2), { stdio: ["ignore", "inherit", "inherit", "pipe", "pipe"] });
+const fromKit = fs.createReadStream(null, { fd: 3 });
+const toKit = fs.createWriteStream(null, { fd: 4 });
+for (const stream of [fromKit, toKit, child.stdio[3], child.stdio[4]]) stream.on("error", () => {});
+const split = (stream, take) => {
+  let held = Buffer.alloc(0);
+  stream.on("data", (chunk) => {
+    held = Buffer.concat([held, chunk]);
+    for (let at; (at = held.indexOf(0)) >= 0; held = held.subarray(at + 1)) take(held.subarray(0, at).toString());
+  });
+};
+const send = (msg) => child.stdio[3].write(JSON.stringify(msg) + "\\0");
+const ID = 2000000000;
+// The kit's call to attach, held until the page has crashed; the relay's own
+// session there; and the ids of the kit's calls that attach it after that,
+// with the sessions they gave it.
+let waiting = "";
+let session = "";
+const late = new Set();
+const dead = new Set();
+split(fromKit, (text) => {
+  const msg = JSON.parse(text);
+  if (msg.method !== "Target.attachToTarget" || !fs.existsSync(${JSON.stringify(path.join(root, "crash"))})) return void child.stdio[3].write(text + "\\0");
+  waiting = text;
+  late.add(msg.id);
+  send({ id: ID, method: "Target.attachToTarget", params: { targetId: msg.params.targetId, flatten: true } });
+});
+split(child.stdio[4], (text) => {
+  const msg = JSON.parse(text);
+  if (msg.id === ID) {
+    session = msg.result.sessionId;
+    send({ id: ID + 1, sessionId: session, method: "Inspector.enable" });
+    return send({ id: ID + 2, sessionId: session, method: "Page.crash" });
+  }
+  if (msg.id > ID) return;
+  if (msg.method === "Target.attachedToTarget" && waiting) return;
+  if (msg.sessionId && msg.sessionId === session) {
+    if (msg.method === "Inspector.targetCrashed" && waiting) child.stdio[3].write(waiting + "\\0");
+    if (msg.method === "Inspector.targetCrashed") waiting = "";
+    return;
+  }
+  if (late.has(msg.id) && msg.result) dead.add(msg.result.sessionId);
+  if (dead.has(msg.sessionId)) return;
+  toKit.write(text + "\\0");
+});
+fromKit.on("end", () => child.stdio[3].end());
+child.on("exit", (code) => process.exit(code === null ? 1 : code));
+`,
+  );
+  const wrapper = path.join(root, "chrome");
+  fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(script)} "$@"\n`, { mode: 0o755 });
+  const before = process.env.CHROME_PATH;
+  process.env.CHROME_PATH = wrapper;
+  setTimeLimit(150_000);
+  let chrome;
+  try {
+    chrome = await launch();
+    // The browser's start has tabs of its own: each one from here on.
+    fs.writeFileSync(path.join(root, "crash"), "");
+    for (const own of [true, false]) {
+      const asked = Date.now();
+      await assert.rejects(openTab(chrome, DEVICES.desktop, { own }), { message: CRASHED });
+      assert.ok(Date.now() - asked < 30_000, `said after ${Date.now() - asked} ms`);
+      chrome.guard = await guardFor("https://acme.example/");
+    }
+  } finally {
+    if (chrome) await chrome.close();
+    if (before === undefined) delete process.env.CHROME_PATH;
+    else process.env.CHROME_PATH = before;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a tab that crashes fails the run on its first page and is named in the notes on a --page or a later window", { skip: noBrowser || (process.platform !== "linux" && "the browser's processes are read from /proc"), timeout: 200_000 }, async () => {
   let hold = null;
   let homeHeld = false;
@@ -5329,10 +5421,140 @@ test("a temp folder whose whole path is too long for the browser's socket, given
   }
 });
 
+// The browser's command line, which the run reads back, holds the path of
+// its profile, and Linux gives 4096 bytes of it (see profileTold() in
+// chrome.js): a temp folder of more than 3042 bytes, given whole or from a
+// start folder that deep, stopped a run of 0.2.0, as one of a program that
+// takes the run's switches out, where 0.1.5 made it from such a start folder.
+test("a temp folder of more than 3042 bytes, given whole or from a deep start folder, takes a run and nothing is left in it", { skip: noBrowser || (process.platform !== "linux" && "the browser's command line is read on Linux"), timeout: 180_000 }, async () => {
+  const { server, origin } = await fixture();
+  const root = tempDir();
+  const start = exact(root, 3950, "d");
+  const far = exact(root, 3500, "t");
+  fs.mkdirSync(path.join(start, "tmp"), { recursive: true });
+  fs.mkdirSync(far, { recursive: true });
+  try {
+    for (const [name, TMPDIR, tmp] of [["relative", "tmp", path.join(start, "tmp")], ["whole", far, far]]) {
+      const out = path.join(root, name);
+      const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", out], { cwd: start, env: { ...process.env, TMPDIR } });
+      assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+      assert.ok(fs.existsSync(path.join(out, "manifest.json")), name);
+      assert.deepEqual(fs.readdirSync(tmp), [], name);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Chrome makes the folder of its lock's socket with mode 0700 and ends where
+// the disk gives it another, as one that gives every folder the same does:
+// it gets a temp folder of the run's own in /tmp or /var/tmp there, which
+// goes with its profile (see tempFor() in chrome.js). 0.2.0 said that the
+// browser did not start and to try again. On an NTFS disk by ntfs-3g, where
+// this machine has one to mount.
+const OWN_TEMP = /^easyscreenshotkit-temp-/;
+const ownTemps = () => ["/tmp", "/var/tmp"].flatMap((dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => OWN_TEMP.test(name)).map((name) => path.join(dir, name)) : []));
+test("a temp folder on an NTFS disk, which gives every folder the same mode, takes a run and nothing is left in it or elsewhere", { skip: noBrowser || (["mkntfs", "ntfs-3g", "fusermount"].some((tool) => spawnSync("sh", ["-c", `command -v ${tool}`]).status !== 0) && "no ntfs-3g to mount an NTFS disk with"), timeout: 180_000 }, async (t) => {
+  const { server, origin } = await fixture();
+  const root = tempDir();
+  const image = path.join(root, "disk.img");
+  const mount = path.join(root, "disk");
+  try {
+    fs.mkdirSync(mount);
+    fs.closeSync(fs.openSync(image, "w"));
+    fs.truncateSync(image, 400 * 1048576);
+    const formatted = spawnSync("mkntfs", ["-F", "-f", "-Q", image], { encoding: "utf8" });
+    assert.equal(formatted.status, 0, formatted.stderr);
+    const mounted = spawnSync("ntfs-3g", ["-o", `uid=${process.getuid()},gid=${process.getgid()}`, image, mount], { encoding: "utf8" });
+    if (mounted.status !== 0) return t.skip(`ntfs-3g could not mount the image here: ${mounted.stderr.trim()}`);
+    try {
+      const tmp = path.join(mount, "tmp");
+      fs.mkdirSync(tmp, { mode: 0o700 });
+      assert.equal(fs.statSync(tmp).mode & 0o777, 0o777);
+      const before = new Set(ownTemps());
+      const out = path.join(root, "shots");
+      const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", out], { env: { ...process.env, TMPDIR: tmp } });
+      assert.equal(run.status, 0, run.stderr);
+      assert.ok(fs.existsSync(path.join(out, "manifest.json")));
+      assert.deepEqual(fs.readdirSync(tmp), []);
+      // One of another run going on at the same time goes with that run.
+      const left = () => ownTemps().filter((at) => !before.has(at));
+      for (let i = 0; i < 100 && left().length; i++) await sleep(100);
+      assert.deepEqual(left(), []);
+    } finally {
+      spawnSync("fusermount", ["-u", "-z", mount]);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The same with no such disk: the profile has another mode than it was made
+// with, and the browser, here a stand-in that ends once it has said what it
+// was given, is told a temp folder that has mode 0700.
+test("a browser whose profile did not keep its mode is given a temp folder of its own that did, which goes with the profile", { skip: (process.platform !== "linux" && "the browser is told its temp folder on Linux only") || noTemp, timeout: 60_000 }, async () => {
+  const root = tempDir();
+  const tmp = path.join(root, "tmp");
+  fs.mkdirSync(tmp);
+  const log = path.join(root, "temp-folder.txt");
+  const fake = path.join(root, "browser");
+  fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n%s\\n' "$TMPDIR" "$(stat -c %a "$TMPDIR")" >> ${sh(log)}\nmkdir "$TMPDIR/com.google.Chrome.Ab12Cd"\nexit 1\n`, { mode: 0o755 });
+  const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+  const make = fs.mkdtempSync;
+  Object.assign(process.env, { CHROME_PATH: fake, TMPDIR: tmp });
+  fs.mkdtempSync = (prefix, ...rest) => {
+    const made = make(prefix, ...rest);
+    if (made.startsWith(tmp)) fs.chmodSync(made, 0o777);
+    return made;
+  };
+  try {
+    await assert.rejects(launch(), /^Error: browser did not start\. Try again, or point CHROME_PATH at another browser\.$/);
+    const [temp, mode] = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(mode, "700");
+    assert.match(temp, /^\/(var\/)?tmp\/easyscreenshotkit-temp-/);
+    assert.equal(fs.existsSync(temp), false);
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  } finally {
+    fs.mkdtempSync = make;
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The browser starts in its profile, so a temp folder named from the folder
+// the run started in is told to it by its whole path, whichever of the
+// variables names it (see tempWhole() in chrome.js); a whole one stays.
+test("a browser is told each temp folder that is named from the start folder by its whole path", { skip: (process.platform === "win32" && "the stand-in is a shell script") || noTemp, timeout: 60_000 }, async () => {
+  const root = tempDir();
+  const log = path.join(root, "temp-folders.txt");
+  const fake = path.join(root, "browser");
+  fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n%s\\n' "$TMP" "$TEMP" >> ${sh(log)}\nexit 1\n`, { mode: 0o755 });
+  const saved = Object.fromEntries(["CHROME_PATH", "TMPDIR", "TMP", "TEMP"].map((name) => [name, process.env[name]]));
+  Object.assign(process.env, { CHROME_PATH: fake, TMPDIR: path.resolve(os.tmpdir()), TMP: "tmp", TEMP: path.join(root, "whole") });
+  try {
+    await assert.rejects(launch(), /^Error: browser did not start\. /);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), [path.resolve("tmp"), path.join(root, "whole")]);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // A folder that is taken away under a run, as another shell removes the one
 // a terminal is in, is no folder a relative path can be read from, and a run
 // whose paths are whole needs none: 0.1.5's demo was made there, and one of
 // 0.2.0's builds ended in Node's "uv_cwd", with the --params-once file gone.
+// A TMP that names a folder from there, beside a whole TMPDIR, is left as it
+// is: 0.2.0 stopped at it, saying that the browser's own script could not be
+// started.
 test("a run started in a folder that is not there any more, with whole paths, is made as from any other", { skip: noBrowser || (process.platform === "win32" && "Windows keeps a folder a program runs in"), timeout: 180_000 }, async () => {
   const { server, origin } = await fixture();
   const root = tempDir();
@@ -5342,7 +5564,7 @@ test("a run started in a folder that is not there any more, with whole paths, is
   const from = (args) =>
     new Promise((resolve) => {
       fs.mkdirSync(gone);
-      const child = spawn("sh", ["-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", gone, process.execPath, CLI, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn("sh", ["-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", gone, process.execPath, CLI, ...args], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: path.resolve(os.tmpdir()), TMP: "tmp" } });
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.stdout.resume();
@@ -5360,10 +5582,12 @@ test("a run started in a folder that is not there any more, with whole paths, is
     }
     // A relative path, the folder by default among them, is read from no
     // folder there: refused before any work, a --params-once file left.
-    const said = "The folder easyscreenshotkit was started in is not there any more, or the system does not give its path: run it from another folder, or give --out and every other path as a whole path";
-    for (const args of [[origin, "--out", "shots"], [origin], ["--pwa-check", "./manifest.json"]]) {
+    // A check of a manifest takes no --out, and is not told to give one.
+    const words = (what) => `The folder easyscreenshotkit was started in is not there any more, or the system does not give its path: run it from another folder, or give ${what} as a whole path`;
+    const said = words("--out and every other path");
+    for (const [args, refusal] of [[[origin, "--out", "shots"], said], [[origin], said], [["--pwa-check", "./manifest.json"], words("the manifest file")]]) {
       const r = await from(args);
-      assert.deepEqual([r.status, r.stderr], [1, `easyscreenshotkit: ${said}\n`], args.join(" "));
+      assert.deepEqual([r.status, r.stderr], [1, `easyscreenshotkit: ${refusal}\n`], args.join(" "));
     }
     const kept = path.join(root, "kept.json");
     fs.writeFileSync(kept, JSON.stringify({ command: "demo", steps }));

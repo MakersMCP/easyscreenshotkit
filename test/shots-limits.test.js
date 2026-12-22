@@ -58,7 +58,7 @@ test("a page of the kit's own whose tab crashes as it loads is said to have cras
       close() {},
       closed: () => false,
     };
-    return { guard: null, userAgent: "", owners: new Map(), browser: { send: async (method) => (method === "Target.createTarget" ? { targetId: "kit-tab" } : method === "Target.attachToTarget" ? { sessionId: "kit-session" } : {}), session: () => tab } };
+    return { guard: null, userAgent: "", owners: new Map(), browser: { on() {}, off() {}, send: async (method) => (method === "Target.createTarget" ? { targetId: "kit-tab" } : method === "Target.attachToTarget" ? { sessionId: "kit-session" } : {}), session: () => tab } };
   };
   const DEVICE = { width: 1200, height: 800, scale: 1, mobile: false, touch: false, agent: "desktop" };
   const crashing = stand((tab) => {
@@ -94,7 +94,7 @@ test("a screenshot under way as the tab's page moves on to another document is l
       close() {},
       closed: () => false,
     };
-    return { guard: null, userAgent: "", owners: new Map(), browser: { send: async (method) => (method === "Target.createTarget" ? { targetId: "kit-tab" } : method === "Target.attachToTarget" ? { sessionId: "kit-session" } : {}), session: () => tab } };
+    return { guard: null, userAgent: "", owners: new Map(), browser: { on() {}, off() {}, send: async (method) => (method === "Target.createTarget" ? { targetId: "kit-tab" } : method === "Target.attachToTarget" ? { sessionId: "kit-session" } : {}), session: () => tab } };
   };
   const DEVICE = { width: 1200, height: 800, scale: 1, mobile: false, touch: false, agent: "desktop" };
   // Never answered: settles only when the kit lets it go (until).
@@ -1282,6 +1282,14 @@ test("a hold whose seconds end while a move asked within them is still under way
   came.recorder.cutAfter = () => {};
   await assert.rejects(clocked(came.recorder.follow(followed.from)), /followed past the stand-in's end/);
   assert.equal(Math.round(came.recorder.v * 1000) / 1000, 4 + NAV_HOLD, "the video did not go back to the move");
+  // The demo's end waits for a move under way so too (see ending()), and
+  // hands the page it brings to follow() with the window that was live.
+  const ended = standIn();
+  let handed;
+  ended.recorder.follow = async (from = ended.recorder.live) => (handed = from);
+  later(() => (ended.recorder.committedAt = Date.now()));
+  await clocked(ended.recorder.ending(0));
+  assert.equal(handed, ended.win, "the demo's end followed the page in no window");
   // Under way, then stopped by the demo, or a document nothing announced
   // came: the move is let be and the video goes on from the seconds' end.
   for (const [what, end] of [["stopped", (r) => (r.stoppedAt = Date.now())], ["a document nothing announced", (r) => (r.unready = Date.now())]]) {

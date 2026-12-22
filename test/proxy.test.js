@@ -3462,6 +3462,9 @@ child.on("exit", (code) => process.exit(code === null ? 1 : code));
       ["resolving", `${leaving("--host-resolver-rules=*")}exec ${sh(real)} "$@"\n`, rules("resolving")],
       ["rerouted", `exec ${sh(real)} "$@" "--host-resolver-rules=MAP * 127.0.0.1"\n`, rules("rerouted")],
       ["further", `exec ${sh(real)} "$@" "--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"\n`, rules("further")],
+      // Past the 4096 bytes Linux gives of a command line: such a browser
+      // was used until 0.2.0.
+      ["beyond", `exec ${sh(real)} "$@" --own=${"a".repeat(4_000)} --disable-features=Translate\n`, features("beyond")],
       ["spaced", `exec ${sh(real)} "$@" "--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1 ,EXCLUDE localhost"\n`, rules("spaced")],
       ["bypassed", `exec ${sh(real)} "$@" "--proxy-bypass-list=<-loopback>;update.googleapis.com;127.0.0.1:6379"\n`, proxied("bypassed", "proxy-bypass-list")],
       ["bypassspaced", `exec ${sh(real)} "$@" "--proxy-bypass-list=<-loopback>;update.googleapis.com ;127.0.0.1:6379"\n`, proxied("bypassspaced", "proxy-bypass-list")],
@@ -3486,6 +3489,9 @@ child.on("exit", (code) => process.exit(code === null ? 1 : code));
     // comes last; and one the run does not read, after it.
     assert.equal(await launched("before", `exec ${sh(real)} --disable-features=Translate "--host-resolver-rules=MAP * 127.0.0.1" --proxy-server=http://127.0.0.1:1 "--proxy-bypass-list=<-loopback>;127.0.0.1:6379" --webrtc-ip-handling-policy=default "$@"\n`), "used");
     assert.equal(await launched("muted", `exec ${sh(real)} "$@" --mute-audio\n`), "used");
+    // So long that the run's are past what Linux gives of the line: until
+    // 0.2.0 the browser was said to run without them.
+    assert.equal(await launched("wordy", `exec ${sh(real)} --own=${"a".repeat(5_000)} "$@"\n`), "used");
     // The run's own list given again after it, read back whole with its ;.
     assert.equal(await launched("again", `exec ${sh(real)} "$@" "--proxy-bypass-list=<-loopback>;update.googleapis.com"\n`), "used");
   } finally {

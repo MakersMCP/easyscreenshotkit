@@ -19,6 +19,7 @@ const { NOT_WEB, UPDATER_HOST, unescaped, shownAddress, digestOf } = require("./
 const { startProxy, authorityOfUrl, keyOfUrl, siteOf, wordsFor, RECORDS_MOST, HEADERS_MAX } = require("./proxy");
 const programs = require("./programs");
 const { wholePath } = require("./program");
+const { startedIn } = require("./pick");
 
 const MAC = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -841,12 +842,12 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     const why = FILES_SHORT.has(err.code) ? `: ${programs.SHORT[err.code]}.` : ` (${programs.worded(err)}). Point TMPDIR at a folder this user can write to.`;
     return { stateless: `easyscreenshotkit could not write the browser's Local State, which turns its own DNS over HTTPS off, in the temp folder, ${os.tmpdir()}${why}`, profile };
   }
-  const temp = tempFor(profile, own);
-  const inProfile = temp === profile || temp === ".";
+  const { temp, aside } = tempFor(profile, own);
+  const itsOwn = temp === profile || temp === "." || Boolean(aside);
   const locksBefore = lockFolders();
   // In the temp folder, the folders the browser may leave there (see
-  // removeFetchFolders); none, in a profile that is its temp folder too.
-  const fetching = inProfile ? null : fetchFolders();
+  // removeFetchFolders); none, in a temp folder of its own.
+  const fetching = itsOwn ? null : fetchFolders();
   // The protocol goes over a pipe, file descriptors 3 and 4, and not over a
   // port: a port on 127.0.0.1 is open to every program on the machine, and
   // through it to every job of a service that runs this kit for many
@@ -858,7 +859,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
       [
         "--headless=new",
         "--remote-debugging-pipe",
-        `--user-data-dir=${profile}`,
+        `--user-data-dir=${profileTold(profile)}`,
         "--window-size=1600,900",
         "--hide-scrollbars",
         "--mute-audio",
@@ -1037,6 +1038,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     );
   } catch (err) {
     removeProfile(profile);
+    removeProfile(aside);
     return { unstarted: whyUnstarted(binary, err), profile };
   }
   let exited = false;
@@ -1078,7 +1080,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     });
   }
   // lock: its lock folder, read once it answers (see lockFolderOf).
-  const started = { child, profile, lock: "", fetching };
+  const started = { child, profile, aside, lock: "", fetching };
   open.add(started);
   // Whether the start handed the browser over: only then does the pipe's
   // end, or a call with no answer, tell of a browser lost in the middle of
@@ -1131,6 +1133,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     const lock = started.lock || lockFolderOf(profile);
     const remove = () => {
       removeProfile(profile);
+      removeProfile(aside);
       removeLockFolder(lock);
       removeFetchFolders(fetching);
     };
@@ -1139,7 +1142,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     // its profile again: it is removed again once they have ended.
     for (let i = 0; i < 4 && killed; i++) {
       await sleep(200);
-      if (fs.existsSync(profile)) remove();
+      if (fs.existsSync(profile) || (aside && fs.existsSync(aside))) remove();
     }
   };
   // Whether the browser still answers, asked once a call to it or to one of
@@ -1275,6 +1278,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
   await close();
   await sleep(300);
   removeProfile(profile);
+  removeProfile(aside);
   return { shorter: temp !== null && temp !== ".", tooDeep: removeStrayLocks(locksBefore) || deep, silent, refused, preloading, unproxied, late, unstarted, said: exited && !answered ? printed() : "", profile };
 }
 
@@ -1482,7 +1486,10 @@ async function proxySaid(tab, left, proxy) {
 // it opens: the value of each switch of the run's is read from the last
 // switch of its name to the next space, and is taken only when it is the
 // run's and what follows is another switch, the address the run opens,
-// about:blank, at the end, or the end.
+// about:blank, at the end, or the end. Of a line longer than LINE_GIVEN
+// Linux gives that much and no zero byte at its end, and a switch of a
+// program's own can stand past it, so there the browser says the line itself
+// (SystemInfo.getInfo): until 0.2.0 such a switch was not seen.
 // The other names in the run's --disable-features and the switches that
 // keep the browser from requests of its own (see start()) are not read
 // back: without them the browser asks for more by itself, each request
@@ -1492,6 +1499,7 @@ async function proxySaid(tab, left, proxy) {
 // more words is not told apart from the run's (see the README). "" when the
 // switches hold, and on other systems, where nothing is read, else why the
 // browser is not used, said after its name.
+const LINE_GIVEN = 4_096;
 const OWN_FEATURES = ["MediaRouter", "WebRtcHideLocalIpsWithMdns"];
 const OWN_RULES = "MAP * ^NOTFOUND, EXCLUDE 127.0.0.1";
 // What the browser is told to send past its proxy, one value for the launch
@@ -1522,10 +1530,20 @@ async function switchesSaid(browser, left, pid, proxy) {
   if (!startedBy(own.id, pid)) return cannot(`its process, ${own.id}, is not one the run started`);
   let line = "";
   try {
-    line = fs.readFileSync(`/proc/${own.id}/cmdline`, "latin1").replace(/\0/g, " ").replace(/ +$/, "");
+    line = fs.readFileSync(`/proc/${own.id}/cmdline`, "latin1");
   } catch (err) {
     return cannot(`its command line could not be read, ${err.code || err.message}`);
   }
+  if (line.length >= LINE_GIVEN && !line.endsWith("\0")) {
+    try {
+      line = (await browser.send("SystemInfo.getInfo", {}, left(), { fixed: true })).commandLine || "";
+    } catch (err) {
+      if (!err.answered) throw err;
+      line = "";
+    }
+    if (!line) return cannot(`its command line is longer than the ${LINE_GIVEN} bytes Linux gives of it, and it does not say the rest`);
+  }
+  line = line.replace(/\0/g, " ").replace(/ +$/, "");
   // The value of the last switch of that name, to the next space, or null
   // for none; "" for one whose value does not end where a switch, the
   // run's about:blank at the end, or the line does, which no value of the
@@ -1599,9 +1617,10 @@ function unwritten(err) {
 // say why a browser did not start in other words. Whether it is gone is
 // looked at, and a profile still there is removed once more: Node.js 24's
 // removal with force can leave a folder and say nothing, as it did with one
-// file descriptor free.
+// file descriptor free. So does the temp folder of the browser's own beside
+// it, where it has one (see tempFor()); "" for none.
 function removeProfile(profile) {
-  for (let tries = 0; tries < 2 && fs.existsSync(profile); tries++) {
+  for (let tries = 0; tries < 2 && profile && fs.existsSync(profile); tries++) {
     try {
       fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     } catch {
@@ -1632,11 +1651,28 @@ function notRun(binary, stderr) {
 
 // The variables that name a temp folder, each as a whole path where it names
 // one from the folder the run started in, as the browser starts in another
-// (see start()), and nothing to add for one that is whole or not set.
+// (see start()), and nothing to add for one that is whole or not set. Nor
+// for any where that folder is not there any more, so that it has no path:
+// 0.2.0 said there, with a TMP of that kind beside a whole TMPDIR, that the
+// browser could not be started.
 function tempWhole() {
+  const from = startedIn();
+  if (from === null) return {};
   const names = process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR", "TMP", "TEMP"];
-  return Object.fromEntries(names.filter((name) => process.env[name] && !path.isAbsolute(process.env[name])).map((name) => [name, path.resolve(process.env[name])]));
+  return Object.fromEntries(names.filter((name) => process.env[name] && !path.isAbsolute(process.env[name])).map((name) => [name, path.resolve(from, process.env[name])]));
 }
+
+// The profile as the browser is told it: its whole path, or, on Linux, where
+// that is longer than TOLD_MOST, its name from the folder the browser starts
+// in, which is the profile itself. Linux gives a page, 4096 bytes, of a
+// command line that its program wrote over, as Chrome does with its own, and
+// the run reads its switches back from there (see switchesSaid()): with a
+// temp folder of more than 3042 bytes the profile's path had pushed the last
+// of them out, and 0.2.0 stopped as if a program had started the browser
+// without them. The name stays in it, by which the browser's processes are
+// found once it has ended (see endAll()).
+const TOLD_MOST = 2_000;
+const profileTold = (profile) => (process.platform === "linux" && Buffer.byteLength(profile) > TOLD_MOST ? path.join("..", path.basename(profile)) : profile);
 
 // The temp folder a browser on Linux is handed, where it makes its lock's
 // socket, whose path has room for 107 bytes (see roomIn): its profile where
@@ -1648,12 +1684,40 @@ function tempWhole() {
 // the run started in, where the browser started too. own: false for a
 // browser whose lock did not fit after all, which takes ".". null elsewhere,
 // where the system names the folder.
+//
+// The browser makes the folder of that socket with mode 0700, looks at the
+// mode it has, and ends where it is another, as on a disk that gives every
+// folder the same mode, NTFS by ntfs-3g: the profile, the temp folder and
+// "." are all on the disk the profile was just made on with that mode, so
+// where it has not kept it the browser gets a folder of its own in /tmp or
+// /var/tmp (aside, "" for none), which goes with the profile. Until 0.2.0
+// it "did not start" there.
 function tempFor(profile, own) {
-  if (process.platform !== "linux") return null;
-  if (!own) return ".";
-  if (roomIn(profile)) return profile;
+  if (process.platform !== "linux") return { temp: null, aside: "" };
+  if (!ownAlone(profile)) {
+    const aside = tempAside();
+    if (aside) return { temp: aside, aside };
+  }
+  if (!own) return { temp: ".", aside: "" };
+  if (roomIn(profile)) return { temp: profile, aside: "" };
   const temp = path.resolve(os.tmpdir());
-  return roomIn(temp) ? temp : ".";
+  return { temp: roomIn(temp) ? temp : ".", aside: "" };
+}
+
+// Whether the disk kept the mode of a folder made for this user alone.
+const ownAlone = (folder) => (fs.statSync(folder).mode & 0o777) === 0o700;
+
+function tempAside() {
+  for (const dir of ["/tmp", "/var/tmp"]) {
+    try {
+      const made = fs.mkdtempSync(path.join(dir, "easyscreenshotkit-temp-"));
+      if (ownAlone(made)) return made;
+      fs.rmdirSync(made);
+    } catch {
+      // None to be had there.
+    }
+  }
+  return "";
 }
 
 // The browser's environment: the run's, with more (see configIn and
@@ -2308,6 +2372,19 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
   let cdp = null;
   let targetId = "";
   const owners = chrome.owners || (chrome.owners = new Map());
+  // A page that crashes as its tab opens, as one killed for its memory can,
+  // is gone before the tab's own session is told of crashes (see
+  // Inspector.enable below), and its calls get no answer: the browser says
+  // so itself, of any tab. Unheard, the run waited WINDOW_MS and said that
+  // no window had opened.
+  const crashes = new Set();
+  const crashed = (p) => {
+    crashes.add(p.targetId);
+    if (!cdp || !crashes.has(targetId)) return;
+    cdp.crashed = true;
+    cdp.fail(CRASHED);
+  };
+  chrome.browser.on("Target.targetCrashed", crashed);
   try {
     if (chrome.guard) {
       // A browser that did not take the order in its time is said so, by
@@ -2323,6 +2400,10 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
         const said = `the browser did not take the order that holds its pages to the addresses the run opens in ${s} s`;
         throw Object.assign(new Error(`${said.charAt(0).toUpperCase()}${said.slice(1)}. ${busy(wait.cut)}`), { reason: said, cut: wait.cut });
       }
+    } else {
+      // The guard has the browser tell of its tabs (see guardBrowser()); one
+      // for the kit's own pages has none.
+      await chrome.browser.send("Target.setDiscoverTargets", { discover: true }, left());
     }
     ({ targetId } = await chrome.browser.send("Target.createTarget", { url: "about:blank", newWindow: true }, left()));
     const { sessionId } = await chrome.browser.send("Target.attachToTarget", { targetId, flatten: true }, left());
@@ -2330,6 +2411,7 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     cdp.targetId = targetId;
     cdp.own = own;
     cdp.guard = own ? null : chrome.guard || null;
+    if (crashes.has(targetId)) crashed({ targetId });
     const tab = cdp;
     owners.set(targetId, { tab, own });
     // The tab's frames, one that runs in a process of its own too, which
@@ -2433,6 +2515,8 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     if (stopped) throw stopped;
     const s = Math.round(wait.ms / 1000);
     throw Object.assign(new Error(`The browser did not open a window in ${s} s. ${busy(wait.cut)}`), { reason: `the browser did not open a window in ${s} s`, cut: wait.cut });
+  } finally {
+    chrome.browser.off("Target.targetCrashed", crashed);
   }
   return cdp;
 }
@@ -3468,7 +3552,7 @@ function endAll(processes, profile, until = Date.now() + 1_000) {
 // profile fills up again.
 function killBrowsers() {
   const browsers = [];
-  for (const { child, profile, lock, fetching } of open) {
+  for (const { child, profile, aside, lock, fetching } of open) {
     const processes = processesOf(child);
     try {
       child.kill("SIGKILL");
@@ -3476,7 +3560,7 @@ function killBrowsers() {
       // Gone already.
     }
     killAll(processes);
-    browsers.push({ profile, lock: lock || lockFolderOf(profile), fetching, processes });
+    browsers.push({ profile, aside, lock: lock || lockFolderOf(profile), fetching, processes });
   }
   open.clear();
   return browsers;
@@ -3525,11 +3609,11 @@ function removeLockFolder(folder) {
 // time `until` by the clock at most (see endAll()), and its lock folder
 // too.
 function removeProfiles(browsers, until = Date.now() + 1_000) {
-  for (const { profile, lock, fetching, processes = [] } of browsers) {
+  for (const { profile, aside = "", lock, fetching, processes = [] } of browsers) {
     endAll(processes, profile, until);
     for (let tries = 0; tries < 2; tries++) {
       try {
-        fs.rmSync(profile, { recursive: true, force: true });
+        for (const folder of [profile, aside].filter(Boolean)) fs.rmSync(folder, { recursive: true, force: true });
         break;
       } catch {
         // Something still wrote to it: once more a moment later, then it is

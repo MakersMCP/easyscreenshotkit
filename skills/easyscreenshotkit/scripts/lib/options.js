@@ -342,7 +342,8 @@ function pathsOf(options, cwd) {
   };
   const whole = (value) => {
     if (cwd === undefined) return path.isAbsolute(value) && !WINDOWS ? path.resolve(value) : null;
-    if (cwd === null && !path.isAbsolute(value)) refuse("The folder easyscreenshotkit was started in is not there any more, or the system does not give its path: run it from another folder, or give --out and every other path as a whole path");
+    // A check of a manifest saves nothing, and takes no --out.
+    if (cwd === null && !path.isAbsolute(value)) refuse(`The folder easyscreenshotkit was started in is not there any more, or the system does not give its path: run it from another folder, or give ${options.command === "check" ? "the manifest file" : "--out and every other path"} as a whole path`);
     return cwd === null ? path.resolve(value) : path.resolve(cwd, value);
   };
   if (options.command === "check") {
