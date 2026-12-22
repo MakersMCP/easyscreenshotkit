@@ -834,6 +834,7 @@ const ASIDE = /^holder-\d+-[0-9a-f]{8}\.json$/;
 const HOLDER_MOST = 4_096;
 function holderText(file) {
   try {
+    // Windows has no open that stops at a link, so it is looked at first.
     const s = lstat(file);
     if (!s || !s.isFile()) return null;
     return ofFile(file, (fd) => {

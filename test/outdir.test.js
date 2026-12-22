@@ -712,24 +712,43 @@ test("a run whose out folder another folder, a link or nothing comes in the plac
     for (let at = 1; at <= calls; at++) if (once({ at, kind }).first) assert.ok(at <= 3, `${kind}: another folder was the run's own after ${at - 1} looks at the first`);
   }
   // One that comes right before the run makes its folder for its files gets
-  // none of them: that is looked at before the first is written.
-  const [dir, mine] = ["shots", "mine"].map((name) => path.join(root, name));
-  putAll(dir, EARLIER);
-  putAll(mine, OTHERS);
-  const mkdir = fs.mkdirSync;
-  fs.mkdirSync = (at, ...rest) => {
-    if (/^\.easyscreenshotkit-part-/.test(path.basename(at)) && fs.existsSync(mine)) {
-      fs.renameSync(dir, path.join(root, "away"));
-      fs.renameSync(mine, dir);
+  // none of them, also where the run cannot go into its folders: that is looked
+  // at before the first is written.
+  const [mkdir, chdir] = [fs.mkdirSync, process.chdir];
+  for (const place of ["inside", "by path"].map((name) => path.join(root, name))) {
+    const [dir, mine] = ["shots", "mine"].map((name) => path.join(place, name));
+    putAll(dir, EARLIER);
+    putAll(mine, OTHERS);
+    fs.mkdirSync = (at, ...rest) => {
+      if (/^\.easyscreenshotkit-part-/.test(path.basename(at)) && fs.existsSync(mine)) {
+        fs.renameSync(dir, path.join(place, "away"));
+        fs.renameSync(mine, dir);
+      }
+      return mkdir(at, ...rest);
+    };
+    if (place.endsWith("path")) process.chdir = () => {
+      throw new Error("ENOENT: process.chdir");
+    };
+    try {
+      assert.throws(() => openShots(dir, { pwa: true }), { message: `Cannot write to ${dir}: another folder came in its place while the run worked.` });
+    } finally {
+      Object.assign(fs, { mkdirSync: mkdir });
+      process.chdir = chdir;
     }
-    return mkdir(at, ...rest);
-  };
-  try {
-    assert.throws(() => openShots(dir, { pwa: true }), { message: `Cannot write to ${dir}: another folder came in its place while the run worked.` });
-  } finally {
-    fs.mkdirSync = mkdir;
+    assert.deepEqual([filesIn(dir), parts(dir)], [OTHERS, []]);
   }
-  assert.deepEqual([filesIn(dir), parts(dir)], [OTHERS, []]);
+  // Nor does it make its lock in one that comes before it saves, or wait for the
+  // lock another run has there.
+  const [dir, theirs] = ["saved", "theirs"].map((name) => path.join(root, name));
+  putAll(dir, EARLIER);
+  putAll(theirs, { ...OTHERS, [path.join(LOCK, "holder.json")]: JSON.stringify({ host: os.hostname(), pid: process.pid }) });
+  const run = openShots(dir, { pwa: true });
+  run.write("manifest.json", MANIFEST);
+  fs.renameSync(dir, path.join(root, "away"));
+  fs.renameSync(theirs, dir);
+  const started = Date.now();
+  assert.throws(() => run.commit(["manifest.json"]), { message: `Could not move this run's files into ${dir}: Cannot write to ${dir}: another folder came in its place while the run worked. What the folder held before this run is as it was.` });
+  assert.ok(Date.now() - started < 5_000, `it waited ${Date.now() - started} ms`);
 });
 
 // The folder a run was started in, and that of a file it was given, are what a
@@ -902,6 +921,19 @@ test("a named pipe that comes to the name of an earlier run's manifest, or of a 
   const stale = `fs.mkdirSync(lock); fs.writeFileSync(path.join(lock, "holder.json"), JSON.stringify({ host: require("node:os").hostname(), pid: 99999999 }));
       const { staleLock, takeOver } = require(${JSON.stringify(path.join(lib, "outdir.js"))});`;
   assert.equal(run("found", `${stale} pipeAt((name) => name === "holder.json"); console.log(staleLock(lock));`), "null\n");
+  // A link that comes there is not followed either: a file elsewhere says
+  // nothing of who holds this lock.
+  assert.equal(run("linked", `${stale}
+      const open = fs.openSync;
+      const elsewhere = path.join(dir, "elsewhere.json");
+      fs.openSync = (file, ...rest) => {
+        if (path.basename(String(file)) === "holder.json") {
+          fs.renameSync(file, elsewhere);
+          fs.symlinkSync(elsewhere, file);
+        }
+        return open(file, ...rest);
+      };
+      console.log(staleLock(lock), fs.lstatSync(path.join(lock, "holder.json")).isSymbolicLink());`), "null true\n");
   assert.equal(run("taken", `${stale} const found = staleLock(lock); pipeAt((name) => /^holder-.*json$/.test(name)); console.log(takeOver(lock, found));`), "false\n");
 });
 
