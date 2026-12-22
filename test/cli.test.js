@@ -1308,7 +1308,9 @@ test("two runs that put their files in one folder at the same moment take turns,
       fs.rmSync(lock, { recursive: true });
     };
     fs.mkdirSync(lock);
-    fs.writeFileSync(path.join(lock, "holder.json"), JSON.stringify({ host: os.hostname(), pid: 99999999, token: "0123456789abcdef" }));
+    // The mark of the run that was killed, as a run makes its own.
+    const mark = "0123456789abcdef";
+    fs.writeFileSync(path.join(lock, "holder.json"), JSON.stringify({ host: os.hostname(), pid: 99999999, token: mark }));
     takers();
     // The same with a lock whose process was killed before it named itself.
     fs.mkdirSync(lock);

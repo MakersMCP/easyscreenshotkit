@@ -1,0 +1,9 @@
+# What a plugin catalog or a Codex install leaves out of easyscreenshotkit: the
+# screenshots and demos a run writes, local files and anything secret.
+node_modules/
+easyscreenshotkit-*/
+screenshots/
+.env
+.env.*
+*.log
+.DS_Store

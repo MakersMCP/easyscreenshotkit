@@ -6,6 +6,7 @@
     "name": "Emin Budak",
     "url": "https://eminbudak.com"
   },
+  "homepage": "https://github.com/MakersMCP/easyscreenshotkit",
   "repository": "https://github.com/MakersMCP/easyscreenshotkit",
   "license": "MIT",
   "keywords": ["screenshot", "website", "launch", "marketing", "design", "demo", "video"],
@@ -17,9 +18,12 @@
     "developerName": "Emin Budak",
     "category": "Creativity",
     "capabilities": ["Read", "Write"],
-    "websiteUrl": "https://github.com/MakersMCP/easyscreenshotkit",
+    "websiteURL": "https://github.com/MakersMCP/easyscreenshotkit",
+    "privacyPolicyURL": "https://makersmcp.com/privacy/",
+    "termsOfServiceURL": "https://makersmcp.com/terms/#the-open-source-tools",
     "defaultPrompt": ["Take screenshots of linear.app", "Record a short demo video of cal.com"],
     "composerIcon": "./assets/icon.svg",
-    "logo": "./assets/icon.svg"
+    "logo": "./assets/icon.svg",
+    "screenshots": ["./.github/assets/linear-sheet.jpg"]
   }
 }

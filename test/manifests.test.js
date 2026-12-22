@@ -5,7 +5,8 @@
 // package's name, version and description, and the plugin's other fields to
 // plugin.json's; publish.yml checks each against the release tag; and the
 // README gives the installs from Claude Code's and Codex's terminals, the
-// marketplace first and the plugin from it after.
+// marketplace first and the plugin from it after. Codex's own manifest is held
+// to the package's name and version too, with its links and its pictures.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -26,6 +27,21 @@ test("Claude Code's plugin manifest and the Gemini CLI's extension carry the pac
   assert.deepEqual(read("gemini-extension.json"), { name: pkg.name, version: pkg.version, description: pkg.description });
   const publish = fs.readFileSync(path.join(root, ".github", "workflows", "publish.yml"), "utf8");
   assert.match(publish, /for file in \.claude-plugin\/marketplace\.json \.claude-plugin\/plugin\.json \.codex-plugin\/plugin\.json plugin\.json gemini-extension\.json; do\n\s+found="\$\(node -p "const m = require\('\.\/\$file'\); \(m\.plugins \? m\.plugins\[0\] : m\)\.version"\)"\n\s+test "\$found" = "\$version"/);
+});
+
+// A catalog of Codex plugins shows the links and the pictures its interface
+// names, and takes no plugin that lacks them or names a file that is not there.
+test("Codex's plugin manifest carries the package's name and version, its links by https, and pictures that are there", () => {
+  const pkg = read("package.json");
+  const codex = read(".codex-plugin/plugin.json");
+  assert.deepEqual([codex.name, codex.version, codex.homepage], [pkg.name, pkg.version, "https://github.com/MakersMCP/easyscreenshotkit"]);
+  const shown = codex.interface;
+  assert.deepEqual([shown.websiteURL, shown.privacyPolicyURL, shown.termsOfServiceURL], ["https://github.com/MakersMCP/easyscreenshotkit", "https://makersmcp.com/privacy/", "https://makersmcp.com/terms/#the-open-source-tools"]);
+  assert.ok(shown.screenshots.length > 0);
+  for (const file of [shown.composerIcon, shown.logo, ...shown.screenshots]) {
+    assert.match(file, /^\.\//);
+    assert.ok(fs.statSync(path.join(root, file)).isFile(), file);
+  }
 });
 
 test("the README gives the installs from Claude Code's and Codex's terminals, each marketplace with the plugin from it on the line after", () => {

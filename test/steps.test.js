@@ -487,48 +487,48 @@ test("a steps file's hide takes CSS selectors that end where they end, and refus
 // file's in each place a refusal once quoted.
 test("no refusal of a steps file quotes a word the file holds: the line or the step is named, and what is wanted there", async () => {
   const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-steps-"));
-  const SECRET = "MARKER7736";
+  const WORD = "MARKER7736";
   const step = (text) => `steps:\n  - wait: 1\n${text}`;
   const yaml = [
-    [`user: me\n${SECRET} whole line`, "line 2: expected key: value"],
-    [`a: 1\n${SECRET}: x\n${SECRET}: y`, "line 3: its key is given twice"],
-    [`${SECRET}: x\n  b: 2`, "line 2: unexpected indent: the key before it already has a value"],
-    [`a: "x" ${SECRET}`, "line 1: unexpected text after the closing quote"],
-    [`a: [x] ${SECRET}`, "line 1: unexpected text after the closing bracket"],
-    [`a: {"${SECRET}" 1}`, "line 1: expected : after a key in quotes inside { }"],
-    [`a: {${SECRET}}`, "line 1: expected key: value inside { }"],
-    [`a: {${SECRET}: 1, ${SECRET}: 2}`, "line 1: a key is given twice inside { }"],
-    [`a: &${SECRET} x`, "line 1: anchors, aliases and tags are not supported; put a value that starts with &, * or ! in quotes"],
-    [`a: @${SECRET}`, "line 1: a plain value cannot start with @ or a backtick; put it in quotes"],
-    [`a: "\\q${SECRET}"`, "line 1: unknown escape in a double-quoted string; write \\\\ for a backslash"],
-    [`${SECRET}: #${SECRET}`, 'line 1: the # and what follows it are read as a comment; put a selector that starts with # in quotes, as in click: "#cta"'],
-    [`- ${SECRET} #${SECRET}`, 'line 1: the # and what follows it are read as a comment; put the whole value in quotes, as in click: ".hero #cta"'],
-    [`- "${SECRET}" #${SECRET}`, "line 1: the # and what follows it are read as a comment; a comment needs a space after the #"],
-    [SECRET, "a steps file holds a list of steps, or url: and steps:"],
-    [`${SECRET}: 1`, "it holds a key at the top that a steps file does not take; it takes url, steps, hide"],
-    [`hide: ".${SECRET}{"\n${step("")}`, "hide takes CSS selectors, and this is not one: it holds { outside quotes, where no selector has one"],
-    [`hide: [.a, ".${SECRET}{"]\n${step("")}`, "hide takes CSS selectors, and number 2 of its list is not one: it holds { outside quotes, where no selector has one"],
-    [step(`  - ${SECRET}\n`), 'step 2: expected an action such as "- click: <target>", and this is text alone'],
-    [step(`  - ${SECRET}: 1\n`), "step 2: no action; use one of visit, scroll, click, type, wait, hover, key"],
-    [step(`  - click: .a\n    ${SECRET}: 1\n`), "step 2 (click): it holds a key click does not take; it takes zoom, label, note, pause"],
-    [step(`  - click: { ${SECRET}: 1 }\n`), "step 2 (click): a target is a CSS selector or text=<words>, and this is a set of keys"],
-    [step(`  - click: [${SECRET}]\n`), "step 2 (click): a target is a CSS selector or text=<words>, and this is a list"],
+    [`user: me\n${WORD} whole line`, "line 2: expected key: value"],
+    [`a: 1\n${WORD}: x\n${WORD}: y`, "line 3: its key is given twice"],
+    [`${WORD}: x\n  b: 2`, "line 2: unexpected indent: the key before it already has a value"],
+    [`a: "x" ${WORD}`, "line 1: unexpected text after the closing quote"],
+    [`a: [x] ${WORD}`, "line 1: unexpected text after the closing bracket"],
+    [`a: {"${WORD}" 1}`, "line 1: expected : after a key in quotes inside { }"],
+    [`a: {${WORD}}`, "line 1: expected key: value inside { }"],
+    [`a: {${WORD}: 1, ${WORD}: 2}`, "line 1: a key is given twice inside { }"],
+    [`a: &${WORD} x`, "line 1: anchors, aliases and tags are not supported; put a value that starts with &, * or ! in quotes"],
+    [`a: @${WORD}`, "line 1: a plain value cannot start with @ or a backtick; put it in quotes"],
+    [`a: "\\q${WORD}"`, "line 1: unknown escape in a double-quoted string; write \\\\ for a backslash"],
+    [`${WORD}: #${WORD}`, 'line 1: the # and what follows it are read as a comment; put a selector that starts with # in quotes, as in click: "#cta"'],
+    [`- ${WORD} #${WORD}`, 'line 1: the # and what follows it are read as a comment; put the whole value in quotes, as in click: ".hero #cta"'],
+    [`- "${WORD}" #${WORD}`, "line 1: the # and what follows it are read as a comment; a comment needs a space after the #"],
+    [WORD, "a steps file holds a list of steps, or url: and steps:"],
+    [`${WORD}: 1`, "it holds a key at the top that a steps file does not take; it takes url, steps, hide"],
+    [`hide: ".${WORD}{"\n${step("")}`, "hide takes CSS selectors, and this is not one: it holds { outside quotes, where no selector has one"],
+    [`hide: [.a, ".${WORD}{"]\n${step("")}`, "hide takes CSS selectors, and number 2 of its list is not one: it holds { outside quotes, where no selector has one"],
+    [step(`  - ${WORD}\n`), 'step 2: expected an action such as "- click: <target>", and this is text alone'],
+    [step(`  - ${WORD}: 1\n`), "step 2: no action; use one of visit, scroll, click, type, wait, hover, key"],
+    [step(`  - click: .a\n    ${WORD}: 1\n`), "step 2 (click): it holds a key click does not take; it takes zoom, label, note, pause"],
+    [step(`  - click: { ${WORD}: 1 }\n`), "step 2 (click): a target is a CSS selector or text=<words>, and this is a set of keys"],
+    [step(`  - click: [${WORD}]\n`), "step 2 (click): a target is a CSS selector or text=<words>, and this is a list"],
     [step("  - click: 77367736\n"), "step 2 (click): a target is a CSS selector or text=<words>, and this is a number"],
     [step("  - click:\n"), "step 2 (click): a target is a CSS selector or text=<words>, and this is empty"],
-    [step(`  - scroll: { ${SECRET}: 1 }\n`), "step 2 (scroll): it holds a key scroll does not take; it takes by, to and duration"],
-    [step(`  - type: { ${SECRET}: 1 }\n`), "step 2 (type): it holds a key type does not take; it takes text and into"],
-    [step(`  - wait: { ${SECRET}: 1 }\n`), "step 2 (wait): it holds a key wait does not take; it takes seconds, or for and timeout"],
-    [step(`  - key: ${SECRET}+a\n`), "step 2 (key): what stands before a + is not a modifier; use Control, Alt, Shift or Meta"],
-    [step(`  - key: ${SECRET}\n`), "step 2 (key): unknown key; use a single character or one of Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp, PageDown, F1 to F12"],
+    [step(`  - scroll: { ${WORD}: 1 }\n`), "step 2 (scroll): it holds a key scroll does not take; it takes by, to and duration"],
+    [step(`  - type: { ${WORD}: 1 }\n`), "step 2 (type): it holds a key type does not take; it takes text and into"],
+    [step(`  - wait: { ${WORD}: 1 }\n`), "step 2 (wait): it holds a key wait does not take; it takes seconds, or for and timeout"],
+    [step(`  - key: ${WORD}+a\n`), "step 2 (key): what stands before a + is not a modifier; use Control, Alt, Shift or Meta"],
+    [step(`  - key: ${WORD}\n`), "step 2 (key): unknown key; use a single character or one of Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp, PageDown, F1 to F12"],
   ];
   const json = [
-    [`${SECRET} whole line`, "it is not JSON (it breaks at line 1, column 1)"],
-    [`{\n  "url": ${SECRET}\n}`, "it is not JSON (it breaks at line 2, column 10)"],
-    [`{"steps": [{"wait": 1}] "${SECRET}": 1}`, "it is not JSON (it breaks at line 1, column 25)"],
-    [`{"${SECRET}": "a\u0001b"}`, "it is not JSON (it breaks at line 1, column 18)"],
-    [`{"steps": ["${SECRET}`, "it is not JSON (it ends before its JSON does)"],
+    [`${WORD} whole line`, "it is not JSON (it breaks at line 1, column 1)"],
+    [`{\n  "url": ${WORD}\n}`, "it is not JSON (it breaks at line 2, column 10)"],
+    [`{"steps": [{"wait": 1}] "${WORD}": 1}`, "it is not JSON (it breaks at line 1, column 25)"],
+    [`{"${WORD}": "a\u0001b"}`, "it is not JSON (it breaks at line 1, column 18)"],
+    [`{"steps": ["${WORD}`, "it is not JSON (it ends before its JSON does)"],
     ["", "it is not JSON (it is empty)"],
-    [JSON.stringify({ steps: [SECRET] }), 'step 1: expected an action such as "- click: <target>", and this is text alone'],
+    [JSON.stringify({ steps: [WORD] }), 'step 1: expected an action such as "- click: <target>", and this is text alone'],
   ];
   try {
     for (const [name, cases] of [["demo.yaml", yaml], ["demo.json", json]]) {
@@ -537,14 +537,14 @@ test("no refusal of a steps file quotes a word the file holds: the line or the s
         fs.writeFileSync(file, text);
         assert.throws(() => readSteps(file), { message: `${name}: ${words}` }, text);
         await assert.rejects(loadSteps(file), { message: `${name}: ${words}` }, text);
-        assert.ok(!words.includes(SECRET));
+        assert.ok(!words.includes(WORD));
       }
     }
     // Its url:, where the demo is given no address and it is none, before
     // any work.
     const { makeDemo } = require("../skills/easyscreenshotkit/scripts/lib/demo");
     const file = path.join(dir, "demo.yaml");
-    for (const url of [`ftp://${SECRET}/`, `https://${SECRET} x/`]) {
+    for (const url of [`ftp://${WORD}/`, `https://${WORD} x/`]) {
       fs.writeFileSync(file, `url: "${url}"\n${step("")}`);
       await assert.rejects(makeDemo("", { dir: path.join(dir, "out"), steps: file, gif: false }), { message: "demo.yaml: url takes a web address" }, url);
     }
