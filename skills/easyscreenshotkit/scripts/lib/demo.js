@@ -282,7 +282,6 @@ function demoSpec({ steps = "", tour = false } = {}) {
       const name = names.find((name) => isKeep(path.join(target, name)));
       if (name) throw new Error(`${steps} is the steps file this demo follows, and the demo saves its own ${name} in its place. Give the steps file another name, or pick another folder with --out.`);
     },
-    leftovers: FRAMES,
   };
 }
 

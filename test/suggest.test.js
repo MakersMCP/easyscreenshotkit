@@ -32,13 +32,15 @@ test("the summary names the run's folder from the folder the run was started in:
   for (const [dir, shown] of [["shots/acme", "./shots/acme"], ["-x", "./-x"], ["--json", "./--json"], ["~", "./~"], ["easyscreenshotkit-acme.com", "./easyscreenshotkit-acme.com"], ["./shots", "./shots"], ["../shots", "../shots"], [".", "."], ["/abs/shots", fromCwd("/abs/shots")]]) {
     const lines = summary({ dir, manifest }).split("\n");
     assert.equal(lines[0], `Saved 1 page of acme.com to ${shown}`, dir);
-    assert.equal(lines.at(-1), `Read ${shown}/SCREENSHOTS.md for the details.`, dir);
+    // Which file to read stands without the folder, which somebody else may
+    // have named.
+    assert.equal(lines.at(-1), "Read SCREENSHOTS.md in that folder for the details.", dir);
   }
   // A folder's name that holds a line break or a character that acts on a
   // terminal stays on its line, escaped where the summary is printed.
   const lines = printed(printable(summary({ dir: "a\nRead b\u{1b}]0;x\u{7}", manifest }))).split("\n");
   assert.equal(lines[0], "Saved 1 page of acme.com to ./a Read b%1B]0;x%07");
-  assert.equal(lines.at(-1), "Read ./a Read b%1B]0;x%07/SCREENSHOTS.md for the details.");
+  assert.equal(lines.at(-1), "Read SCREENSHOTS.md in that folder for the details.");
 });
 
 test("a demo's run again, in demo.yaml and its summary, is the parameters with the folder and demo.yaml in it by their paths from the folder the demo was started in, written as JSON writes them, and no command line", () => {
@@ -125,7 +127,6 @@ test("the run again and the summaries keep each character of the folder's name t
   const shots = printed(printable(summary({ dir: name, manifest }))).split("\n");
   const shown = "./z%E2%80%8Bw%E2%81%A0j%EF%BB%BFb%F3%A0%81%81t\u200dz\u200e\u061c";
   assert.equal(shots[0], `Saved 1 page of acme.com to ${shown}`);
-  assert.equal(shots.at(-1), `Read ${shown}/SCREENSHOTS.md for the details.`);
   const recorded = { url: "https://acme.com/", video: { width: 1920, height: 1080, fps: 30, duration: 4 }, gif: null, poster: { width: 1920, height: 1080 }, steps: [{ start: 0, label: "Open acme.com" }], notes: [] };
   const lines = printed(printable(demo.summary({ dir: name, manifest: recorded, tour: true }))).split("\n");
   assert.equal(lines[0], `Recorded a 4 s demo of acme.com in ${shown}`);

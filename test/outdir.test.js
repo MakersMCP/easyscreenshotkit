@@ -1,0 +1,299 @@
+"use strict";
+
+// The folder a run builds its files in (lib/outdir.js), in an out folder that
+// others may write to as well: it is this user's alone, no file is written
+// through a name that is there already, and nothing is removed by its name
+// alone. And what the files the run saves come out as: with the access the
+// out folder gives them.
+
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const { openShots, prepareDir } = require("../skills/easyscreenshotkit/scripts/lib/shots");
+const { openDemo, prepareDemoDir } = require("../skills/easyscreenshotkit/scripts/lib/demo");
+const { LOCK } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
+
+const CLI = path.join(__dirname, "..", "skills", "easyscreenshotkit", "scripts", "easyscreenshotkit.js");
+const MANIFEST = JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.2.1" });
+const noModes = process.platform === "win32" && "Windows keeps no modes";
+const modeOf = (at) => fs.statSync(at).mode & 0o777;
+const inRoot = (t) => {
+  const root = path.resolve(fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-out-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+};
+const parts = (dir) => fs.readdirSync(dir).filter((name) => name.startsWith(".easyscreenshotkit"));
+
+test("the folder a run builds its files in is this user's alone, and what it saves has the mode any file and folder made there has", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  // Folders and files as this umask and this folder make them.
+  fs.mkdirSync(path.join(root, "plain"));
+  fs.writeFileSync(path.join(root, "plain", "file"), "");
+  const [folder, file] = [modeOf(path.join(root, "plain")), modeOf(path.join(root, "plain", "file"))];
+  const dir = path.join(root, "shots");
+  const run = openShots(dir, { pwa: true });
+  assert.equal(modeOf(run.part), 0o700);
+  const outputs = ["01-home-desktop.png", "pwa/screenshots/wide-01.png", "pwa/manifest-screenshots.json", "manifest.json"];
+  for (const rel of outputs) run.write(rel, rel === "manifest.json" ? MANIFEST : "new");
+  run.commit(outputs);
+  assert.deepEqual(parts(dir), []);
+  assert.equal(modeOf(dir), folder);
+  for (const rel of outputs) assert.equal(modeOf(path.join(dir, rel)), file, rel);
+  for (const rel of ["pwa", "pwa/screenshots"]) assert.equal(modeOf(path.join(dir, rel)), folder, rel);
+  const demo = openDemo(path.join(root, "demo"));
+  assert.equal(modeOf(demo.part), 0o700);
+  demo.abort();
+  assert.ok(!fs.existsSync(path.join(root, "demo")));
+});
+
+// A default ACL is how a folder shares what is made in it, whatever each
+// program's umask: with mode 0700 for the part folder the files still get
+// it, as the mode cuts the folder's own access and not what it hands on.
+test("the files a run saves in a folder with a default ACL get the access it gives", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const dir = path.join(root, "shots");
+  fs.mkdirSync(dir);
+  const other = String(process.getuid() === 65534 ? 65533 : 65534);
+  const set = spawnSync("setfacl", ["-d", "-m", `u:${other}:rwX,m::rwx`, dir], { encoding: "utf8" });
+  if (set.status !== 0) return t.skip(`no default ACL here: ${set.error ? set.error.message : set.stderr.trim()}`);
+  const aclOf = (at) => spawnSync("getfacl", ["-cnp", at], { encoding: "utf8" }).stdout.trim().split("\n");
+  fs.mkdirSync(path.join(dir, "folder"));
+  fs.writeFileSync(path.join(dir, "folder", "file"), "");
+  const [folder, file] = [aclOf(path.join(dir, "folder")), aclOf(path.join(dir, "folder", "file"))];
+  assert.ok(file.includes(`user:${other}:rwx\t#effective:rw-`), file.join("\n"));
+  fs.rmSync(path.join(dir, "folder"), { recursive: true });
+  const run = openShots(dir, { pwa: true });
+  assert.ok(aclOf(run.part).includes(`user:${other}:rwx\t#effective:---`), aclOf(run.part).join("\n"));
+  const outputs = ["01-home-desktop.png", "pwa/screenshots/wide-01.png", "pwa/manifest-screenshots.json", "manifest.json"];
+  for (const rel of outputs) run.write(rel, rel === "manifest.json" ? MANIFEST : "new");
+  run.commit(outputs);
+  for (const rel of outputs) assert.deepEqual(aclOf(path.join(dir, rel)), file, rel);
+  for (const rel of ["pwa", "pwa/screenshots"]) assert.deepEqual(aclOf(path.join(dir, rel)), folder, rel);
+});
+
+// In 0.2.0 the part folder had the mode of any folder made there, so in one
+// that a group shares another member could put a link in it.
+test("a run writes no file through a link that stands in its part folder under the file's name", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const mine = path.join(root, "notes.txt");
+  fs.writeFileSync(mine, "a file of the user's\n");
+  const dir = path.join(root, "shots");
+  const run = openShots(dir);
+  fs.symlinkSync(mine, path.join(run.part, "SCREENSHOTS.md"));
+  run.write("SCREENSHOTS.md", "# Screenshots");
+  run.write("SCREENSHOTS.md", "# Screenshots, again");
+  run.write("manifest.json", MANIFEST);
+  run.commit(["SCREENSHOTS.md", "manifest.json"]);
+  assert.equal(fs.readFileSync(mine, "utf8"), "a file of the user's\n");
+  assert.ok(fs.lstatSync(path.join(dir, "SCREENSHOTS.md")).isFile());
+  assert.equal(fs.readFileSync(path.join(dir, "SCREENSHOTS.md"), "utf8"), "# Screenshots, again");
+});
+
+// Whoever may write in the out folder may give another name to what is in
+// it, a folder of this user's too that they may not read.
+test("a run whose part folder another folder took the place of saves nothing there and leaves that folder whole, and so does one that finds another folder at the lock's name", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const dir = path.join(root, "shots");
+  const mine = path.join(root, "mine");
+  const put = (folder) => {
+    fs.mkdirSync(folder, { mode: 0o700 });
+    fs.writeFileSync(path.join(folder, "manifest.json"), "the user's own\n");
+  };
+  const whole = (folder) => assert.deepEqual([fs.readdirSync(folder), fs.readFileSync(path.join(folder, "manifest.json"), "utf8")], [["manifest.json"], "the user's own\n"]);
+  const swap = (run) => {
+    fs.renameSync(run.part, path.join(root, `away-${path.basename(run.part)}`));
+    fs.renameSync(mine, run.part);
+  };
+  const GONE = "the folder this run builds its files in is not there any more, or another stands in its place";
+
+  put(mine);
+  const failed = openShots(dir);
+  failed.write("01-home-desktop.png", "new");
+  swap(failed);
+  assert.throws(() => failed.write("manifest.json", MANIFEST), (err) => err.saveFailed && err.message === `Could not save manifest.json in ${dir}: ${GONE}`);
+  assert.throws(() => failed.file("01-home-desktop.png"), (err) => err.saveFailed && err.message === `Could not save 01-home-desktop.png in ${dir}: ${GONE}`);
+  failed.abort();
+  whole(failed.part);
+
+  // At the end of the run, before its files move.
+  fs.renameSync(failed.part, mine);
+  const late = openShots(dir);
+  late.write("manifest.json", MANIFEST);
+  swap(late);
+  assert.throws(() => late.commit(["manifest.json"]), (err) => err.message === `Could not move this run's files into ${dir}: the folder they were built in is not there any more, or another stands in its place. This run added nothing to the folder.`);
+  whole(late.part);
+  assert.deepEqual(parts(dir), [path.basename(late.part)]);
+
+  // One moved to the name of the lock while the run holds it: a folder of
+  // the user's stands there when the run lets the lock go.
+  fs.renameSync(late.part, mine);
+  const lock = path.join(dir, LOCK);
+  const run = openShots(dir);
+  run.write("manifest.json", MANIFEST);
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    rename(from, to);
+    if (to !== path.join(dir, "manifest.json")) return;
+    rename(lock, path.join(root, "away-lock"));
+    rename(mine, lock);
+  };
+  try {
+    run.commit(["manifest.json"]);
+  } finally {
+    fs.renameSync = rename;
+  }
+  whole(lock);
+});
+
+// A file that cannot be put back stays in a folder no later run removes, with
+// a note: made as any folder is there, where the part folder is private.
+test("earlier files that a failed run could not put back stay in a folder of their own with the mode any folder made there has", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const dir = path.join(root, "shots");
+  const first = openShots(dir);
+  for (const rel of ["01-home-desktop.png", "02-pricing-desktop.png"]) first.write(rel, "earlier");
+  first.write("manifest.json", MANIFEST);
+  first.commit(["01-home-desktop.png", "02-pricing-desktop.png", "manifest.json"]);
+  const folder = modeOf(dir);
+  const run = openShots(dir);
+  run.write("01-home-desktop.png", "new");
+  run.write("manifest.json", MANIFEST);
+  // The new manifest cannot take its place, and one earlier file cannot go
+  // back to its own.
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (to === path.join(dir, "manifest.json") || (to === path.join(dir, "02-pricing-desktop.png") && from.includes(`${path.sep}earlier${path.sep}`))) throw Object.assign(new Error("EACCES: permission denied, rename"), { code: "EACCES" });
+    rename(from, to);
+  };
+  let said = "";
+  try {
+    run.commit(["01-home-desktop.png", "manifest.json"]);
+  } catch (err) {
+    said = err.message;
+  } finally {
+    fs.renameSync = rename;
+  }
+  const [kept] = fs.readdirSync(dir).filter((name) => name.startsWith("easyscreenshotkit-kept-"));
+  assert.ok(kept, said);
+  assert.equal(said, `Could not move this run's files into ${dir}: ${path.join(dir, "manifest.json")}: it may not be changed. Some of the earlier files could not be put back: they are in ${path.join(dir, kept)}.`);
+  assert.equal(modeOf(path.join(dir, kept)), folder);
+  assert.equal(modeOf(path.join(dir, kept, "earlier")), folder);
+  assert.deepEqual(fs.readdirSync(path.join(dir, kept)).sort(), ["README.txt", "earlier"]);
+  assert.equal(fs.readFileSync(path.join(dir, kept, "earlier", "02-pricing-desktop.png"), "utf8"), "earlier");
+  assert.match(fs.readFileSync(path.join(dir, kept, "README.txt"), "utf8"), /could not put these files back in .*shots:\n {2}02-pricing-desktop\.png\nThey are in the earlier folder here\./);
+  assert.deepEqual(parts(dir), []);
+  assert.equal(fs.readFileSync(path.join(dir, "01-home-desktop.png"), "utf8"), "earlier");
+});
+
+const LINK = "it is a link, and easyscreenshotkit writes to no folder through one: give the folder itself as --out.";
+const OUT = "is a link that leads out of the folder easyscreenshotkit runs in: give the folder itself as --out.";
+
+// A project or an archive can bring a link, and until 0.2.0 a run saved, and
+// removed an earlier run's files, wherever it leads.
+test("a link never leads a run's files, or its removal of the earlier ones, elsewhere: an --out that is a link to a folder is refused before any work, and so is one below a link in the folder the run was started in that leads out of it, for the screenshots and for a demo, while one below any other link of this user's is not", { skip: noModes }, (t) => {
+  const root = fs.realpathSync.native(inRoot(t));
+  const project = path.join(root, "project");
+  const elsewhere = path.join(root, "elsewhere");
+  fs.mkdirSync(path.join(project, "real"), { recursive: true });
+  const earlier = openShots(path.join(elsewhere, "shots"));
+  earlier.write("01-home-desktop.png", "earlier");
+  earlier.write("manifest.json", MANIFEST);
+  earlier.commit(["01-home-desktop.png", "manifest.json"]);
+  const whole = () => assert.deepEqual([fs.readdirSync(elsewhere), fs.readdirSync(path.join(elsewhere, "shots")), fs.readFileSync(path.join(elsewhere, "shots", "01-home-desktop.png"), "utf8")], [["shots"], ["01-home-desktop.png", "manifest.json"], "earlier"]);
+  fs.symlinkSync(path.join(elsewhere, "shots"), path.join(project, "shots"));
+  fs.symlinkSync("../elsewhere", path.join(project, "out"));
+  fs.symlinkSync("real", path.join(project, "inside"));
+  fs.symlinkSync("project", path.join(root, "alias"));
+  const was = process.cwd();
+  try {
+    for (const [cwd, at, why] of [
+      [project, "shots", LINK],
+      [project, "shots/", LINK],
+      [root, path.join(project, "shots"), LINK],
+      [project, "inside", LINK],
+      [project, "out/shots", `out, on its way, ${OUT}`],
+      [project, "out/new/shots", `out, on its way, ${OUT}`],
+      [project, path.join(project, "out", "shots"), `${path.join(project, "out")}, on its way, ${OUT}`],
+      // The start folder named through a link of the user's: the link in it
+      // still leads out of it.
+      [project, path.join(root, "alias", "out", "shots"), `${path.join(root, "alias", "out")}, on its way, ${OUT}`],
+    ]) {
+      process.chdir(cwd);
+      for (const open of [prepareDir, openShots, prepareDemoDir, openDemo]) assert.throws(() => open(at), (err) => err.message === `Cannot write to ${at}: ${why}`, `${open.name} ${at}`);
+      whole();
+    }
+    assert.deepEqual(fs.readdirSync(project).sort(), ["inside", "out", "real", "shots"]);
+    for (const [cwd, at, made] of [
+      [project, "inside/shots", path.join(project, "real", "shots")],
+      [path.join(root, "alias"), "own", path.join(project, "own")],
+      [root, path.join(root, "alias", "third"), path.join(project, "third")],
+    ]) {
+      process.chdir(cwd);
+      prepareDir(at);
+      const run = openShots(at);
+      run.write("manifest.json", MANIFEST);
+      run.commit(["manifest.json"]);
+      assert.deepEqual(fs.readdirSync(made), ["manifest.json"], at);
+    }
+  } finally {
+    process.chdir(was);
+  }
+  // The command says it before it opens a browser or asks for the page.
+  const cli = spawnSync(process.execPath, [CLI, "http://127.0.0.1:9/", "--out", "out/shots"], { cwd: project, encoding: "utf8", timeout: 30_000 });
+  assert.equal(cli.status, 1, cli.stderr);
+  assert.equal(cli.stderr, `easyscreenshotkit: Cannot write to out/shots: out, on its way, ${OUT}\n`);
+  whole();
+});
+
+test("a link put at the out folder's name while the run works is not gone through: the run puts no file in place", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const dir = path.join(root, "shots");
+  const elsewhere = path.join(root, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  const run = openShots(dir);
+  run.write("manifest.json", MANIFEST);
+  // The run's own folder goes elsewhere, with a link to it in its place, so
+  // that its part folder is there still.
+  fs.renameSync(dir, path.join(elsewhere, "shots"));
+  fs.symlinkSync(path.join(elsewhere, "shots"), dir);
+  assert.throws(() => run.commit(["manifest.json"]), (err) => err.message === `Could not move this run's files into ${dir}: Cannot write to ${dir}: ${LINK} This run added nothing to the folder.`);
+  assert.deepEqual(fs.readdirSync(path.join(elsewhere, "shots")), []);
+});
+
+// Runs body with each path that whose gives a user for as that user's, as
+// the system would say of a link another user put in a folder they may
+// write in too. This user cannot make one.
+function ownedBy(whose, body) {
+  const real = { lstatSync: fs.lstatSync, statSync: fs.statSync };
+  for (const name of Object.keys(real)) {
+    fs[name] = (at, ...rest) => {
+      const s = real[name](at, ...rest);
+      const uid = s && whose(path.resolve(String(at)));
+      return uid === undefined || !s ? s : Object.assign(s, { uid });
+    };
+  }
+  try {
+    return body();
+  } finally {
+    Object.assign(fs, real);
+  }
+}
+
+test("a link another user put on the way to the out folder is not gone through, where that user may write and the folder is not theirs", { skip: noModes }, (t) => {
+  const root = fs.realpathSync.native(inRoot(t));
+  const shared = path.join(root, "shared");
+  const link = path.join(shared, "way");
+  fs.mkdirSync(shared);
+  fs.mkdirSync(path.join(root, "real"));
+  fs.symlinkSync(path.join(root, "real"), link);
+  const at = path.join(link, "shots");
+  const another = 54321;
+  assert.throws(() => ownedBy((file) => (file === link ? another : undefined), () => prepareDir(at)), (err) => err.message === `Cannot write to ${at}: ${link}, on its way, is a link another user made: give the folder itself as --out.`);
+  // Theirs in a folder of theirs, which the user named, and the system's.
+  ownedBy((file) => ([link, shared].includes(file) ? another : undefined), () => prepareDir(at));
+  ownedBy((file) => (file === link ? 0 : undefined), () => prepareDir(at));
+  prepareDir(at);
+});

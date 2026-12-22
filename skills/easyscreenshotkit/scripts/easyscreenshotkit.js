@@ -293,7 +293,10 @@ function summary({ dir: made, manifest }) {
   const left = [...reasons].map(([reason, paths]) => `${paths.join(", ")} (${reason})`);
   if (left.length) lines.push(`  Skipped ${left.join("; ")}${manifest.skipped.length > 6 ? ` and ${manifest.skipped.length - 6} more` : ""}`);
   for (const note of manifest.notes) lines.push(`  Note    ${note}`);
-  lines.push("", `Read ${dir}/SCREENSHOTS.md for the details.`);
+  // The file by its own name, in the folder the first line names: a line
+  // that tells a reader to open something hands on no path that somebody
+  // else may have chosen.
+  lines.push("", "Read SCREENSHOTS.md in that folder for the details.");
   // Each line one line, whatever a page or a manifest wrote in it, as in
   // SCREENSHOTS.md (see pick.js shown()).
   return lines.map(oneLine).join("\n");

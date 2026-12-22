@@ -1536,14 +1536,31 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
     assert.throws(() => openShots(long), (err) => err.message === `${long} cannot be made: its path, or a name in it, is longer than its disk takes. Pick another folder with --out.`);
 
     // The part folder of a run killed outright an hour ago goes once a run
-    // ends well; one whose process still runs, or that changed lately, stays.
+    // ends well, and so does the empty one of a run killed right as it made
+    // it; one whose process still runs, or that changed lately, stays. So
+    // does any other folder of such a name, as another user of a shared
+    // folder can give one of this user's: one without a run's mark, 0.2.0's
+    // part folders among them, one whose mode is not a run's, and what a
+    // link of that name leads to. Until 0.2.0 each folder went by its name.
     const dead = path.join(dir, ".easyscreenshotkit-part-99999999-0123abcd");
     const busy = path.join(dir, ".easyscreenshotkit-part-99999999-4567cdef");
     const alive = path.join(dir, `.easyscreenshotkit-part-${process.ppid}-89abcdef`);
-    for (const folder of [dead, busy, alive]) {
-      fs.mkdirSync(folder);
-      fs.writeFileSync(path.join(folder, "01-home-desktop.png"), "left");
-      if (folder !== busy) for (const at of [path.join(folder, "01-home-desktop.png"), folder]) fs.utimesSync(at, hourAgo(), hourAgo());
+    const empty = path.join(dir, ".easyscreenshotkit-part-99999999-00000001");
+    const unmarked = path.join(dir, ".easyscreenshotkit-part-99999999-00000002");
+    const open = path.join(dir, ".easyscreenshotkit-part-99999999-00000003");
+    const link = path.join(dir, ".easyscreenshotkit-part-99999999-00000004");
+    const modes = process.platform !== "win32";
+    for (const folder of [dead, busy, alive, empty, unmarked, ...(modes ? [open] : [])]) {
+      fs.mkdirSync(folder, { mode: 0o700 });
+      const inside = folder === empty ? [] : [path.join(folder, "01-home-desktop.png"), ...(folder === unmarked ? [] : [path.join(folder, path.basename(folder))])];
+      if (inside.length) fs.writeFileSync(inside[0], "left");
+      if (inside.length > 1) fs.mkdirSync(inside[1]);
+      if (folder === open) fs.chmodSync(open, 0o770);
+      if (folder !== busy) for (const at of [...inside, folder]) fs.utimesSync(at, hourAgo(), hourAgo());
+    }
+    if (modes) {
+      fs.symlinkSync(alive, link);
+      fs.lutimesSync(link, hourAgo(), hourAgo());
     }
     // A run that ends well: its files in place of the earlier run's, the
     // user's files and folders as they were.
@@ -1552,6 +1569,10 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
     good.write("SCREENSHOTS.md", "new md");
     good.write("manifest.json", JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.1.2" }));
     good.commit(["01-home-desktop.png", "SCREENSHOTS.md", "manifest.json"]);
+    if (modes) {
+      assert.ok(fs.lstatSync(link).isSymbolicLink());
+      fs.rmSync(link);
+    }
     const after = snapshot(dir);
     const text = (rel) => Buffer.from(after[rel], "base64").toString();
     assert.deepEqual(
@@ -1559,9 +1580,15 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
       ["01-home-desktop.png", "SCREENSHOTS.md", "keep-me.txt", "manifest.json", "pwa/", "pwa/screenshots/", "pwa/screenshots/mine.png"],
     );
     assert.deepEqual([text("01-home-desktop.png"), text("SCREENSHOTS.md"), text("keep-me.txt"), text("pwa/screenshots/mine.png")], ["new home", "new md", "mine", "mine"]);
-    assert.deepEqual([fs.existsSync(dead), fs.existsSync(busy), fs.existsSync(alive)], [false, true, true]);
-    fs.rmSync(busy, { recursive: true });
-    fs.rmSync(alive, { recursive: true });
+    assert.deepEqual([dead, empty, busy, alive, unmarked].map((folder) => fs.existsSync(folder)), [false, false, true, true, true]);
+    if (modes) {
+      assert.ok(fs.existsSync(path.join(open, "01-home-desktop.png")), "a folder whose mode is not a run's stays");
+      fs.rmSync(open, { recursive: true });
+    }
+    for (const folder of [busy, alive, unmarked]) {
+      assert.ok(fs.existsSync(path.join(folder, "01-home-desktop.png")), folder);
+      fs.rmSync(folder, { recursive: true });
+    }
 
     // With --pwa, a file where its folder goes is refused before the run.
     fs.rmSync(path.join(dir, "pwa"), { recursive: true });

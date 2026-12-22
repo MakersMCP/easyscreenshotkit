@@ -6,7 +6,9 @@
 // A run builds its files in a part folder inside the folder it saves in,
 // .easyscreenshotkit-part-<pid>-<8 hex digits>, so they are on that disk
 // and get the access its default ACL gives, as files written there directly
-// would. Once the run has ended well, commit() puts them in place: the
+// would. The part folder itself is this user's alone (see makePart()), so in
+// a folder that others may write to as well, no one else puts a file or a
+// link where the run writes. Once the run has ended well, commit() puts them in place: the
 // earlier run's files go aside into the part folder, the new ones come in,
 // and the new manifest (manifest.json, or steps.json for a demo) takes the
 // place of the old one in one rename, last. Only then do the earlier files
@@ -22,7 +24,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { killBrowsers, removeProfiles } = require("./chrome");
 const { killChildren } = require("./ffmpeg");
-const { printed, jsonText, lineOf } = require("./pick");
+const { printed, jsonText, lineOf, startedIn } = require("./pick");
 
 // A run's part folder, named by the process that made it.
 const PART = /^\.easyscreenshotkit-part-(\d+)-[0-9a-f]{8}$/;
@@ -62,7 +64,6 @@ let hooked = false;
 //   folders   names the run saves as folders, refused when they are files
 //   claim     more checks before the run starts, (dir, folder) => void
 //   tidy      folders to remove once a run that ended well left them empty
-//   leftovers names of an older version's leftovers, removed once stale
 // Returns the run: file(rel) is where a file of it is written, write(rel,
 // data) writes one, commit(outputs) puts them in place, abort() takes them
 // away and told(err) names, in what went wrong, the folder instead of the
@@ -73,27 +74,23 @@ function begin(dir, spec) {
   // The folders made for the run, deepest first, removed again when it
   // does not end well.
   const made = toMake(target);
-  let part = "";
+  const part = path.join(target, `.easyscreenshotkit-part-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
+  let own;
   try {
+    throughLink(dir, target);
     makeFolder(dir, target);
     check(dir, target, spec);
     claim(dir, target, spec);
-    // mkdirSync and not mkdtempSync: under a default ACL the part folder
-    // gets the access the out folder gives, where mkdtemp's 0700 would shut
-    // out the others the ACL lets in.
-    part = path.join(target, `.easyscreenshotkit-part-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
-    try {
-      fs.mkdirSync(part);
-    } catch (err) {
-      if (!refused(err)) throw err;
-      throw new Error(`${dir} cannot be written to: ${refused(err)}. Pick another folder with --out.`);
-    }
+    own = makePart(dir, part);
   } catch (err) {
     removeMade(made);
     throw err;
   }
-  const run = { dir, target, part, spec, made, existed: made.length === 0, ended: false };
-  run.file = (rel) => path.join(part, rel);
+  const run = { dir, target, part, own, spec, made, existed: made.length === 0, ended: false };
+  run.file = (rel) => {
+    stillThere(run, rel);
+    return path.join(part, rel);
+  };
   run.write = (rel, data) => write(run, rel, data);
   run.commit = (outputs) => commit(run, outputs);
   run.abort = () => abort(run);
@@ -106,6 +103,126 @@ function begin(dir, spec) {
     process.on("exit", () => stopAll());
   }
   return run;
+}
+
+// Makes a run's part folder and gives what tells it from any other folder
+// (see isPart()): its owner and its mode, as the disk keeps them.
+//
+// Its mode is 0700 from the start, whatever the umask, the out folder and
+// its default ACL give, so no one else reads in it what the run builds, or
+// puts anything in it. Until 0.2.0 it had the mode of any folder made there,
+// and in an out folder that a group shares, another member of the group who
+// put a link in it under the name of a file of the run's had the run write
+// that file where the link leads, over a file of this user's that they may
+// not write to themselves. The files keep the access the out folder gives:
+// the mode cuts what the part folder's own access is, and not the default
+// ACL it hands on to what is made in it. mkdir and not mkdtemp, so that its
+// name holds the process's number.
+//
+// The mark in it, an empty folder of the same name, tells it from a folder
+// of another kind moved to its name (see isPart()). It is this process's
+// own, so its owner is the one this disk gives what this user makes, which
+// is one user for everything on some (a network share, a disk with no
+// owners): a part folder with another owner came in the place of the one
+// just made. A disk that keeps no modes, as NTFS often is on Linux, gives
+// the folder the mode every folder has there, which is all that is asked of
+// it then. A folder and not a file, as it is made and removed with no file
+// descriptor (see removePart()).
+const markOf = (part) => path.join(part, path.basename(part));
+function makePart(dir, part) {
+  const taken = () => new Error(`${dir} cannot be written to: something else came in the place of the folder the run had just made there to build its files in. Pick another folder with --out.`);
+  let made = false;
+  try {
+    fs.mkdirSync(part, { mode: 0o700 });
+    made = true;
+    const s = lstat(part);
+    if (!s || !s.isDirectory()) throw taken();
+    try {
+      fs.mkdirSync(markOf(part));
+    } catch (err) {
+      throw err.code === "EEXIST" ? taken() : err;
+    }
+    const mark = lstat(markOf(part));
+    if (!mark || mark.uid !== s.uid) {
+      fs.rmdirSync(markOf(part));
+      throw taken();
+    }
+    return { uid: s.uid, mode: s.mode & 0o777 };
+  } catch (err) {
+    // Empty, as the run left it: a full disk can have room for the folder
+    // and none for its mark.
+    if (made) {
+      try {
+        fs.rmdirSync(part);
+      } catch {
+        // Not the folder it made.
+      }
+    }
+    if (!refused(err)) throw err;
+    throw new Error(`${dir} cannot be written to: ${refused(err)}. Pick another folder with --out.`);
+  }
+}
+
+// Whether what stands at a part folder's path is one, of this user's: a
+// folder of its own and no link, with the owner and the mode that this run's
+// own had when it was made (own, see makePart()), and the mark in it. By its
+// name alone it can be any folder: in a folder that others may write to,
+// they can move another folder of this user's to that name, and a run that
+// removed it by its name took with it files they could not have removed
+// themselves. They can give no folder of this user's that mode, and put
+// nothing into one that has it.
+const ofRun = (s, own) => Boolean(s) && s.isDirectory() && s.uid === own.uid && (s.mode & 0o777) === own.mode;
+function isPart(at, own) {
+  if (!ofRun(lstat(at), own)) return false;
+  const mark = lstat(markOf(at));
+  return Boolean(mark) && mark.isDirectory();
+}
+
+// Removes a part folder, its mark last, so that one whose removal is cut
+// short is known as a run's by the next: with the mark in it, or empty.
+// Synchronous and short: a process that is being stopped may have a second
+// left before it is killed outright. Whether it is gone is looked at, and
+// an empty folder is removed with no file descriptor: Node.js 24's removal
+// needs one, so a run whose process had as many files open as it may left
+// its empty part folder, and the folder it made for it, in place.
+function removePart(at, own) {
+  for (let tries = 0; tries < 3 && isPart(at, own); tries++) {
+    let names = [];
+    try {
+      names = fs.readdirSync(at);
+    } catch {
+      // No file descriptor is left to read it with.
+    }
+    for (const name of names) {
+      if (name === path.basename(at)) continue;
+      try {
+        fs.rmSync(path.join(at, name), { recursive: true, force: true });
+      } catch {
+        // Something is still being written in it.
+      }
+    }
+    try {
+      fs.rmdirSync(markOf(at));
+      fs.rmdirSync(at);
+      return;
+    } catch {
+      // Not empty yet: it keeps its mark.
+      try {
+        fs.mkdirSync(markOf(at));
+      } catch {
+        // There still, or its folder is gone.
+      }
+    }
+    // Once more a moment later.
+    pause(50);
+  }
+}
+
+// Stops a write in a part folder that is not there any more, or that
+// another folder stands in the place of.
+function stillThere(run, rel) {
+  if (isPart(run.part, run.own)) return;
+  throw Object.assign(new Error(`Could not save ${rel.split(path.sep).join("/")} in ${run.dir}: the folder this run builds its files in is not there any more, or another stands in its place`), { saveFailed: true });
 }
 
 // The folders that are not there yet on the way to target, deepest first:
@@ -151,6 +268,55 @@ function makeFolder(dir, target) {
     if (file) throw new Error(notAFolder(dir, target, file));
     if (refused(err)) throw new Error(`${dir} cannot be made: ${refused(err)}. Pick another folder with --out.`);
     throw err;
+  }
+}
+
+// Whether a link was put in the folder `home` by one whose place that is:
+// this user, the system's own (root), or the user the folder belongs to, as
+// a service that lays out a folder for a run does. Another user who may
+// write in the folder, as in a shared one, is none of these. Windows names
+// no user of a file.
+function rightful(s, home) {
+  if (typeof process.getuid !== "function" || s.uid === process.getuid() || s.uid === 0) return true;
+  const folder = fs.statSync(home, { throwIfNoEntry: false });
+  return Boolean(folder) && s.uid === folder.uid;
+}
+
+// Refuses a folder that a run would save in over a link, as musicfit does. A
+// project or an archive can bring a link, which git, tar and unzip make as
+// this user, and through it a run would write, and remove the files of an
+// earlier run, wherever it leads. So a run saves in no folder through a link
+// at its own name, nor through one on its way that is in the folder the run
+// started in and leads out of it, nor through one another user put there.
+// Any other link on the way is the system's or this user's own, as /tmp is
+// on a Mac. A file in the way and a link that leads nowhere are inTheWay()'s
+// to name.
+function throughLink(dir, target) {
+  if (inTheWay(target)) return;
+  const refuse = (why) => {
+    throw new Error(`Cannot write to ${dir}: ${why}: give the folder itself as --out.`);
+  };
+  const within = (at, folder) => at === folder || at.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  for (let at = target; path.dirname(at) !== at; at = path.dirname(at)) {
+    let s;
+    let home;
+    let to;
+    let here;
+    try {
+      s = lstat(at);
+      if (!s || !s.isSymbolicLink()) continue;
+      home = fs.realpathSync.native(path.dirname(at));
+      to = fs.realpathSync.native(at);
+      // None where the run started in a folder that is not there any more.
+      const start = startedIn();
+      here = start === null ? null : fs.realpathSync.native(start);
+    } catch {
+      continue;
+    }
+    if (at === target) refuse("it is a link, and easyscreenshotkit writes to no folder through one");
+    const named = path.isAbsolute(dir) ? at : path.relative(process.cwd(), at) || at;
+    if (here !== null && within(home, here) && !within(to, here)) refuse(`${named}, on its way, is a link that leads out of the folder easyscreenshotkit runs in`);
+    if (!rightful(s, home)) refuse(`${named}, on its way, is a link another user made`);
   }
 }
 
@@ -248,6 +414,7 @@ function checkDir(dir, spec) {
   const target = path.resolve(dir);
   const file = inTheWay(target);
   if (file) throw new Error(notAFolder(dir, target, file));
+  throughLink(dir, target);
   if (!fs.existsSync(target)) return;
   check(dir, target, spec);
   claim(dir, target, spec);
@@ -280,9 +447,13 @@ function folders(root, rel, made = null) {
 // not save one of its files has not ended well, whichever file it was.
 function write(run, rel, data) {
   if (run.ended) throw new Error(`This run has stopped, so nothing more is saved in ${run.dir}.`);
+  stillThere(run, rel);
   try {
     folders(run.part, path.dirname(rel));
-    fs.writeFileSync(path.join(run.part, rel), data);
+    // Made anew, never written through a name that is there already.
+    const at = path.join(run.part, rel);
+    fs.rmSync(at, { force: true });
+    fs.writeFileSync(at, data, { flag: "wx" });
   } catch (err) {
     const full = err.code === "ENOSPC" || err.code === "EDQUOT" || err.errno === -122;
     throw Object.assign(new Error(`Could not save ${rel.split(path.sep).join("/")} in ${run.dir}: ${full ? "the disk, or your disk quota, is full" : err.message}`), { saveFailed: true });
@@ -349,9 +520,11 @@ function commit(run, outputs) {
   // kind, is not written over. A marker this kind of run accepts passes, so
   // two runs of one kind take turns.
   try {
+    throughLink(run.dir, target);
     check(run.dir, target, spec);
+    if (!isPart(part, run.own)) throw new Error("the folder they were built in is not there any more, or another stands in its place.");
   } catch (err) {
-    remove(held);
+    release(held);
     abort(run);
     throw new Error(`Could not move this run's files into ${run.dir}: ${err.message} This run added nothing to the folder.`);
   }
@@ -395,14 +568,14 @@ function commit(run, outputs) {
     try {
       undo(run, moved, madeHere, err);
     } finally {
-      remove(held);
+      release(held);
     }
   }
   end(run);
   saved = run.dir;
   // The earlier files go with the part folder. From here on, nothing fails
   // the run: what cannot be removed now, a later run removes.
-  remove(part);
+  removePart(part, run.own);
   for (const rel of spec.tidy || []) {
     if (!realFolder(target, rel)) continue;
     try {
@@ -411,8 +584,8 @@ function commit(run, outputs) {
       // Not empty: what is left there is not a run's.
     }
   }
-  remove(held);
-  sweep(target, spec);
+  release(held);
+  sweep(target, run.own);
 }
 
 // The lock a run holds in its folder while it puts its files in place, so
@@ -527,6 +700,38 @@ function takeOver(at, found) {
   return name(at) === "named";
 }
 
+// Lets a lock go: its own files, and then the folder, which stays where it
+// holds anything else. In a folder that others may write to, they can move
+// another folder to the lock's name, which a run then removed whole.
+const HOLDER = /^holder(-\d+-[0-9a-f]{8})?\.json$/;
+function release(at) {
+  for (let tries = 0; tries < 3; tries++) {
+    const s = lstat(at);
+    if (!s || !s.isDirectory()) return;
+    let names = ["holder.json"];
+    try {
+      names = fs.readdirSync(at);
+    } catch {
+      // No file descriptor is left to read it with.
+    }
+    for (const name of names) {
+      if (!HOLDER.test(name)) continue;
+      try {
+        fs.unlinkSync(path.join(at, name));
+      } catch {
+        // Gone already, or held open for a moment.
+      }
+    }
+    try {
+      fs.rmdirSync(at);
+      return;
+    } catch {
+      // Once more a moment later.
+      pause(50);
+    }
+  }
+}
+
 // Puts back what a commit moved before it failed, and throws.
 function undo(run, moved, madeHere, err) {
   const earlier = [];
@@ -555,13 +760,17 @@ function undo(run, moved, madeHere, err) {
   end(run);
   const lines = [];
   if (earlier.length) lines.push(`Some of the earlier files could not be put back: they are in ${keep(run, earlier, fresh)}.`);
-  else remove(run.part);
+  else removePart(run.part, run.own);
   if (fresh.length) lines.push(`Some of this run's files could not be taken out again: ${fresh.map((file) => path.relative(run.target, file)).join(", ")}.`);
   throw new Error(`${head} ${lines.join(" ")}`);
 }
 
+// The earlier files go into a folder that is made as any folder is made
+// there, with the access the out folder gives, where the part folder is this
+// user's alone.
 function keep(run, earlier, fresh) {
   const to = path.join(run.target, path.basename(run.part).replace(/^\.easyscreenshotkit-part-/, "easyscreenshotkit-kept-"));
+  let made = false;
   try {
     const note = [
       `An easyscreenshotkit run could not put these files back in ${run.target}:`,
@@ -570,10 +779,28 @@ function keep(run, earlier, fresh) {
       "They are in the earlier folder here. Move them where they belong, then remove this folder: easyscreenshotkit leaves it alone.",
       "",
     ];
-    fs.writeFileSync(path.join(run.part, "README.txt"), note.join("\n"));
-    rename(run.part, to);
+    fs.mkdirSync(to);
+    made = true;
+    fs.writeFileSync(path.join(to, "README.txt"), note.join("\n"), { flag: "wx" });
+    rename(path.join(run.part, "earlier"), path.join(to, "earlier"));
+    removePart(run.part, run.own);
     return to;
   } catch {
+    if (made) {
+      try {
+        fs.rmSync(path.join(to, "README.txt"), { force: true });
+        fs.rmdirSync(to);
+      } catch {
+        // Something of someone else's came in it.
+      }
+    }
+    // They stay where they are, and without its mark no later run takes the
+    // part folder for one to remove.
+    try {
+      fs.rmdirSync(markOf(run.part));
+    } catch {
+      // Gone with the folder.
+    }
     return run.part;
   }
 }
@@ -581,30 +808,6 @@ function keep(run, earlier, fresh) {
 function end(run) {
   run.ended = true;
   live.delete(run);
-}
-
-// Synchronous and short: a process that is being stopped may have a second
-// left before it is killed outright. Whether it is gone is looked at, and
-// an empty folder is removed with no file descriptor: Node.js 24's removal
-// needs one, so a run whose process had as many files open as it may left
-// its empty part folder, and the folder it made for it, in place.
-function remove(at) {
-  for (let tries = 0; tries < 3; tries++) {
-    try {
-      fs.rmSync(at, { recursive: true, force: true });
-    } catch {
-      // Something was still being written in it, or no file descriptor was
-      // left to read it with.
-      try {
-        fs.rmdirSync(at);
-      } catch {
-        // Not empty, or not there.
-      }
-    }
-    if (!fs.existsSync(at)) return;
-    // Once more a moment later.
-    pause(50);
-  }
 }
 
 // The folders begin() made, deepest first, as far as they are empty.
@@ -630,7 +833,7 @@ function told(run, err) {
 function abort(run) {
   if (run.ended) return;
   end(run);
-  remove(run.part);
+  removePart(run.part, run.own);
   removeMade(run.made);
 }
 
@@ -658,7 +861,7 @@ function stopAll() {
     if (children) pause(300);
     removeProfiles(browsers, until);
     for (const run of stopped) {
-      if (fs.existsSync(run.part)) remove(run.part);
+      removePart(run.part, run.own);
       removeMade(run.made);
     }
   }
@@ -697,9 +900,12 @@ function touched(folder) {
 }
 
 // Removes the part folders of runs killed outright in this folder, once
-// their process is gone and they have not changed for STALE, and an older
-// version's leftovers once stale.
-function sweep(target, spec) {
+// their process is gone and they have not changed for STALE: those a run of
+// this user's made (see isPart()), and an empty one with that owner and
+// mode, as a run killed right as it made or removed it leaves. One of
+// 0.2.0's or older holds no mark and stays, and so does a demo's frames
+// folder of 0.1.1's or older: until 0.2.0 both were removed by their name.
+function sweep(target, own) {
   let entries = [];
   try {
     entries = fs.readdirSync(target, { withFileTypes: true });
@@ -708,16 +914,21 @@ function sweep(target, spec) {
   }
   const ours = new Set([...live].map((run) => run.part));
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const at = path.join(target, entry.name);
     const m = PART.exec(entry.name);
-    if (m) {
-      // One under this process's own number that is not one of its runs is
-      // a leftover of an earlier process that had the same number.
-      if (ours.has(at) || (Number(m[1]) !== process.pid && running(Number(m[1])))) continue;
-    } else if (!(spec.leftovers && spec.leftovers.test(entry.name))) continue;
-    if (Date.now() - touched(at) < STALE) continue;
-    remove(at);
+    if (!m) continue;
+    const at = path.join(target, entry.name);
+    // One under this process's own number that is not one of its runs is a
+    // leftover of an earlier process that had the same number.
+    if (ours.has(at) || (Number(m[1]) !== process.pid && running(Number(m[1])))) continue;
+    if (!ofRun(lstat(at), own) || Date.now() - touched(at) < STALE) continue;
+    if (isPart(at, own)) removePart(at, own);
+    else {
+      try {
+        fs.rmdirSync(at);
+      } catch {
+        // Not empty: no run of this kind made it.
+      }
+    }
   }
 }
 
