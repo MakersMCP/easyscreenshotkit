@@ -164,6 +164,11 @@ test("steps: mistakes are caught with the step's number", () => {
   assert.equal(error({ steps: [{ click: "text=" }] }), "step 1 (click): text= needs the words to look for");
   assert.equal(error({ steps: [{ key: "Hyper+K" }] }), "step 1 (key): what stands before a + is not a modifier; use Control, Alt, Shift or Meta");
   assert.match(error({ steps: [{ key: "Launch" }] }), /^step 1 \(key\): unknown key; use a single character or one of Enter, /);
+  // A word every object answers to is no key and no modifier.
+  for (const word of ["constructor", "__proto__", "Constructor"]) {
+    assert.match(error({ steps: [{ key: word }] }), /^step 1 \(key\): unknown key; use a single character/, word);
+    assert.equal(error({ steps: [{ key: `${word}+a` }] }), "step 1 (key): what stands before a + is not a modifier; use Control, Alt, Shift or Meta", word);
+  }
   assert.equal(error({ steps: [{ click: "#a", zoom: 9 }] }), "step 1 (click): zoom takes false or a number from 1 to 3");
   assert.equal(error({ steps: [] }), "steps: needs at least one step");
   assert.equal(error({ url: "x", steps: [{ wait: 1 }], pages: 3 }), "it holds a key at the top that a steps file does not take; it takes url, steps, hide");

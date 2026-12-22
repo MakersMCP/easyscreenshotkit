@@ -30,12 +30,15 @@ const COMMON = ["label", "note", "pause"];
 const OWN = { visit: [], scroll: ["duration"], click: ["zoom"], type: ["into", "zoom"], wait: ["timeout"], hover: ["zoom"], key: [] };
 const TOP = ["url", "steps", "hide"];
 
-const KEYS = {
+// Neither table has a prototype, as a word of the file is looked up in it:
+// key: constructor found Object's own, and pressed a key named by its text.
+const table = (rows) => Object.assign(Object.create(null), rows);
+const KEYS = table({
   enter: "Enter", return: "Enter", tab: "Tab", escape: "Escape", esc: "Escape", backspace: "Backspace", delete: "Delete", space: " ",
   arrowup: "ArrowUp", arrowdown: "ArrowDown", arrowleft: "ArrowLeft", arrowright: "ArrowRight", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight",
   home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown",
-};
-const MODIFIERS = { control: "Control", ctrl: "Control", alt: "Alt", option: "Alt", shift: "Shift", meta: "Meta", cmd: "Meta", command: "Meta" };
+});
+const MODIFIERS = table({ control: "Control", ctrl: "Control", alt: "Alt", option: "Alt", shift: "Shift", meta: "Meta", cmd: "Meta", command: "Meta" });
 
 class StepError extends Error {}
 
