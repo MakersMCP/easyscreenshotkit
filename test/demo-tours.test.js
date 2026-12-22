@@ -873,11 +873,13 @@ test("the summary lists demo.yaml after a tour, which wrote it, not after a step
     fs.writeFileSync(path.join(dir, "demo.mp4"), "video");
     const manifest = { url: "https://acme.com/", video: { width: 1920, height: 1080, fps: 30, duration: 4 }, gif: null, poster: { width: 1920, height: 1080 }, steps: [{ start: 0, label: "Open acme.com" }], notes: [] };
     assert.doesNotMatch(summary({ dir, manifest, tour: false }), /demo\.yaml/);
-    // The run again the summary gives is the parameters, the folder and
-    // demo.yaml in it by their paths from the folder the demo was started
-    // in, a relative one after ./, where it said to record again with
-    // --steps beside the folder's name, which a reader typed in a shell.
-    const again = (out, steps) => `  demo.yaml   the tour as steps: edit it, and record again with the parameters {"command": "demo", "steps": ${steps}, "out": ${out}}`;
+    // The run again the summary gives is the parameters, the site's address
+    // beside demo.yaml, as one on this machine is opened only as it is given
+    // there, and the folder and demo.yaml in it by their paths from the
+    // folder the demo was started in, a relative one after ./, where it said
+    // to record again with --steps beside the folder's name, which a reader
+    // typed in a shell.
+    const again = (out, steps) => `  demo.yaml   the tour as steps: edit it, and record again with the parameters {"command": "demo", "url": "https://acme.com/", "steps": ${steps}, "out": ${out}}`;
     // A folder given by its whole path, as this one, is named from there
     // too, after ../ where it leads out (see fromStart() in pick.js).
     const rel = path.relative(fs.realpathSync.native(process.cwd()), fs.realpathSync.native(dir));
@@ -942,8 +944,10 @@ test("a demo never writes into a folder that holds someone else's files, and its
     fs.writeFileSync(path.join(dir, "demo.gif"), "old");
     fs.writeFileSync(path.join(dir, "demo.yaml"), "steps:\n  - wait: 1\n");
     fs.writeFileSync(path.join(dir, "keep-me.txt"), "mine");
-    // The frames a run of 0.1.1 left when it was stopped: they go once a
-    // run ends well and they are half an hour old.
+    // The frames a run of 0.1.1 left when it was stopped: they stay, however
+    // old they are, as nothing but a name tells such a folder from one of the
+    // user's (see sweep() in outdir.js). Until 0.2.0 they went after half an
+    // hour.
     fs.mkdirSync(path.join(dir, ".frames-abc123"));
     fs.writeFileSync(path.join(dir, ".frames-abc123", "f000001.jpg"), "x");
     // A run that does not end well leaves the earlier demo as it was.
@@ -960,7 +964,8 @@ test("a demo never writes into a folder that holds someone else's files, and its
     // A new tour replaces the old tour's demo.yaml.
     for (const at of [path.join(dir, ".frames-abc123", "f000001.jpg"), path.join(dir, ".frames-abc123")]) fs.utimesSync(at, hourAgo, hourAgo);
     record({ tour: true }, { "demo.mp4": "tour", "demo.yaml": "steps:\n  - wait: 2\n" });
-    assert.deepEqual(fs.readdirSync(dir).sort(), ["demo.mp4", "demo.yaml", "keep-me.txt", "steps.json"]);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [".frames-abc123", "demo.mp4", "demo.yaml", "keep-me.txt", "steps.json"]);
+    assert.equal(read(path.join(".frames-abc123", "f000001.jpg")), "x");
     assert.equal(read("demo.yaml"), "steps:\n  - wait: 2\n");
     // A steps file that sits where the demo saves its steps.json is refused.
     fs.mkdirSync(path.join(dir, "inner"));
