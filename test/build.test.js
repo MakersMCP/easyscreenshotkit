@@ -396,6 +396,13 @@ for (const name of Object.keys(real)) fs[name] = (file, ...rest) => {
       assert.match(fits.stderr, goesOn);
     }
     assert.deepEqual(fs.readdirSync(deep), []);
+    // By its length also where a link on its way leads nowhere, which the
+    // system says first of a shorter one.
+    fs.symlinkSync("nowhere", path.join(deep, "gone"));
+    const through = (size) => path.join(deep, "gone", `${"n".repeat(size - 786 - ".yaml".length)}.yaml`);
+    const long = run(["demo", "--steps", through(1024)]);
+    assert.deepEqual([long.status, long.stderr], [1, `easyscreenshotkit demo: --steps is 1024 bytes as a whole path, longer than the system takes: ${cut(through(1024))}\n`]);
+    assert.match(run(["demo", "--steps", through(1023)]).stderr, /no such file/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
