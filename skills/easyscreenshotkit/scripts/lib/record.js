@@ -1479,34 +1479,21 @@ class Recorder {
     await this.pointer(this.take.shownAt === null ? { x: this.viewport.width - 2, y: this.viewport.height - 2 } : this.cursor);
     resetPictureWait(tab);
     await waitForPictures(tab, { x: 0, y: 0, width: this.viewport.width, height: this.viewport.height });
-    // A page that sent itself on to another one meanwhile (a script's
-    // redirect): the other one is made ready instead, and the files the
-    // first one lost count only where the video keeps a frame of it (see
-    // finish()). One that went to an address the run does not open, or to a
-    // file, stays where it was, and so does one whose request the demo
-    // stopped as it had no answer (see watchDocs()): the reads above waited
-    // for that request until then. A page the cache brought back after such
-    // a request is made ready in its place, below. The other one is waited
-    // for until its load event, or until the demo stopped a request of the
-    // page's after it came, as where its script at the end of its body sent
-    // it on to an address that gave no answer: it is then made ready as it
-    // stands (see waitForLoad()). Both waits end where the tab crashed or
-    // the browser ended (see lost()). A request for the other one after
-    // which no document comes, answered 204 or ended by the page itself (see
-    // wentNowhere()), ends the first: the page stays, and is made ready as it
-    // is. With either the wait ran out its 40 s, and the visit took 40.7 s
-    // on Chrome 155.
-    if (this.moveToFollow(began) && depth < 2) {
-      const at = this.navAt;
-      await this.waitForAsked(at, began);
-      if (this.committedAt >= at) {
-        await this.waitForLoad(at, began + 45_000);
-        return DEEPER;
-      }
-    }
-    // The first page sets the backdrop: dark behind a light site.
-    if (this.lightness === undefined) this.lightness = await lightnessOf(tab, this.viewport);
+    // A page that sent itself on to another one meanwhile gives way to it
+    // (see sentOn()).
+    if (depth < 2 && (await this.sentOn(began))) return DEEPER;
+    // The first page shown sets the backdrop: dark behind a light site.
+    const lightness = this.lightness === undefined ? await lightnessOf(tab, this.viewport) : this.lightness;
     await this.measure();
+    // And one that did so only since, while its light and its pace were
+    // read, about 0.7 s here. Not looked for again, such a move was let go
+    // with the ones that lead nowhere, below, and where its document had
+    // come by then nothing told the recorder of it any more (see
+    // onDocument()): the video showed that page, one answered 404 too, under
+    // the address and the title of the page before it, and steps.json named
+    // the page before, 3 of 3 on Chrome 155 with a last click to a page that
+    // goes on 4 s after its load, with 0.2.0 and before.
+    if (depth < 2 && (await this.sentOn(began))) return DEEPER;
     // A page of the tab's history that came meanwhile, which nothing
     // announced, as one this page went back to by history.back() (see
     // onDocument()): that one is made ready instead, as a page this one sent
@@ -1518,6 +1505,8 @@ class Recorder {
     // One that came before this began is the page made ready here.
     if (this.unready < began) this.unready = 0;
     this.navAt = 0;
+    this.lightness = lightness;
+    if (this.factor > 1) this.slow = true;
     this.url = url;
     this.madeDoc = doc;
     this.madeAt = marked;
@@ -1529,6 +1518,36 @@ class Recorder {
     const page = { url, title: info.title, heading: info.heading, site: siteName(info, url), description: info.description, loaded, hidden, t: this.v };
     this.pages.push(page);
     return page;
+  }
+
+  // Whether the page ready() makes ready from began on, below the last
+  // depth, sent itself on to another one that came (a script's redirect):
+  // the other one is made ready instead, and the files the first one lost
+  // count only where the video keeps a frame of it (see finish()). One that
+  // went to an address the run does not open, or to a file, stays where it
+  // was, and so does one whose request the demo stopped as it had no answer
+  // (see watchDocs()): the reads of readyAt() waited for that request until
+  // then. A page the cache brought back after such a request is made ready
+  // in its place (see readyAt()). The other one is waited for until its load
+  // event, or until the demo stopped a request of the page's after it came,
+  // as where its script at the end of its body sent it on to an address that
+  // gave no answer: it is then made ready as it stands (see waitForLoad()).
+  // Both waits end where the tab crashed or the browser ended (see lost()).
+  // A request for the other one after which no document comes, answered 204
+  // or ended by the page itself (see wentNowhere()), ends the first: the
+  // page stays, and is made ready as it is. With either the wait ran out its
+  // 40 s, and the visit took 40.7 s on Chrome 155. A move that brought no
+  // page is let go, so the next one the page asks for is heard of.
+  async sentOn(began) {
+    if (!this.moveToFollow(began)) return false;
+    const at = this.navAt;
+    await this.waitForAsked(at, began);
+    if (!(this.committedAt >= at)) {
+      this.navAt = 0;
+      return false;
+    }
+    await this.waitForLoad(at, began + 45_000);
+    return true;
   }
 
   // Whether ready()'s depth that began at began has a move of the page's to
@@ -1612,7 +1631,6 @@ class Recorder {
     this.pending = null;
     this.stepMs = ms;
     this.factor = ms > 55 ? 2 : 1;
-    if (this.factor > 1) this.slow = true;
   }
 
   // Puts the real mouse where the pointer is drawn.

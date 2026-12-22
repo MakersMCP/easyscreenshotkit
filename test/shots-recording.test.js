@@ -1775,6 +1775,85 @@ test("a page the tab's history brings back while a page is made ready at the las
   }
 });
 
+// A page that sends itself on to another one only as the end of ready()
+// reads its light and its pace (see readyAt() and sentOn() in record.js)
+// gives way to that one, as one that did so before does. With 0.2.0 such a
+// move was let go with the ones that lead nowhere once its document had
+// come, so the video showed the page it brought under the address and the
+// title of the page before, and with exit 0 also where that page answered
+// 404. Here each page moves on at the first small scroll of the glide that
+// measures its pace: /left to /next, opened by a visit and by a click, /lost
+// to a page answered 404, and /twice, which asked for an address answered
+// 204 at its load and so had a move let go before, to /next too. The pages
+// that move on are dark and /next is light: the page shown sets the
+// backdrop, not one that is not in the video.
+test("a page that sends itself on to another one while a demo measures its pace gives way to it: steps.json names the page the video shows, and one answered 404 stops the demo", { skip: noBrowser, timeout: 300_000 }, async () => {
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const tall = '<div style="height:2400px"></div>';
+  const dark = { style: "body{background:rgb(10,10,10);color:#fff}" };
+  const onward = (to) => `<script>addEventListener("scroll", function s() { if (scrollY > 0 && scrollY < 14) { removeEventListener("scroll", s); location.href = ${JSON.stringify(to)}; } });</script>`;
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/start") return res.writeHead(200, html).end(page("Start", `<h1>Start</h1><a id="go" href="/left">Go</a>${tall}`, dark));
+    if (req.url === "/left") return res.writeHead(200, html).end(page("Left", `<h1>Left</h1>${tall}${onward("/next")}`, dark));
+    if (req.url === "/lost") return res.writeHead(200, html).end(page("Lost", `<h1>Lost</h1>${tall}${onward("/missing")}`, dark));
+    if (req.url === "/twice") return res.writeHead(200, html).end(page("Twice", `<h1>Twice</h1>${tall}<script>addEventListener("load", () => { location.href = "/none"; });</script>${onward("/next")}`, dark));
+    if (req.url === "/next") return res.writeHead(200, html).end(page("Next", `<h1>Next</h1>${tall}`));
+    if (req.url === "/none") return res.writeHead(204).end();
+    res.writeHead(404, html).end(page("Not found", "<h1>Not found</h1>"));
+  });
+  const root = tempDir();
+  setTimeLimit(280_000);
+  const chrome = await launch();
+  try {
+    chrome.guard = await guardFor(`${origin}/`);
+    const at = (url) => String(url).replace(origin, "");
+    // The steps run, with the title or the page each gave, and the pages of
+    // the video, or the words the steps stopped in; the tab's documents and
+    // the measures, in the order they came.
+    const recorded = async (name, steps) => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(dir);
+      const recorder = new Recorder(chrome, { dir, base: `${origin}/` });
+      await recorder.open();
+      const events = [];
+      recorder.tab.on("Page.frameNavigated", (p) => {
+        if (p.frame && !p.frame.parentId) events.push(at(p.frame.url));
+      });
+      const measure = recorder.measure.bind(recorder);
+      recorder.measure = async () => {
+        events.push("measured");
+        await measure();
+      };
+      try {
+        const gave = [];
+        for (const step of steps) {
+          const done = await recorder.run(step);
+          gave.push(done.opened ? at(done.opened) : done.title);
+        }
+        await recorder.ending(0.5);
+        const take = await recorder.finish();
+        return { events, gave, light: take.lightness > 0.8, pages: pageEntries(take, { fps: take.fps, frames: Math.round(take.duration * take.fps) }).map((one) => [at(one.url), one.title]) };
+      } catch (err) {
+        return { events, said: at(err.message) };
+      } finally {
+        await recorder.close();
+      }
+    };
+    const left = await recorded("left", [{ action: "visit", url: "/left" }]);
+    assert.deepEqual(left, { events: ["/left", "measured", "/next", "measured"], gave: ["Next"], light: true, pages: [["/next", "Next"]] });
+    const click = await recorded("click", [{ action: "visit", url: "/start" }, { action: "click", target: { css: "#go" }, zoom: false }]);
+    assert.deepEqual(click, { events: ["/start", "measured", "/left", "measured", "/next", "measured"], gave: ["Start", "/next"], light: false, pages: [["/start", "Start"], ["/next", "Next"]] });
+    const lost = await recorded("lost", [{ action: "visit", url: "/lost" }]);
+    assert.deepEqual(lost, { events: ["/lost", "measured", "/missing"], said: "/missing answered 404." });
+    const twice = await recorded("twice", [{ action: "visit", url: "/twice" }]);
+    assert.deepEqual(twice, { events: ["/twice", "measured", "/next", "measured"], gave: ["Next"], light: true, pages: [["/next", "Next"]] });
+  } finally {
+    await chrome.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The count of the times running a page was replaced as ready() made it
 // ready at its last depth (see READY_TRIES in record.js) starts again once a
 // frame is kept, and so does it when a visit opens a page; a window that
