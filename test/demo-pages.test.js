@@ -693,7 +693,8 @@ test("a demo whose browser ends or whose tab crashes in the middle of it fails, 
   fs.writeFileSync(moving, "steps:\n  - visit: /moving\n  - wait: 6\n");
   const browser = /The browser ended in the middle of the demo \(it crashed, or was killed\), so no demo was saved\./;
   const tab = /The browser's tab crashed in the middle of the demo, so no demo was saved\./;
-  const tabOrBrowser = new RegExp(`(?:${tab.source})|(?:${browser.source})`);
+  const noWindow = /The browser did not open a window in 60 s\. The machine may be too busy: try again\./;
+  const frames = new RegExp(`(?:${tab.source})|(?:${browser.source})|(?:${noWindow.source})`);
   const renderers = (all) => all.filter(({ args }) => /--type=renderer/.test(args));
   // Whether the site has answered the home page since the case began: a
   // tab's page killed while the browser still waited for that answer ends
@@ -730,8 +731,12 @@ test("a demo whose browser ends or whose tab crashes in the middle of it fails, 
     // The page moves on every frame, so the drawing lasts seconds and the
     // kill 300 ms in lands inside it: of a still page, GitHub's runners drew
     // the 180 frames before it and made the demo, and a kill at once could
-    // land as the tab opened its window.
-    { args: ["--steps", moving], line: /^Drawing \d+ frames/m, ready: (all, before) => renderers(all).length > before, delay: 300, kill: renderers, told: tabOrBrowser },
+    // land as the tab opened its window. The tabs open one after another, so
+    // on a slow machine the 300 ms can end as the next one opens: its page
+    // is gone before it can be asked for anything, and the demo says after
+    // 60 s that no window opened, which is true too (GitHub's Ubuntu 26.04,
+    // 2026-12-22, one run of six).
+    { args: ["--steps", moving], line: /^Drawing \d+ frames/m, ready: (all, before) => renderers(all).length > before, delay: 300, kill: renderers, told: frames },
   ];
   try {
     await makeDemo(origin, { dir, steps, gif: false, timeLimit: 200_000 });
