@@ -579,9 +579,9 @@ test("the workflows test on Ubuntu 22.04, 24.04 and the latest on Node.js 22 and
   for (const name of ["test.yml", "publish.yml"]) {
     const text = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", name), "utf8");
     for (const [, job, lines] of text.slice(text.indexOf("\njobs:\n") + 7).matchAll(/(?<=\n|^) {2}([\w-]+):\n((?: {4}.*\n|\n| {2}#.*\n)*)/g)) jobs[`${name} ${job}`] = lines;
-    assert.equal(text.split("apt-get update").length, text.split("timeout-minutes: 10\n        run:").length, `${name}: a step that installs something has no limit`);
+    assert.equal(text.split("apt-get update").length, text.split("timeout-minutes: 30\n        run:").length, `${name}: a step that installs something has no limit`);
   }
-  assert.deepEqual(Object.entries(jobs).map(([job, lines]) => [job, Number((/^ {4}timeout-minutes: (\d+)$/m.exec(lines) || [])[1])]), [["test.yml test", 150], ["test.yml no-chrome", 20], ["publish.yml test", 150], ["publish.yml publish", 15]]);
+  assert.deepEqual(Object.entries(jobs).map(([job, lines]) => [job, Number((/^ {4}timeout-minutes: (\d+)$/m.exec(lines) || [])[1])]), [["test.yml test", 150], ["test.yml no-chrome", 40], ["publish.yml test", 150], ["publish.yml publish", 15]]);
   assert.deepEqual(Object.keys(jobs).filter((job) => jobs[job].includes("EASYSCREENSHOTKIT_TESTS_WITHOUT_CHROME")), ["test.yml no-chrome"]);
   assert.match(jobs["test.yml no-chrome"], /^ {4}container: ubuntu:22\.04$/m);
   // A release's tag runs the tests by publish.yml alone.

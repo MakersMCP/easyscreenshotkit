@@ -47,9 +47,10 @@ jobs:
       # The demo tests encode with ffmpeg. Elsewhere a test that needs it or
       # the browser is skipped where the machine lacks it; on CI the test
       # file fails instead (see missingOnCi() in test/helpers.js). It takes
-      # half a minute, and apt-get has hung for 26 minutes on such a runner.
+      # half a minute, and took 23 in a run that ended well, as Ubuntu's servers
+      # can be slow.
       - name: Install ffmpeg
-        timeout-minutes: 10
+        timeout-minutes: 30
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
 
       - name: Test
