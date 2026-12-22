@@ -171,11 +171,14 @@ const WEB_PORTS = new Set(["80", "443"]);
 // The ranges that are not on the public internet: this machine, private and
 // shared networks, link-local, and in IPv4 the ranges kept for
 // documentation, benchmarks, multicast and later use; in IPv6 the
-// documentation range 2001:db8::/32, the discard range 100::/64, the old
-// site local range and multicast, and not the newer documentation prefix
-// 3fff::/20 nor the benchmarking one, 2001:2::/48, which MakersMCP's worker
-// takes for public too. The worker refuses the same ones for a link
-// (helpers/kits/fetch-input.js), and NAT64's well known prefix whole
+// documentation ranges 2001:db8::/32 and 3fff::/20, the benchmarking one,
+// 2001:2::/48, the discard range 100::/64 and the dummy one beside it,
+// 100:0:0:1::/64, the identifiers of segment routing (5f00::/16), the old
+// site local range and multicast. Until 0.2.0 the four newer of them,
+// 100:0:0:1::/64, 2001:2::/48, 3fff::/20 and 5f00::/16, passed for public:
+// the registry of special addresses at IANA counts none of them as
+// reachable from everywhere. MakersMCP's worker refuses the same ones for a
+// link (helpers/kits/fetch-input.js), and NAT64's well known prefix whole
 // besides. An IPv6 address that holds an IPv4 one is judged by that address
 // (see heldIpv4()), and Teredo's 2001::/32 is not public at all: such an
 // address carries the IPv4 addresses of a Teredo server and of a client,
@@ -189,8 +192,9 @@ const V4 = [
   ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
 ];
 const V6 = [
-  ["::", 128], ["::1", 128], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 32], ["2001:db8::", 32],
-  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+  ["::", 128], ["::1", 128], ["64:ff9b:1::", 48], ["100::", 64], ["100:0:0:1::", 64], ["2001::", 32],
+  ["2001:2::", 48], ["2001:db8::", 32], ["3fff::", 20], ["5f00::", 16], ["fc00::", 7], ["fe80::", 10],
+  ["fec0::", 10], ["ff00::", 8],
 ];
 // The two lists, made at their first use and not as the module loads, as
 // the kit's load calls nothing of net's (see test/fixtures/pure.js).
