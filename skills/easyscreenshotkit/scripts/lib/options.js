@@ -381,9 +381,12 @@ function pathsOf(options, cwd) {
 // than that disk takes, as ext4 takes 255 bytes. The disk is asked with
 // lstat, which answers ENAMETOOLONG where making the file would and makes
 // nothing; a name past a folder that is not there is not looked at, so each
-// is asked for right under the nearest one that is. The system answers the
-// same for a whole path, so one as long, but of names of one letter, is
-// asked first.
+// is asked for right under the nearest one that is, for a folder the run
+// makes. Of a file it reads, with no room to leave, only the first name that
+// is not there is asked for: the names after it can be another disk's, as
+// one's that is not mounted, and the file is just not there, where it was
+// told by such a name. The system answers the same for a whole path, so one
+// as long, but of names of one letter, is asked first.
 function longForDisk(value, room = 0) {
   const past = (file) => {
     try {
@@ -403,7 +406,7 @@ function longForDisk(value, room = 0) {
   const size = bytes(whole);
   const rest = size + room - bytes(at);
   if (past(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`)) return `is ${size} bytes as a whole path${room ? `, ${size + room} with what easyscreenshotkit makes in it` : ""}, longer than the system takes`;
-  const name = names.find((each) => past(path.join(at, each)));
+  const name = (room ? names : names.slice(0, 1)).find((each) => past(path.join(at, each)));
   return name === undefined ? "" : `holds a name of ${bytes(name)} bytes, longer than its disk takes`;
 }
 

@@ -141,8 +141,10 @@ test("on Windows a .cmd or a .bat of a program's name is passed over for the .ex
   assert.equal(findProgram("kitprog6", win), path.join(late, "kitprog6.exe"));
   assert.deepEqual(programPath("kitprog6", win), { file: path.join(late, "kitprog6.exe") });
   assert.equal(findProgram("kitprog6.cmd", win), path.join(early, "kitprog6.cmd"));
-  // Nor does a whole path with no extension stand for one.
+  // Nor does a whole path with no extension stand for one. It does for the
+  // .exe beside it, as the system starts it.
   assert.deepEqual(programPath(path.join(early, "kitprog6"), win), { file: path.join(early, "kitprog6") });
+  assert.deepEqual(programPath(path.join(late, "kitprog6"), { platform: "win32" }), { file: path.join(late, "kitprog6.exe") });
 });
 
 // libuv reads a folder or a path from the root of a drive left unnamed, as

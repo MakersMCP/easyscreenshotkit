@@ -284,7 +284,10 @@ const takes = (folder, name) => {
 // name of 256 bytes, is refused in words that name it, by flags and by
 // --params-once, whose file is gone by then as they say, and no folder is
 // made, for an --out still to be made as well; with a name of 255 bytes the
-// run goes on to its work.
+// run goes on to its work. A file under a folder that is not there is said
+// not to be there, whatever its name: that folder can be another disk's, as
+// one's that is not mounted, which takes it, and until 0.2.0 such a file was
+// told by its name.
 test("a name its own disk does not take, in a path a run takes, is told before any work in the kit's words, with no folder made, and one of as many bytes as it takes is taken", { skip: takes(os.tmpdir(), "é".repeat(128)) && "the disk of the temp folder takes a name of 256 bytes" }, () => {
   const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
   const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-disk-"));
@@ -303,6 +306,12 @@ test("a name its own disk does not take, in a path a run takes, is told before a
       const kit = flags("x")[0] === "demo" ? "easyscreenshotkit demo" : "easyscreenshotkit";
       for (const at of [(n) => `./${n}`, (n) => path.join("new", n), (n) => path.join(root, "new", "of it", n)]) {
         const file = at(name(256, end));
+        if (key !== "out" && path.dirname(file) !== ".") {
+          const away = run(flags(file));
+          assert.equal(away.status, 1, away.stderr);
+          assert.match(away.stderr, goesOn);
+          continue;
+        }
         const words = `${kit}: --${key} holds a name of 256 bytes, longer than its disk takes: ${cut(file)}`;
         const typed = run(flags(file));
         assert.deepEqual([typed.status, typed.stderr], [1, `${words}\n`]);
