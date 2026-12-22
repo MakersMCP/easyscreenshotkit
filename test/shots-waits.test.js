@@ -187,6 +187,8 @@ test("a view's title is kept only where the tab, asked after the title was read,
       return read("title", shows === "/app" ? "App account" : "Login");
     };
     recorder.docMark = async () => read("mark", shows === "/app" ? made : "2 0");
+    // No tab to read the moves of its guard from (see readHeld()).
+    recorder.readHeld = async () => {};
     const record = await recorder.run({ action: "click", target: { css: "#acc" } });
     const got = recorder.pages.map((one) => [one.url.replace("https://acme.com", ""), one.title]);
     assert.deepEqual([record.opened, order, got], ["https://acme.com/app#/account", reads, pages], name);
