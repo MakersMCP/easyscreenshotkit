@@ -65,6 +65,7 @@ let hooked = false;
 //   folders   names the run saves as folders, refused when they are files
 //   claim     more checks before the run starts, (dir, folder) => void
 //   tidy      folders to remove once a run that ended well left them empty
+//   reads     the user's files the run reads, by their paths as given
 // Returns the run: file(rel) is where a file of it is written, write(rel,
 // data) writes one, commit(outputs) puts them in place, abort() takes them
 // away and told(err) names, in what went wrong, the folder instead of the
@@ -78,7 +79,7 @@ function begin(dir, spec) {
   const part = path.join(target, `.easyscreenshotkit-part-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
   let own;
   try {
-    overNoLink(dir, target);
+    overNoLink(dir, target, spec);
     makeFolder(dir, target);
     check(dir, target, spec);
     claim(dir, target, spec);
@@ -275,16 +276,17 @@ function makeFolder(dir, target) {
 }
 
 // Refuses a folder that a run would save in over a link that can lead it
-// elsewhere, by the rule every kit has (links.js). A file in the way and a
-// link that leads nowhere are inTheWay()'s to name, and a path the disk does
-// not take, or this user may not look into, makeFolder()'s.
-function overNoLink(dir, target) {
+// elsewhere, by the rule every kit has (links.js), which knows a project by
+// the folder the run was started in and those of the files it reads. A file
+// in the way and a link that leads nowhere are inTheWay()'s to name, and a
+// path the disk does not take, or this user may not look into, makeFolder()'s.
+function overNoLink(dir, target, { reads = [] }) {
   try {
     if (inTheWay(target)) return;
   } catch {
     // Judged all the same.
   }
-  const why = throughLink(dir, { kit: "easyscreenshotkit", start: startedIn() });
+  const why = throughLink(dir, { kit: "easyscreenshotkit", start: startedIn(), files: reads });
   if (why) throw new Error(`Cannot write to ${dir}: ${why}.`);
 }
 
@@ -382,7 +384,7 @@ function checkDir(dir, spec) {
   const target = path.resolve(dir);
   const file = inTheWay(target);
   if (file) throw new Error(notAFolder(dir, target, file));
-  overNoLink(dir, target);
+  overNoLink(dir, target, spec);
   if (!fs.existsSync(target)) return;
   check(dir, target, spec);
   claim(dir, target, spec);
@@ -488,7 +490,7 @@ function commit(run, outputs) {
   // kind, is not written over. A marker this kind of run accepts passes, so
   // two runs of one kind take turns.
   try {
-    overNoLink(run.dir, target);
+    overNoLink(run.dir, target, spec);
     check(run.dir, target, spec);
     if (!isPart(part, run.own)) throw new Error("the folder they were built in is not there any more, or another stands in its place.");
   } catch (err) {

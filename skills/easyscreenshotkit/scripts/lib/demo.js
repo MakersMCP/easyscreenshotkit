@@ -29,7 +29,7 @@ const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
 const { guardFor, hostRefusals, unresolvedError, refusedError, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
 const { begin, checkDir } = require("./outdir");
-const { readArgv, build, namesOf, pathsOf, onDisk, DEMO_DEFAULTS } = require("./options");
+const { readArgv, build, namesOf, pathsOf, onDisk, filesRead, DEMO_DEFAULTS } = require("./options");
 const programs = require("./programs");
 const version = require("./version");
 
@@ -274,7 +274,7 @@ function fileAloneWords(asked, fake) {
 // mixes into someone's own files. The steps file the run follows may sit in
 // it, under any name the demo does not save: it is never moved, nor
 // replaced. It is told by what the disk says it is, not by its path.
-function demoSpec({ steps = "", tour = false } = {}) {
+function demoSpec({ steps = "", background = "", tour = false } = {}) {
   const keep = steps ? path.resolve(steps) : "";
   const keepId = keep ? fileId(keep) : "";
   const isKeep = (at) => Boolean(keep) && (path.resolve(at) === keep || (keepId !== "" && fileId(at) === keepId));
@@ -287,6 +287,7 @@ function demoSpec({ steps = "", tour = false } = {}) {
     earlier: (target) => names.filter((name) => isFile(path.join(target, name)) && !isKeep(path.join(target, name))),
     ignore: (name, target) => FRAMES.test(name) || isKeep(path.join(target, name)),
     files: names,
+    reads: filesRead({ command: "demo", steps, background }).map(([, file]) => file),
     claim: (dir, target) => {
       const name = names.find((name) => isKeep(path.join(target, name)));
       if (name) throw new Error(`${steps} is the steps file this demo follows, and the demo saves its own ${name} in its place. Give the steps file another name, or pick another folder with --out.`);
@@ -295,14 +296,14 @@ function demoSpec({ steps = "", tour = false } = {}) {
 }
 
 // Opens a demo's run in dir (see outdir.js).
-function openDemo(dir, { steps = "", tour = false } = {}) {
-  return begin(dir, demoSpec({ steps, tour }));
+function openDemo(dir, given) {
+  return begin(dir, demoSpec(given));
 }
 
 // Whether a demo may save in dir: it is missing, empty or holds an earlier
 // demo. Throws the reason when it may not; changes nothing.
-function prepareDemoDir(dir, { steps = "", tour = false } = {}) {
-  checkDir(dir, demoSpec({ steps, tour }));
+function prepareDemoDir(dir, given) {
+  checkDir(dir, demoSpec(given));
 }
 
 // A browser or a tab lost in the middle of a demo leaves a video that shows
@@ -693,7 +694,7 @@ async function makeDemo(rawUrl, options = {}) {
   // place once the run has ended well (see outdir.js). A folder the demo may
   // not save in is refused before the browser and the name of the address's
   // host are looked at, as it was before.
-  const run = openDemo(target, { steps: stepsFile, tour: !script });
+  const run = openDemo(target, { steps: stepsFile, background, tour: !script });
   const frames = run.file("frames");
   const viewport = { width: 1600, height: 900 };
   // Drawn at least as sharp as the zoom goes deep, so a zoomed-in view is

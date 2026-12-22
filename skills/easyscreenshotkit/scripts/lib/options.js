@@ -558,4 +558,4 @@ function build(r) {
   return pathsOf(options);
 }
 
-module.exports = { readArgv, readObject, build, namesOf, pathsOf, onDisk, fileByForm, record, VALUED, MEMBERS, EXAMPLES, DEMO_DEFAULTS, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST, ROOM, OUT_MOST };
+module.exports = { readArgv, readObject, build, namesOf, pathsOf, onDisk, filesRead, fileByForm, record, VALUED, MEMBERS, EXAMPLES, DEMO_DEFAULTS, ADDRESS_MOST, PATH_MOST, SELECTOR_MOST, SIZES_MOST, LANG_MOST, ITEMS_MOST, ROOM, OUT_MOST };

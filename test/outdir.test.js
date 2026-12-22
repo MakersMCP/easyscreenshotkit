@@ -204,8 +204,8 @@ test("earlier files that a failed run could not put back stay in a folder of the
   assert.equal(fs.readFileSync(path.join(dir, "01-home-desktop.png"), "utf8"), "earlier");
 });
 
-const LINK = "it is a link, and easyscreenshotkit writes to no folder through one: give the folder itself as --out.";
-const OUT = "is a link that leads out of the folder easyscreenshotkit runs in: give the folder itself as --out.";
+const LINK = "it is a link, and easyscreenshotkit writes to no folder that is one: give the folder it leads to as --out.";
+const OUT = "is a link that leads out of the folder easyscreenshotkit runs in: give the folder by its real path as --out.";
 
 // A project or an archive can bring a link, and until 0.2.0 a run saved, and
 // removed an earlier run's files, wherever it leads.
@@ -265,6 +265,47 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
   assert.equal(cli.status, 1, cli.stderr);
   assert.equal(cli.stderr, `easyscreenshotkit: Cannot write to out/shots: out, on its way, ${OUT}\n`);
   whole();
+});
+
+// A program that runs the kit, as an MCP server does, starts it anywhere and
+// names every file by its whole path: a project it reads a steps file or a
+// background picture from is known by those.
+test("a link that leads out of the folder a demo's steps file or its background picture is in is not gone through, wherever the demo was started", { skip: noModes }, (t) => {
+  const root = fs.realpathSync.native(inRoot(t));
+  const project = path.join(root, "project");
+  const elsewhere = path.join(root, "elsewhere");
+  const start = path.join(root, "start");
+  for (const dir of [project, elsewhere, start]) fs.mkdirSync(dir);
+  const steps = path.join(project, "demo.yaml");
+  const picture = path.join(project, "back.png");
+  fs.writeFileSync(steps, "- visit: /\n");
+  fs.writeFileSync(picture, "");
+  const out = path.join(project, "out");
+  fs.symlinkSync("../elsewhere", out);
+  const at = path.join(out, "demo");
+  const leads = (file) => `Cannot write to ${at}: ${out}, on its way, is a link that leads out of the folder ${file} is in: give the folder by its real path as --out.`;
+  const was = process.cwd();
+  try {
+    process.chdir(start);
+    for (const open of [prepareDemoDir, openDemo]) {
+      assert.throws(() => open(at, { steps }), (err) => err.message === leads(steps), open.name);
+      assert.throws(() => open(at, { background: picture }), (err) => err.message === leads(picture), open.name);
+    }
+    // A colour is no file, and with no file of the project's the link is one
+    // of this user's own.
+    prepareDemoDir(at, { background: "#fff" });
+    prepareDemoDir(at);
+  } finally {
+    process.chdir(was);
+  }
+  const url = "http://127.0.0.1:9/";
+  for (const [given, file] of [[{ steps }, steps], [{ background: picture }, picture]]) {
+    const cli = spawnSync(process.execPath, [CLI, "--params", "-"], { cwd: start, input: JSON.stringify({ command: "demo", url, ...given, out: at }), encoding: "utf8", timeout: 30_000 });
+    assert.deepEqual([cli.status, cli.stderr], [1, `easyscreenshotkit demo: ${leads(file)}\n`]);
+  }
+  // The place the link leads to, named by its own path, is taken.
+  prepareDemoDir(path.join(elsewhere, "demo"), { steps });
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
 
 // The system names no place for such a start folder, and with that a link was
@@ -334,7 +375,7 @@ test("a link another user put on the way to the out folder is not gone through, 
   fs.symlinkSync(path.join(root, "real"), link);
   const at = path.join(link, "shots");
   const another = 54321;
-  assert.throws(() => ownedBy((file) => (file === link ? another : undefined), () => prepareDir(at)), (err) => err.message === `Cannot write to ${at}: ${link}, on its way, is a link another user made: give the folder itself as --out.`);
+  assert.throws(() => ownedBy((file) => (file === link ? another : undefined), () => prepareDir(at)), (err) => err.message === `Cannot write to ${at}: ${link}, on its way, is a link another user made: give the folder by its real path as --out.`);
   // Theirs in a folder of theirs, which the user named, and the system's.
   ownedBy((file) => ([link, shared].includes(file) ? another : undefined), () => prepareDir(at));
   ownedBy((file) => (file === link ? 0 : undefined), () => prepareDir(at));
