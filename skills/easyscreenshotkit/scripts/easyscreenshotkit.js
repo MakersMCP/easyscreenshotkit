@@ -149,10 +149,11 @@ program of the machine. On macOS and Windows the page's own move to one is
 cancelled, but one that a frame of another site makes can still open the
 mail program there. A redirect to one is not followed. A page that goes to
 one before anything of it is drawn is refused, as one that goes to a file
-then is, but on macOS and Windows, where it goes on loading and is taken;
-an address that redirects to one is refused everywhere. A --page, a page
-of the tour and, above one page, the address given are then left out, and
-with one page the address given stops the run.
+then is, but on macOS and Windows, where it goes on loading and is taken
+unless it sends a form there; an address that redirects to one is refused
+everywhere. A --page, a page of the tour and, above one page, the address
+given are then left out, and with one page the address given stops the
+run.
 
 When the address given is another page than the home page, or a #route of
 it, a home page that answers an error or a bot check, or cannot be opened,

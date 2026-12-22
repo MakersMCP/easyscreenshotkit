@@ -164,16 +164,16 @@ A click on a link to an address of another kind, such as mailto:, or to
 a page that redirects to one, or a page that goes to one, leaves the page
 where it is, with a note in steps.json. On Linux the browser hands it to
 no program of the machine. On macOS and Windows the page's own move to one
-is cancelled, but a click that opens a new window at one, or a frame of
-another site, can still open the mail program there. A redirect to one is
-not followed. A visit to an address that redirects to one stops the demo,
-and so does a visit or a click to a page that goes to one before anything
-of it is drawn, as one that goes to a file then does, but on macOS and
-Windows, where that page goes on loading and is shown; a tour leaves such
-a page out and says so. Some versions of Chrome take no more clicks or
-keys in the tab once a page of it has tried to open a tel: or news:
-address, and the demo then stops at the next step that clicks, types,
-presses a key or hovers, and says so.
+is cancelled, but a click that opens a new window, or a frame of another
+site, can still open the mail program there. A redirect to one is not
+followed. A visit to an address that redirects to one stops the demo, and
+so does a visit or a click to a page that goes to one before anything of
+it is drawn, as one that goes to a file then does, but on macOS and
+Windows, where that page goes on loading and is shown unless it sends a
+form there; a tour leaves such a page out and says so. Some versions of
+Chrome take no more clicks or keys in the tab once a page of it has tried
+to open a tel: or news: address, and the demo then stops at the next step
+that clicks, types, presses a key or hovers, and says so.
 
 When the address given is another page than the home page, or a #route of
 it, a tour whose home page answers an error or a bot check, or cannot be
