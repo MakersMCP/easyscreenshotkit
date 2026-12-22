@@ -14,7 +14,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { openShots, prepareDir, PICTURE_NAME_MOST } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { openDemo, prepareDemoDir } = require("../skills/easyscreenshotkit/scripts/lib/demo");
-const { LOCK, stopAll } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
+const { LOCK, stopAll, sweep } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
 const { OUT_MOST } = require("../skills/easyscreenshotkit/scripts/lib/options");
 const { exact } = require("./build-cases");
 
@@ -438,7 +438,7 @@ test("a part folder that something holds goes once it is let go, as a run fails 
 // out folder, and what the run says of that one is so. A run of 0.2.0 moved,
 // wrote over and removed files in it.
 const STEPS = ["writeFileSync", "mkdirSync", "rmdirSync", "unlinkSync", "renameSync", "rmSync"];
-const CALLS = ["existsSync", "lstatSync", "statSync", "readdirSync", "readFileSync", ...STEPS];
+const CALLS = ["existsSync", "lstatSync", "statSync", "readdirSync", "readFileSync", "openSync", ...STEPS];
 const EARLIER = { "01-home-desktop.png": "earlier", "02-pricing-desktop.png": "earlier too", "SCREENSHOTS.md": "earlier", "pwa/screenshots/wide-01.png": "earlier", "pwa/manifest-screenshots.json": "{}", "manifest.json": MANIFEST };
 const NEW = { "01-home-desktop.png": "new", "SCREENSHOTS.md": "new", "pwa/screenshots/wide-01.png": "new", "pwa/manifest-screenshots.json": "{ }", "manifest.json": `${MANIFEST}\n` };
 // A folder of the user's own, with the names a run gives among its files.
@@ -490,7 +490,12 @@ function runWithChange(root, { name, before = () => {}, fails = false, stays = [
   // Node.js 22 takes the calls its removal of a folder makes at its first.
   fs.rmSync(path.join(root, "none"), { recursive: true, force: true });
   const real = Object.fromEntries(CALLS.map((call) => [call, fs[call]]));
-  const [chdir, wait, now] = [process.chdir, Atomics.wait, Date.now];
+  const [chdir, wait, now, start] = [process.chdir, Atomics.wait, Date.now, process.cwd()];
+  // The calls that can meet a change of a name in the out folder: those for a
+  // name in it, and those a run makes from inside a folder of its own. A look at
+  // the way there (holdWay() in links.js) meets none, so a change before one is
+  // the change before the call that follows it.
+  const meets = (call, at) => typeof at === "string" && (path.isAbsolute(at) ? at.startsWith(dir + path.sep) || (at === dir && call === "readdirSync") : process.cwd() !== start);
   // By the path and with no such folder, as on Windows, a run has its looks
   // alone, and the moment between one and the step after it is left out too.
   const looks = byPath && deep;
@@ -520,7 +525,7 @@ function runWithChange(root, { name, before = () => {}, fails = false, stays = [
   };
   for (const call of CALLS) {
     fs[call] = (...args) => {
-      const met = change(call);
+      const met = meets(call, args[0]) && change(call);
       if (call === "renameSync" && !args[0].includes("earlier/manifest") && stays.includes(path.relative(dir, path.resolve(args[1])))) throw Object.assign(new Error("EACCES: permission denied, rename"), { code: "EACCES" });
       try {
         return real[call](...args);
@@ -637,6 +642,229 @@ for (const [what, how] of Object.entries({
     });
   }
 }
+
+// The out folder itself can get another name at any moment as well, with
+// another folder, a link to one or nothing at the name the run was given: here
+// right before each single call of a run for a name in it, and for its own. The
+// other one is of an earlier run too, so every look at what is in it passes. A
+// run is held to the folder it saw first: until 0.2.1 it had looked at its
+// folder for a while before it built its files there, and in between it took
+// the other one for its own, whose files went as the new ones came.
+const OTHERS = { "01-home-desktop.png": "another project's", "07-about-desktop.png": "another project's", "SCREENSHOTS.md": "another project's", "manifest.json": `${MANIFEST}\n\n` };
+test("a run whose out folder another folder, a link or nothing comes in the place of, at any moment, saves nothing there, takes nothing out of it and says so", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const start = process.cwd();
+  const WHY = new RegExp(
+    `^(Could not move this run's files into \\S+shots: )?(Cannot write to \\S+shots: (another folder came in its place while the run worked\\.|it was moved or removed while the run worked\\.|${LINK.replace(/\./g, "\\.")})|the folder they were built in is not there any more|\\S+/\\.easyscreenshotkit-commit: it is not there any more|\\S+shots cannot be written to: the folder the run had just made there)|^Could not save \\S+ in \\S+shots: the folder this run builds its files in is not there any more`,
+  );
+  let count = 0;
+  const once = ({ at = 0, kind = "" } = {}) => {
+    const place = path.join(root, String(count++));
+    const [dir, mine, away] = ["shots", "mine", "away"].map((name) => path.join(place, name));
+    putAll(dir, EARLIER);
+    putAll(mine, OTHERS);
+    const real = Object.fromEntries(CALLS.map((call) => [call, fs[call]]));
+    const [wait, now] = [Atomics.wait, Date.now];
+    let [calls, waited, changed, said] = [0, 0, false, ""];
+    // No wait of a run's takes time here.
+    Atomics.wait = (array, index, value, ms) => ((waited += ms), "timed-out");
+    Date.now = () => now() + waited;
+    for (const call of CALLS) {
+      fs[call] = (...args) => {
+        const meets = typeof args[0] === "string" && (path.isAbsolute(args[0]) ? args[0] === dir || args[0].startsWith(dir + path.sep) : process.cwd() !== start);
+        if (meets && ++calls === at) {
+          changed = true;
+          real.renameSync(dir, away);
+          if (kind === "link") fs.symlinkSync(mine, dir);
+          else if (kind === "folder") real.renameSync(mine, dir);
+        }
+        return real[call](...args);
+      };
+    }
+    try {
+      const run = openShots(dir, { pwa: true });
+      for (const [rel, text] of Object.entries(NEW)) run.write(rel, text);
+      run.commit(Object.keys(NEW));
+    } catch (err) {
+      said = err.message;
+    } finally {
+      Object.assign(fs, real);
+      [Atomics.wait, Date.now] = [wait, now];
+      stopAll();
+    }
+    const [there, theirs] = [changed ? away : dir, changed && kind === "folder" ? dir : mine];
+    const told = `${kind}, call ${at}: ${said}`;
+    // The folder was another one before the run saw it first.
+    const first = changed && !said && fs.existsSync(dir) && filesIn(dir)["01-home-desktop.png"] === "new";
+    if (!first) {
+      assert.deepEqual([filesIn(theirs), parts(theirs)], [OTHERS, []], told);
+      // Its files move from inside its part folder, so with that they go where
+      // the run's own folder is by then.
+      assert.deepEqual(filesIn(there, (name) => name.startsWith(".easyscreenshotkit-")), said ? EARLIER : NEW, told);
+      if (said) assert.match(said, WHY, told);
+    }
+    fs.rmSync(place, { recursive: true, force: true });
+    return { calls, first };
+  };
+  const { calls } = once();
+  assert.ok(calls > 100, `${calls} calls`);
+  for (const kind of ["folder", "link", "gone"]) {
+    for (let at = 1; at <= calls; at++) if (once({ at, kind }).first) assert.ok(at <= 3, `${kind}: another folder was the run's own after ${at - 1} looks at the first`);
+  }
+});
+
+// The folder a run was started in, and that of a file it was given, are what a
+// project is known by (links.js): with one of them moved away and a link or
+// another folder at its name, an --out given from there led behind that name.
+test("a run whose start folder, or the folder of whose steps file, has another name by the time it saves puts nothing where the old name leads", { skip: noModes }, (t) => {
+  const root = fs.realpathSync.native(inRoot(t));
+  const [project, elsewhere] = ["project", "elsewhere"].map((name) => path.join(root, name));
+  const was = process.cwd();
+  const MOVED = "was moved or removed, or another came in its place, while the run worked.";
+  t.after(() => process.chdir(was));
+  let count = 0;
+  // Node.js asks the system for the folder a process is in once, and a kit's
+  // process has it from its start.
+  const enter = () => {
+    fs.mkdirSync(project);
+    process.chdir(project);
+    assert.equal(process.cwd(), project);
+  };
+  const swap = (kind) => {
+    const away = path.join(root, `away-${count++}`);
+    fs.renameSync(project, away);
+    putAll(path.join(elsewhere, "shots"), OTHERS);
+    if (kind === "link") fs.symlinkSync(elsewhere, project);
+    else fs.renameSync(elsewhere, project);
+    return away;
+  };
+  const back = (kind) => {
+    process.chdir(was);
+    const theirs = path.join(kind === "link" ? elsewhere : project, "shots");
+    assert.deepEqual([filesIn(theirs), parts(theirs)], [OTHERS, []], kind);
+    for (const one of [project, elsewhere]) fs.rmSync(one, { recursive: true, force: true });
+  };
+  for (const kind of ["link", "folder"]) {
+    // Before the run looked at its folder first: it is the start folder's name
+    // that leads elsewhere, not the folder itself.
+    enter();
+    swap(kind);
+    for (const open of [prepareDir, openShots, prepareDemoDir, openDemo]) assert.throws(() => open("shots"), (err) => err.message === `Cannot write to shots: the folder easyscreenshotkit runs in ${MOVED}`, `${open.name}, ${kind}`);
+    back(kind);
+
+    enter();
+    const run = openShots("shots");
+    run.write("manifest.json", MANIFEST);
+    const away = swap(kind);
+    assert.throws(() => run.commit(["manifest.json"]), (err) => err.message === `Could not move this run's files into shots: Cannot write to shots: the folder easyscreenshotkit runs in ${MOVED} What the folder held before this run is as it was.`);
+    assert.deepEqual(fs.readdirSync(path.join(away, "shots")), [path.basename(run.part)]);
+    back(kind);
+
+    // Given by whole paths, as a program that runs the kit does: the folder of
+    // the steps file is looked at as the file is read.
+    fs.mkdirSync(project);
+    const steps = path.join(project, "demo.yaml");
+    const out = path.join(project, "shots");
+    fs.writeFileSync(steps, "- visit: /\n");
+    const home = fs.statSync(project, { bigint: true });
+    swap(kind);
+    assert.throws(() => openDemo(out, { steps, home }), (err) => err.message === `Cannot write to ${out}: the folder ${steps} is in ${MOVED}`);
+    back(kind);
+  }
+});
+
+// The folders a run made for its files go with it where it does not end well,
+// by their names, which can be another's by then: an empty one was removed.
+test("a run that fails, or is stopped, removes the folders it made and none that came in their place", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const made = path.join(root, "made");
+  const dir = path.join(made, "deep", "shots");
+  for (const end of [(run) => run.abort(), () => stopAll()]) {
+    const run = openShots(dir);
+    end(run);
+    assert.ok(!fs.existsSync(made));
+    for (const swapped of [made, path.join(made, "deep"), dir]) {
+      const other = openShots(dir);
+      fs.renameSync(swapped, path.join(root, "away"));
+      fs.mkdirSync(dir, { recursive: true });
+      end(other);
+      assert.ok(fs.existsSync(dir), swapped);
+      for (const one of [made, path.join(root, "away")]) fs.rmSync(one, { recursive: true });
+    }
+  }
+});
+
+// What is left to do in the out folder once a run's files are in place: the
+// folders its files left empty, and what a killed run left there.
+test("a run that has saved its files tidies its own out folder alone, and not one that came in its place", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const [dir, mine] = ["shots", "mine"].map((name) => path.join(root, name));
+  putAll(dir, EARLIER);
+  putAll(mine, { "notes.txt": "mine" });
+  fs.mkdirSync(path.join(mine, "pwa", "screenshots"), { recursive: true });
+  deadPart(mine);
+  const run = openShots(dir);
+  run.write("01-home-desktop.png", "new");
+  run.write("manifest.json", MANIFEST);
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    rename(from, to);
+    if (path.basename(to) !== "manifest.json" || to.includes("earlier")) return;
+    rename(dir, path.join(root, "away"));
+    rename(mine, dir);
+  };
+  try {
+    run.commit(["01-home-desktop.png", "manifest.json"]);
+  } finally {
+    fs.renameSync = rename;
+  }
+  sweep(run);
+  assert.deepEqual(filesIn(path.join(root, "away"), (name) => name.startsWith(".easyscreenshotkit-")), { "01-home-desktop.png": "new", "manifest.json": MANIFEST });
+  assert.ok(fs.existsSync(path.join(dir, "pwa", "screenshots")));
+  assert.deepEqual(parts(dir), [".easyscreenshotkit-part-99999999-0123abcd"]);
+});
+
+// A file in the out folder is looked at by its name and then read, and where
+// others may write a named pipe can come to the name in between. Read by the
+// name it waits for a writer for good, in the system, where neither Ctrl-C nor a
+// kill reaches the run, so each run here is a process of its own.
+test("a named pipe that comes to the name of an earlier run's manifest, or of a lock's holder.json, right before it is read holds no run", { skip: noModes, timeout: 120_000 }, (t) => {
+  const root = inRoot(t);
+  const lib = path.join(path.dirname(CLI), "lib");
+  const run = (name, body) => {
+    const dir = path.join(root, name);
+    putAll(dir, EARLIER);
+    const script = `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const { spawnSync } = require("node:child_process");
+      const dir = ${JSON.stringify(dir)};
+      const lock = path.join(dir, ${JSON.stringify(LOCK)});
+      // The file whose name match takes is a named pipe by the time it is opened.
+      const pipeAt = (match) => {
+        const real = { readFileSync: fs.readFileSync, openSync: fs.openSync };
+        for (const call of Object.keys(real)) fs[call] = (file, ...rest) => {
+          if (typeof file === "string" && match(path.basename(file)) && fs.lstatSync(file).isFile()) {
+            fs.rmSync(file);
+            spawnSync("mkfifo", [file]);
+          }
+          return real[call](file, ...rest);
+        };
+      };
+      const { openShots } = require(${JSON.stringify(path.join(lib, "shots.js"))});
+      ${body}`;
+    const child = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" });
+    assert.deepEqual([child.status, child.signal, child.stderr], [0, null, ""], name);
+    return child.stdout;
+  };
+  assert.equal(run("manifest", 'pipeAt((name) => name === "manifest.json"); try { openShots(dir); } catch (err) { console.log(err.message); }'), `${path.join(root, "manifest")} is not empty and holds no earlier easyscreenshotkit run. Pick another folder with --out.\n`);
+  // The lock of a process that is gone: the holder.json a run finds in it, and
+  // the one it takes aside.
+  const stale = `fs.mkdirSync(lock); fs.writeFileSync(path.join(lock, "holder.json"), JSON.stringify({ host: require("node:os").hostname(), pid: 99999999 }));
+      const { staleLock, takeOver } = require(${JSON.stringify(path.join(lib, "outdir.js"))});`;
+  assert.equal(run("found", `${stale} pipeAt((name) => name === "holder.json"); console.log(staleLock(lock));`), "null\n");
+  assert.equal(run("taken", `${stale} const found = staleLock(lock); pipeAt((name) => /^holder-.*json$/.test(name)); console.log(takeOver(lock, found));`), "false\n");
+});
 
 // By the path, what a run reads in its part folder and what it then removes
 // can be of two folders, where another user gives the names in turn.
