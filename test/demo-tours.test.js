@@ -844,7 +844,7 @@ test("a demo is refused a --background the browser cannot draw, or one cut short
 // A picture is opened again by each page that draws the frames, and by the
 // poster's once the video is drawn: 0.2.1 ended well with a poster on another
 // backdrop than the video's where the file was saved over in between.
-test("a demo whose --background picture is saved over or replaced while the demo is made says so and saves nothing, and one saved over once it was drawn, or a steps file edited meanwhile, changes nothing", { skip: missing, timeout: 240_000 }, async () => {
+test("a demo whose --background picture is saved over, replaced or moved away while the demo is made says so and saves nothing, and one saved over once it was drawn, or a steps file edited meanwhile, changes nothing", { skip: missing, timeout: 240_000 }, async () => {
   const { server, origin } = await fixture();
   const root = tempDir();
   const steps = path.join(root, "steps.yaml");
@@ -873,6 +873,12 @@ test("a demo whose --background picture is saved over or replaced while the demo
     assert.equal(over.why, `Cannot read ${picture}: it changed while the run worked. Run it again once nothing writes to it.`);
     // No frame was drawn on it.
     assert.ok(!over.said.includes("Encoding demo.mp4"), over.said.join("\n"));
+    assert.equal(fs.existsSync(out), false);
+
+    // Moved away, which the browser drew as a plain backdrop.
+    const gone = await made("Recording", () => fs.renameSync(picture, path.join(root, "kept.png")));
+    assert.equal(gone.why, `Cannot read ${picture}: it was moved or removed while the run worked.`);
+    assert.ok(!gone.said.includes("Encoding demo.mp4"), gone.said.join("\n"));
     assert.equal(fs.existsSync(out), false);
 
     // Replaced right after the run asked for the last time before the poster's

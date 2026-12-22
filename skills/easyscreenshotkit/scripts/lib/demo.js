@@ -880,6 +880,7 @@ async function makeDemo(rawUrl, options = {}) {
       drawing = false;
       // That was the last time the picture was opened: one saved over while a
       // page read it is told now, and one saved over from here on harms nothing.
+      samePicture(background);
       const other = givenFiles.changedGiven();
       if (other) throw new Error(`Cannot read ${other.file}: ${other.why}.`);
     } finally {

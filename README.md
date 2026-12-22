@@ -144,7 +144,7 @@ The demo needs ffmpeg, the one on your machine (`brew install ffmpeg`, `sudo apt
 
 `--out`, `--lang`, `--hide`, `--reduced-motion`, `--no-clean` and `--json` work as they do for screenshots. A demo's `--theme` takes light or dark, and `--timeout` gives a demo 900 seconds by default. In the parameters each is the member named by its flag without the two dashes, beside `"command": "demo"`, `--no-zoom` as `"no-zoom": true`, which they take or `zoom`, not both.
 
-A `--background` colour is one the browser knows: a name such as `slategray`, or a `#hex`, `rgb()` or `hsl()` value. A word it does not read as a colour, as `charcoal` or `inherit`, a file that is no picture it can draw, and a picture cut short are refused before anything is recorded, and an earlier demo in the folder stays as it was. The picture is read again for the video and for the poster: one that is saved over before the poster is drawn stops the demo, which says so and saves nothing.
+A `--background` colour is one the browser knows: a name such as `slategray`, or a `#hex`, `rgb()` or `hsl()` value. A word it does not read as a colour, as `charcoal` or `inherit`, a file that is no picture it can draw, and a picture cut short are refused before anything is recorded, and an earlier demo in the folder stays as it was. The picture is read again for the video and for the poster: one that is saved over or moved away before the poster is drawn stops the demo, which says so and saves nothing.
 
 How a demo is made:
 

@@ -12,7 +12,7 @@ const os = require("os");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const { openTab, closeTab, navigate, screenshot } = require("./chrome");
-const { ofFile, keepGiven } = require("./given");
+const { ofFile, keepGiven, homeOf } = require("./given");
 const { planCamera, cameraAt, cursorAt, ringsAt, keyAt, ease, clamp } = require("./motion");
 const { toRgb } = require("./png");
 const { routeOf, readable, TOO_LONG, ADDRESS } = require("./pick");
@@ -96,10 +96,13 @@ function backdropOf(value) {
 // given from its first look at it on (see given.js). Until 0.2.1 one that was
 // saved over meanwhile was drawn as each page found it, so the poster, or the
 // frames of one page, showed another picture than the rest of the video did,
-// with exit code 0.
+// with exit code 0. One that was moved away was drawn as the browser draws a
+// picture it does not find, a plain backdrop, and nothing said so.
 function samePicture(value) {
   const file = String(value || "").trim();
-  const why = PICTURE_FILE.test(file) && keepGiven(file);
+  if (!PICTURE_FILE.test(file)) return;
+  const seen = homeOf(file) !== null;
+  const why = keepGiven(file) || (seen && !fs.existsSync(file) ? "it was moved or removed while the run worked" : null);
   if (why) throw new Error(`Cannot read ${file}: ${why}.`);
 }
 
