@@ -1340,6 +1340,29 @@ test("no chain of links has the check read a picture outside the manifest file's
   }
 });
 
+// Each link's text of 4,000 characters is 2,000 more names on the way, all of
+// them walked in one go on the run's only thread: with no end to the path
+// they made, one screenshot by 40 such links took 147 s, past the --timeout,
+// whose timer had no turn.
+test("links whose texts make a way longer than the system takes do not hold the check", { skip: process.platform === "win32" && "Windows lets few users make a link", timeout: 60_000 }, () => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-ways-"));
+  try {
+    const site = path.join(root, "site");
+    fs.mkdirSync(site);
+    for (let shot = 0; shot < 8; shot++) {
+      for (let i = 0; i < 40; i++) fs.symlinkSync(`${shot}-${i + 1}${"/b".repeat(2000)}`, path.join(site, `${shot}-${i}`));
+    }
+    const file = path.join(site, "manifest.json");
+    fs.writeFileSync(file, JSON.stringify({ screenshots: Array.from({ length: 8 }, (_, shot) => ({ src: `${shot}-0`, sizes: "1234x777", type: "image/png" })) }));
+    const run = spawnSync(process.execPath, [CLI, "--pwa-check", file, "--json"], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(run.signal, null);
+    const report = JSON.parse(run.stdout);
+    assert.deepEqual(report.screenshots.map((shot) => shot.error), Array(8).fill("its path, or a name in it, is longer than the system takes"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // A manifest's words in what the check says, which SCREENSHOTS.md writes
 // too: sizes, a form_factor and a type stand in quotes with each backslash,
 // backtick and quote in them escaped, and a src and a reason have their

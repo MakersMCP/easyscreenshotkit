@@ -675,7 +675,9 @@ const MOST_LINKS = 40;
 // The system's own realpath() names no place where nothing is there, nor
 // for a link that leads by a folder whose whole path is longer than the
 // system takes, though the system follows that one; realOf() (pick.js) asks
-// it for the letters the disk keeps alone.
+// it for the letters the disk keeps alone. A way longer than the system takes
+// ends the walk, as nothing is read by it: 40 links of 4,000 characters each
+// held the check for minutes without that.
 function leadsTo(file) {
   const names = (text) => text.split(path.sep === "\\" ? /[\\/]/ : "/").filter((name) => name && name !== ".").reverse();
   const whole = path.resolve(file);
@@ -689,6 +691,7 @@ function leadsTo(file) {
       continue;
     }
     at = path.join(at, name);
+    if (Buffer.byteLength(at) > WHOLE_MOST) throw new Error(TOO_LONG);
     let to;
     try {
       to = fs.readlinkSync(at);
