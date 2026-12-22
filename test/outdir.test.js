@@ -15,6 +15,8 @@ const test = require("node:test");
 const { openShots, prepareDir } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { openDemo, prepareDemoDir } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { LOCK } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
+const { OUT_MOST } = require("../skills/easyscreenshotkit/scripts/lib/options");
+const { exact } = require("./build-cases");
 
 const CLI = path.join(__dirname, "..", "skills", "easyscreenshotkit", "scripts", "easyscreenshotkit.js");
 const MANIFEST = JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.2.1" });
@@ -47,6 +49,20 @@ test("the folder a run builds its files in is this user's alone, and what it sav
   assert.equal(modeOf(demo.part), 0o700);
   demo.abort();
   assert.ok(!fs.existsSync(path.join(root, "demo")));
+});
+
+// A demo takes a folder of 4031 bytes as a whole path, and leaves room there
+// for the page of its frames, the longest path it makes in its part folder
+// (ROOM in options.js): nothing else a run makes there is longer, the mark
+// that tells a part folder too.
+test("a run builds its files in an out folder of the longest path a demo takes", (t) => {
+  const dir = exact(inRoot(t), OUT_MOST.demo, "a");
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const run = openDemo(dir);
+  run.write("frames/compose.html", "the longest path");
+  run.write("steps.json", MANIFEST);
+  run.commit(["steps.json"]);
+  assert.deepEqual(fs.readdirSync(dir), ["steps.json"]);
 });
 
 // A default ACL is how a folder shares what is made in it, whatever each

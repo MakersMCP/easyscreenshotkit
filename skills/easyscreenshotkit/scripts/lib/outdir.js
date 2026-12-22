@@ -119,16 +119,18 @@ function begin(dir, spec) {
 // ACL it hands on to what is made in it. mkdir and not mkdtemp, so that its
 // name holds the process's number.
 //
-// The mark in it, an empty folder of the same name, tells it from a folder
-// of another kind moved to its name (see isPart()). It is this process's
-// own, so its owner is the one this disk gives what this user makes, which
+// The mark in it, an empty folder named by the last eight digits of its own
+// name, tells it from a folder of another kind moved to its name (see
+// isPart()). It has not the whole name: its path stays shorter so than the
+// longest one a run makes there, which the out folder leaves room for (ROOM
+// in options.js). It is this process's own, so its owner is the one this disk gives what this user makes, which
 // is one user for everything on some (a network share, a disk with no
 // owners): a part folder with another owner came in the place of the one
 // just made. A disk that keeps no modes, as NTFS often is on Linux, gives
 // the folder the mode every folder has there, which is all that is asked of
 // it then. A folder and not a file, as it is made and removed with no file
 // descriptor (see removePart()).
-const markOf = (part) => path.join(part, path.basename(part));
+const markOf = (part) => path.join(part, `.part-${path.basename(part).slice(-8)}`);
 function makePart(dir, part) {
   const taken = () => new Error(`${dir} cannot be written to: something else came in the place of the folder the run had just made there to build its files in. Pick another folder with --out.`);
   let made = false;
@@ -194,7 +196,7 @@ function removePart(at, own) {
       // No file descriptor is left to read it with.
     }
     for (const name of names) {
-      if (name === path.basename(at)) continue;
+      if (path.join(at, name) === markOf(at)) continue;
       try {
         fs.rmSync(path.join(at, name), { recursive: true, force: true });
       } catch {
@@ -292,7 +294,13 @@ function rightful(s, home) {
 // on a Mac. A file in the way and a link that leads nowhere are inTheWay()'s
 // to name.
 function throughLink(dir, target) {
-  if (inTheWay(target)) return;
+  try {
+    if (inTheWay(target)) return;
+  } catch {
+    // A path the disk does not take, or that this user may not look into:
+    // nothing is made or saved there, and makeFolder() says why.
+    return;
+  }
   const refuse = (why) => {
     throw new Error(`Cannot write to ${dir}: ${why}: give the folder itself as --out.`);
   };

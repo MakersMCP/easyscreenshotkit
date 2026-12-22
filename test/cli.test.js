@@ -1552,7 +1552,7 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
     const modes = process.platform !== "win32";
     for (const folder of [dead, busy, alive, empty, unmarked, ...(modes ? [open] : [])]) {
       fs.mkdirSync(folder, { mode: 0o700 });
-      const inside = folder === empty ? [] : [path.join(folder, "01-home-desktop.png"), ...(folder === unmarked ? [] : [path.join(folder, path.basename(folder))])];
+      const inside = folder === empty ? [] : [path.join(folder, "01-home-desktop.png"), ...(folder === unmarked ? [] : [path.join(folder, `.part-${folder.slice(-8)}`)])];
       if (inside.length) fs.writeFileSync(inside[0], "left");
       if (inside.length > 1) fs.mkdirSync(inside[1]);
       if (folder === open) fs.chmodSync(open, 0o770);
@@ -1687,6 +1687,9 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
       fs.chmodSync(dir, 0o555);
       try {
         assert.throws(() => openShots(dir), /^Error: .*shots cannot be written to: permission to write there is denied\. Pick another folder with --out\.$/);
+        assert.throws(() => openShots(path.join(dir, "new", "shots")), /^Error: .*shots\/new\/shots cannot be made: permission to write there is denied\. Pick another folder with --out\.$/);
+        // Nor may one below a folder that this user cannot look into.
+        fs.chmodSync(dir, 0o600);
         assert.throws(() => openShots(path.join(dir, "new", "shots")), /^Error: .*shots\/new\/shots cannot be made: permission to write there is denied\. Pick another folder with --out\.$/);
       } finally {
         fs.chmodSync(dir, 0o755);
