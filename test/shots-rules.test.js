@@ -1517,6 +1517,70 @@ test("where the browser's programs cannot be kept from it, a page's move to mail
   }
 });
 
+// A form sent there is told as asked for though the guard cancelled it, and
+// a page still being read as it sends one is read no further, with no load
+// event to come (Chrome 155). So such a page is taken as it stands, as it is
+// where the browser itself is asked to open the address, and one with
+// nothing drawn by then is not opened. A demo takes the form's move for the
+// refusal it is, at once: a click on its button has no page to follow, a
+// page a click opens that sends one as it is read is not waited for, nor is
+// what one that sends it as it is made ready asked for. Waited for, the
+// first held a visit 20 s and its screenshots 40 s more, which then said the
+// page showed a loading screen, and the others a click's step 14 to 40 s.
+test("a page that sends a form to mailto:, where the browser's programs cannot be kept from it, is taken as it stands, and a demo waits for nothing after it", { skip: noBrowser, timeout: 240_000 }, async () => {
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const form = '<form action="mailto:form@example.com" method="post"><button id="send">Send</button></form>';
+  const { server, origin } = await serve((req, res) => {
+    const pages = {
+      "/": page("Acme | Tools", `<h1>Acme</h1>${form}<p><a id="read" href="/read">Read</a> <a id="late" href="/late">Late</a></p>`),
+      "/read": page("Read | Acme", `<h1>Read</h1>${form}<script>document.forms[0].submit();</script><p>More</p>`),
+      "/late": page("Late | Acme", `<h1>Late</h1>${form}<script>addEventListener("load", () => setTimeout(() => document.forms[0].submit(), 300));</script>`),
+      "/blank": '<!doctype html><html><head><title>Blank</title><script>const f = document.createElement("form"); f.action = "mailto:form@example.com"; f.method = "post"; document.documentElement.appendChild(f); f.submit();</script></head><body><h1>Never read</h1></body></html>',
+    };
+    if (!pages[req.url]) return res.writeHead(404).end("not found");
+    res.writeHead(200, html).end(pages[req.url]);
+  });
+  const root = tempDir();
+  const held = HOLDS.moves;
+  HOLDS.moves = true;
+  setTimeLimit(230_000);
+  let chrome = null;
+  try {
+    chrome = await launch({ guard: await guardFor(`${origin}/`) });
+    const stopped = { url: "mailto:form@example.com?body=", why: "not a web address" };
+    const tab = await openTab(chrome, DEVICES.desktop);
+    assert.equal((await navigate(tab, `${origin}/read`)).url, `${origin}/read`);
+    assert.deepEqual(tab.stopped, stopped);
+    await assert.rejects(navigate(tab, `${origin}/blank`), { message: `Could not open ${origin}/blank: it leads to ${stopped.url}, which is ${stopped.why}.` });
+    await closeTab(chrome, tab);
+    const recorder = new Recorder(chrome, { dir: root, base: `${origin}/` });
+    await recorder.open();
+    let waits = [];
+    for (const name of ["follow", "waitForAsked"]) {
+      const own = recorder[name].bind(recorder);
+      recorder[name] = async (...args) => {
+        waits.push(name);
+        return own(...args);
+      };
+    }
+    const click = async (css) => {
+      waits = [];
+      await recorder.run({ action: "visit", url: "/" });
+      const done = await recorder.run({ action: "click", target: { css }, zoom: false });
+      return [String(done.opened || "").replace(origin, ""), waits, recorder.tab.stopped];
+    };
+    assert.deepEqual(await click("#send"), ["", [], null]);
+    assert.deepEqual(await click("#read"), ["/read", ["follow"], stopped]);
+    assert.deepEqual(await click("#late"), ["/late", ["follow"], null]);
+    await recorder.close();
+  } finally {
+    HOLDS.moves = held;
+    if (chrome) await chrome.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // A frame of another site, which the browser runs in a process of its own,
 // that goes to mailto: as it loads starts no program of this machine
 // either. The run's rule would not load a page of another port of this

@@ -23,9 +23,9 @@
 
 const fs = require("fs");
 const path = require("path");
-const { openTab, closeTab, tellHeld, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce } = require("./chrome");
+const { openTab, closeTab, tellHeld, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce, outside } = require("./chrome");
 const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForFonts, resetPictureWait, waitForPictures, hidden } = require("./page");
-const { shownAddress, digestOf } = require("./address");
+const { shownAddress, digestOf, NOT_WEB } = require("./address");
 const { clean } = require("./clean");
 const { readInfo, siteName, lostFiles, cutWords, LOSS, CUT_WORDS } = require("./shots");
 const { routeOf, viewOf, viewKey, quotedWords, LONG_LINK } = require("./pick");
@@ -587,10 +587,21 @@ class Recorder {
     // A navigation the page asks for (a link, a form, a script), which may
     // or may not load a new document: the page itself changing its address
     // (the history API, a #hash) starts "loading" too, on some sites at
-    // every frame of a scroll, so only a new document committing counts.
+    // every frame of a scroll, so only a new document committing counts. A
+    // form's move to an address of another kind that the page's own guard
+    // cancelled is told here all the same (see HOLDS in chrome.js), and by
+    // nothing else until the step is done: it is taken as the refusal it
+    // is, as the page goes nowhere, and is read no further. Waited for as a
+    // move, a click on such a form's button held its step 14 s longer, and a
+    // page that sent one as it was made ready 35 s.
     tab.on("Page.frameRequestedNavigation", (p) => {
       if (p.frameId !== this.frameId || (p.disposition && p.disposition !== "currentTab")) return;
       this.askedAt = Date.now();
+      if (tab.holdsMoves && outside(p.url)) {
+        this.refusedAt = this.askedAt;
+        this.refusal = { url: p.url, why: NOT_WEB, left: true, stays: true };
+        return;
+      }
       if (this.quiet || this.navAt) return;
       this.navAt = Date.now();
       this.navUrl = p.url;

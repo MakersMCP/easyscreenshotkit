@@ -2019,8 +2019,8 @@ const outside = (url) => SCHEMED.test(String(url || "")) && !BROWSERS_OWN.test(S
 // of another site, whose documents this session does not hold, nor one with
 // no origin of its own, as a sandboxed one or one at a data: address, in
 // which the browser fires no navigate event, nor one at about:blank as it is
-// made, nor a window: those reach the browser as before. moves: whether the
-// tabs get it, for the tests, which run on Linux.
+// made, nor a window, whatever it opens at: those reach the browser as
+// before. moves: whether the tabs get it, for the tests, which run on Linux.
 const HOLDS = { moves: process.platform !== "linux" };
 const HOLD_WORLD = "easyscreenshotkit-guard";
 // What a document's guard keeps: the first HELD_MOST different addresses it
@@ -3223,9 +3223,16 @@ async function openOnce(cdp, url, first, onAnswer) {
   // A download the page itself went to as it loaded: one it asked for once
   // the try's page was in the tab, as a refusal with no loader is taken
   // (see ours()), and not one the page before asked for. One a link with a
-  // download attribute starts leaves the page to load on, and is no move.
+  // download attribute starts leaves the page to load on, and is no move. A
+  // form's move to an address of another kind that the page's own guard
+  // cancelled (see HOLDS) is told so too, by no other word, and a page still
+  // being read as it sent the form is read no further: Chrome 155 fired no
+  // load event for it, and the try waited out its 20 s. It ends as it does
+  // where the browser itself is asked to open such an address.
   listen("Page.frameRequestedNavigation", (p) => {
-    if (p.frameId === cdp.targetId && (!p.disposition || p.disposition === "currentTab") && answered !== null && ours({}, false)) asked = true;
+    if (p.frameId !== cdp.targetId || (p.disposition && p.disposition !== "currentTab") || answered === null || !ours({}, false)) return;
+    asked = true;
+    if (cdp.holdsMoves && outside(p.url)) goes({ url: p.url, why: NOT_WEB, stays: true });
   });
   listen("Page.downloadWillBegin", (p) => {
     if (p.frameId === cdp.targetId && asked) goes({ url: p.url, why: NOT_A_PAGE, stays: true });
@@ -3642,4 +3649,4 @@ function removeProfiles(browsers, until = Date.now() + 1_000) {
   }
 }
 
-module.exports = { HOLDS, tellHeld, CLOSED_UNDER, PAGE_SILENT, URL_KEPT, watchProxy, keepUnreached, keptOnce, pipeTo, findChrome, browserProblem, onPath, launch, startWait, folderSize, storedWords, STORED_MOST, STORED_FILES, STORED_EVERY_MS, openTab, closeTab, sendInput, guardBrowser, navigate, screenshot, failedWords, drawnSoFar, currentUrl, evaluateOwn, callOwn, ownWorld, forgetWorld, resolveOwn, markOwnWorld, OWN_WORLD, OWN_VALUE, OWN_CACHED, OWN_MOST, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, lockFolderOf, userAgentFor, proxySaid, busy, CRASHED, TAB_ENDED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE };
+module.exports = { HOLDS, tellHeld, CLOSED_UNDER, PAGE_SILENT, URL_KEPT, watchProxy, keepUnreached, keptOnce, pipeTo, findChrome, browserProblem, onPath, launch, startWait, folderSize, storedWords, STORED_MOST, STORED_FILES, STORED_EVERY_MS, openTab, closeTab, sendInput, guardBrowser, navigate, screenshot, failedWords, drawnSoFar, currentUrl, evaluateOwn, callOwn, ownWorld, forgetWorld, resolveOwn, markOwnWorld, OWN_WORLD, OWN_VALUE, OWN_CACHED, OWN_MOST, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, lockFolderOf, userAgentFor, proxySaid, busy, CRASHED, TAB_ENDED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, outside };
