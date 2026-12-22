@@ -323,13 +323,13 @@ test("--pwa-check reads a manifest file and its screenshots' files as regular fi
     const app = path.join(dir, "app");
     fs.mkdirSync(path.join(app, "folder.png"), { recursive: true });
     fs.writeFileSync(path.join(app, "wide.png"), pngHead(1920, 1080));
-    assert.equal(spawnSync("mkfifo", [path.join(dir, "pipe.png")]).status, 0);
+    assert.equal(spawnSync("mkfifo", [path.join(app, "pipe.png")]).status, 0);
     // A file of 30 MB and one byte, whose bytes the disk does not hold.
     fs.writeFileSync(path.join(app, "large.png"), "");
     fs.truncateSync(path.join(app, "large.png"), 30 * 1024 * 1024 + 1);
     const climb = path.relative(app, "/").split(path.sep).join("/");
     const wide = (src) => ({ src, sizes: "1920x1080", type: "image/png", form_factor: "wide", label: "Home" });
-    fs.writeFileSync(path.join(app, "manifest.json"), JSON.stringify({ name: "Acme", description: "Tools for teams.", screenshots: [wide("wide.png"), wide("../pipe.png"), wide(`${climb}/dev/null`), wide("folder.png"), wide("large.png")] }));
+    fs.writeFileSync(path.join(app, "manifest.json"), JSON.stringify({ name: "Acme", description: "Tools for teams.", screenshots: [wide("wide.png"), wide("pipe.png"), wide(`${climb}/dev/null`), wide("folder.png"), wide("large.png")] }));
     const check = (file) => spawnSync(process.execPath, [CLI, "--pwa-check", file, "--json"], { encoding: "utf8", timeout: 30_000 });
     const run = check(path.join(app, "manifest.json"));
     assert.equal(run.status, 1, `${run.signal || ""} ${run.stderr}`);
@@ -337,10 +337,12 @@ test("--pwa-check reads a manifest file and its screenshots' files as regular fi
     assert.deepEqual(report.screenshots.map((shot) => [shot.n, shot.error]), [
       [1, ""],
       [2, "it is a named pipe, not a file"],
-      [3, "it is a device, not a file"],
+      // Outside the manifest's folder: not looked at (see the test below).
+      [3, ""],
       [4, "it is a folder, not a file"],
       [5, "over 30 MB"],
     ]);
+    assert.deepEqual(report.screenshots.map((shot) => shot.unread || ""), ["", "", "it is outside the manifest file's folder", "", ""]);
     assert.deepEqual(report.desktop, [1]);
     // The manifest file itself. A named pipe given as the manifest is read
     // (see the test below).
@@ -497,7 +499,7 @@ fs.openSync = (file, ...rest) => {
 `;
     const run = spawnSync(process.execPath, ["-e", script, manifest, pipe], { encoding: "utf8", timeout: 30_000 });
     assert.equal(run.status, 0, `${run.signal || ""} ${run.stderr}`);
-    assert.deepEqual(JSON.parse(run.stdout), { first: ["it is a named pipe, not a file", "it is a device, not a file"], before: [], second: "it is a named pipe, not a file", openedPipe: true, third: "Acme", looked: true });
+    assert.deepEqual(JSON.parse(run.stdout), { first: ["it is a named pipe, not a file", ""], before: [], second: "it is a named pipe, not a file", openedPipe: true, third: "Acme", looked: true });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1212,6 +1214,57 @@ test("--pwa-check of a manifest file with long and hostile words: the report and
     assert.ok(report.problems.length > 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A manifest file from someone else, as in a cloned repository, can name any
+// file of the machine: until 0.2.0 the check read a screenshot wherever its
+// src led, by ../ or through a link beside the manifest, and its report said
+// whether a file was there, what kind of picture it is and its size.
+test("a screenshot that a manifest file names outside its own folder is not read, in the same words whether a file is there or not", { timeout: 60_000 }, () => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-outside-"));
+  const links = process.platform !== "win32";
+  try {
+    const dir = path.join(root, "site");
+    fs.mkdirSync(path.join(dir, "shots"), { recursive: true });
+    fs.mkdirSync(path.join(root, "private"));
+    fs.writeFileSync(path.join(root, "private", "there.png"), pngHead(1234, 777));
+    fs.writeFileSync(path.join(dir, "shots", "wide.png"), pngHead(1920, 1080));
+    if (links) {
+      fs.symlinkSync(path.join("..", "private", "there.png"), path.join(dir, "link.png"));
+      fs.symlinkSync(path.join("..", "private", "gone.png"), path.join(dir, "nowhere.png"));
+      fs.symlinkSync(path.join(root, "private"), path.join(dir, "out"));
+      // One that stays in the folder is followed.
+      fs.symlinkSync(path.join("shots", "wide.png"), path.join(dir, "own.png"));
+    }
+    const outside = ["../private/there.png", "../private/gone.png", "%2e%2e/private/there.png", ...(links ? ["link.png", "nowhere.png", "out/there.png", "out/gone.png"] : [])];
+    const check = (srcs, given = path.join(dir, "manifest.json")) => {
+      fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ screenshots: srcs.map((src) => ({ src, sizes: "1920x1080", type: "image/png", form_factor: "wide", label: "Home" })) }));
+      const run = spawnSync(process.execPath, [CLI, "--pwa-check", given, "--json"], { encoding: "utf8", timeout: 30_000 });
+      return { status: run.status, report: JSON.parse(run.stdout), text: spawnSync(process.execPath, [CLI, "--pwa-check", given], { encoding: "utf8", timeout: 30_000 }).stdout };
+    };
+    const HOW = "To have a screenshot outside the manifest file's folder read, check the manifest at its own address, as pwa-check, where the site serves both.";
+    for (const src of outside) {
+      const { status, report, text } = check([src]);
+      assert.equal(status, 1, src);
+      assert.deepEqual(report.problems, ['Phones get the plain install dialog: every screenshot is "wide". Add one with form_factor "narrow".'], src);
+      assert.deepEqual(report.unchecked, [
+        "Desktops: the check did not read screenshot 1, so it cannot say whether they get the richer install dialog.",
+        `Screenshot 1 (${src}): not read, as it is outside the manifest file's folder: the check cannot say whether Chrome shows it.`,
+        HOW,
+      ], src);
+      assert.doesNotMatch(JSON.stringify(report) + text, /1234|777/, src);
+      assert.match(text, /\nNot checked:\n/);
+    }
+    // The manifest's folder reached through a link holds its own files.
+    const given = links ? path.join(root, "alias", "manifest.json") : path.join(dir, "manifest.json");
+    if (links) fs.symlinkSync("site", path.join(root, "alias"));
+    const { report } = check(["shots/wide.png", "/shots/wide.png", "./shots/../shots/wide.png", ...(links ? ["own.png"] : []), "shots/gone.png"], given);
+    assert.deepEqual(report.desktop, links ? [1, 2, 3, 4] : [1, 2, 3]);
+    assert.deepEqual(report.unchecked, []);
+    assert.ok(report.problems.includes(`Screenshot ${links ? 5 : 4} (shots/gone.png): could not be loaded (there is no file ${path.join(path.dirname(given), "shots", "gone.png").replace(/[\\`]/g, "\\$&")}).`), report.problems.join("\n"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

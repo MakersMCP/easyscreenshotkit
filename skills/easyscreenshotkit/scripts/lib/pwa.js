@@ -27,7 +27,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { pngSize } = require("./png");
-const { oneLine, linePart, quotedWords, paramsText, TOO_LONG } = require("./pick");
+const { oneLine, linePart, quotedWords, paramsText, TOO_LONG, WHOLE_MOST } = require("./pick");
 const { pageWords, withoutHidden } = require("./text");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
 const version = require("./version");
@@ -656,9 +656,49 @@ const DATA = /^data:([^,]*?)(;base64)?,(.*)$/is;
 // web address.
 const fromWeb = (src, base) => Boolean(base.url || /^https?:\/\//i.test(src));
 
+// Where a path on this machine leads once each link on it is followed, also
+// where nothing is there: the place of the nearest folder above that is
+// there, with the rest of the names, a link that leads to nothing followed
+// too. At most 40 links, as Linux follows.
+function leadsTo(file) {
+  let at = path.resolve(file);
+  let rest = "";
+  for (let links = 0; links < 40; ) {
+    try {
+      return path.join(fs.realpathSync.native(at), rest);
+    } catch {
+      // Nothing is there, or it may not be looked at.
+    }
+    let to = null;
+    try {
+      to = fs.readlinkSync(at);
+    } catch {
+      // No link.
+    }
+    if (to !== null) {
+      at = path.resolve(leadsTo(path.dirname(at)), to);
+      links++;
+      continue;
+    }
+    if (path.dirname(at) === at) break;
+    rest = path.join(path.basename(at), rest);
+    at = path.dirname(at);
+  }
+  return path.join(at, rest);
+}
+
+// Why the check does not read a screenshot's file that a manifest file
+// names outside its own folder, by ../ or through a link in it: the file can
+// come from anyone, as in a cloned repository or a download, and by such a
+// src it asked which files of this machine are there, and what kind of
+// picture and how large each is, as the report says of every one it reads.
+// Said alike whether a file is there or not.
+const OUTSIDE = "outside the manifest file's folder";
+
 // A screenshot's file, from the web or next to a manifest file. Next to a
 // file, a src that starts with "/" is taken from the manifest's folder: a
-// manifest usually sits at the site's root. A src whose host fits in no
+// manifest usually sits at the site's root. One that leads out of that
+// folder is not read (see OUTSIDE). A src whose host fits in no
 // name DNS can resolve (see address.js hostFits()) is not read, before
 // new URL() reads it. One that is no web address, as a file: address in a
 // manifest from the web, is said to be so with no address: the check's line
@@ -680,12 +720,24 @@ async function loadImage(src, base, guard) {
   } catch {
     // Kept as written.
   }
-  return imageInfo(readRegular(path.join(base.dir, name.replace(/^\/+/, ""))));
+  const file = path.join(base.dir, name.replace(/^\/+/, ""));
+  if (Buffer.byteLength(file) > WHOLE_MOST) throw new Error(TOO_LONG);
+  const folder = leadsTo(base.dir);
+  const at = leadsTo(file);
+  if (at !== folder && !at.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep)) throw Object.assign(new Error(`it is ${OUTSIDE}`), { outside: true });
+  try {
+    return imageInfo(readRegular(at));
+  } catch (err) {
+    // Named as the manifest names it, not by where its links lead.
+    if (err.path) err.path = file;
+    throw err;
+  }
 }
 
 // Whether a screenshot the check's rule refused is one it did not read, or
-// one that could not be loaded. Not read: one Chrome could load by rules of
-// its own, where the check cannot say whether it shows it, on another port,
+// one that could not be loaded. Not read: one outside the folder of the
+// manifest file that names it (see OUTSIDE), and one Chrome could load by
+// rules of its own, where the check cannot say whether it shows it, on another port,
 // at an address MAKERSMCP_REFUSE_ADDRESSES names, on this machine or its
 // network named by a manifest file, or at another address of this machine
 // named by a manifest of a site given there, one on a host whose name
@@ -697,6 +749,7 @@ async function loadImage(src, base, guard) {
 // development, or that leads to an address that is no web address. Each
 // was listed as not read, with nothing to fix.
 async function unreadAs(err, guard, target) {
+  if (err && err.outside) return true;
   if (!err || !err.refused) return false;
   if (err.why === NOT_WEB) return false;
   if (err.why === NOT_PUBLIC) return Boolean(target.file);
@@ -754,6 +807,7 @@ async function checkManifest(target, { guard: given = null, timeLimit = 300_000 
         // No address to name.
       }
     }
+    if (report.screenshots.some((shot) => shot.unread === `it is ${OUTSIDE}`)) report.unchecked.push("To have a screenshot outside the manifest file's folder read, check the manifest at its own address, as pwa-check, where the site serves both.");
     if (elsewhere.size) report.unchecked.push(`To have a screenshot on ${[...elsewhere].join(" or ")} read, check the manifest at its own address on that host and port, as pwa-check: the host and port of the address it is given are the check's own.`);
   }
   // The verdict first, as --json prints it: the manifest's address and the
