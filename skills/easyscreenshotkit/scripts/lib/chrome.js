@@ -843,6 +843,9 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     return { stateless: `easyscreenshotkit could not write the browser's Local State, which turns its own DNS over HTTPS off, in the temp folder, ${os.tmpdir()}${why}`, profile };
   }
   const { temp, aside } = tempFor(profile, own);
+  // The profile, where the browser finds one of its folders by the one it runs
+  // in, "" where it is told each by its whole path.
+  const seat = process.platform === "linux" && (temp === "." || downloadsLine(profile) === BY_ITS_FOLDER) ? profile : "";
   const itsOwn = temp === profile || temp === "." || Boolean(aside);
   const locksBefore = lockFolders();
   // In the temp folder, the folders the browser may leave there (see
@@ -859,7 +862,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
       [
         "--headless=new",
         "--remote-debugging-pipe",
-        `--user-data-dir=${profileTold(profile)}`,
+        `--user-data-dir=${profile}`,
         "--window-size=1600,900",
         "--hide-scrollbars",
         "--mute-audio",
@@ -1210,7 +1213,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     // preloading is on, or cannot say, that runs without the run's switches
     // or with its own after them, or that sends its requests past the
     // proxy, is not used.
-    ({ preloading, unproxied, late } = await startChecks(browser, left, profile, proxy, child.pid));
+    ({ preloading, unproxied, late } = await startChecks(browser, left, profile, proxy, child.pid, seat));
     if (preloading || unproxied || late) throw new Error(preloading || unproxied || "late");
     // Read now: a browser that is quitting removes the link to it before
     // the folder, and a stop can land in between. In a profile that is the
@@ -1293,8 +1296,9 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
 // when it did not finish the proxy's probes in their time (see
 // proxySaid()), else null. left: the time the start has left; a call with
 // no answer in it fails as start()'s others do. profile: the one the run
-// made for it; proxy: the run's proxy; pid: the process the run started.
-async function startChecks(browser, left, profile, proxy, pid) {
+// made for it; proxy: the run's proxy; pid: the process the run started;
+// seat: the folder the browser has to run in, "" for any (see start()).
+async function startChecks(browser, left, profile, proxy, pid, seat) {
   const { targetInfos = [] } = await browser.send("Target.getTargets", {}, left(), { fixed: true });
   const first = targetInfos.find((info) => info.type === "page");
   const made = !first;
@@ -1305,7 +1309,7 @@ async function startChecks(browser, left, profile, proxy, pid) {
     ({ sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true }, left(), { fixed: true }));
     tab = browser.session(sessionId);
     const preloading = await preloadingSaid(tab, left, profile);
-    const switches = preloading ? "" : await switchesSaid(browser, left, pid, proxy);
+    const switches = preloading ? "" : await switchesSaid(browser, left, pid, proxy, seat);
     const said = preloading || switches ? { why: switches } : await proxySaid(tab, left, proxy);
     return { preloading, unproxied: said.why || "", late: said.late || null };
   } finally {
@@ -1496,9 +1500,13 @@ async function proxySaid(tab, left, proxy) {
 // through the run's proxy as a page's goes, or for the one host the bypass
 // list names, where it ends inside the browser.
 // A value of a program's own that reads there as the run's followed by
-// more words is not told apart from the run's (see the README). "" when the
-// switches hold, and on other systems, where nothing is read, else why the
-// browser is not used, said after its name.
+// more words is not told apart from the run's (see the README).
+// And whether the browser runs in its profile, where it finds one of its
+// folders by the one it runs in (seat, see start()): a program can go to
+// another folder before it starts the browser, and its lock, or the first
+// bytes of a download, would come into that one. "" when all of it holds, and
+// on other systems, where nothing is read, else why the browser is not used,
+// said after its name.
 const LINE_GIVEN = 4_096;
 const OWN_FEATURES = ["MediaRouter", "WebRtcHideLocalIpsWithMdns"];
 const OWN_RULES = "MAP * ^NOTFOUND, EXCLUDE 127.0.0.1";
@@ -1515,7 +1523,7 @@ const BYPASS = `<-loopback>;${UPDATER_HOST}`;
 const OVERRIDES = ["no-proxy-server", "proxy-pac-url", "proxy-auto-detect"];
 const UNSWITCHED = "as a program that starts it with switches of its own after the run's, or without the run's, can make it, so it was not used";
 
-async function switchesSaid(browser, left, pid, proxy) {
+async function switchesSaid(browser, left, pid, proxy, seat) {
   if (process.platform !== "linux") return "";
   const cannot = (why) => `cannot say which switches it runs with (${why}), so it was not used: with switches of its own after the run's it could reach an address the run does not open, past the proxy the run starts for it. Point CHROME_PATH at the browser's own program.`;
   let processInfo = [];
@@ -1528,6 +1536,7 @@ async function switchesSaid(browser, left, pid, proxy) {
   const own = (Array.isArray(processInfo) ? processInfo : []).find((one) => one && one.type === "browser");
   if (!own || !Number.isInteger(own.id) || own.id < 1) return cannot("it names no process of its own");
   if (!startedBy(own.id, pid)) return cannot(`its process, ${own.id}, is not one the run started`);
+  if (seat && !sameFolder(`/proc/${own.id}/cwd`, seat)) return `runs in another folder than the one the run started it in, as a program that starts it can make it, so it was not used: with a temp folder as this one, ${os.tmpdir()}, it finds folders of its own by the one it runs in, and what it keeps there, the first bytes of a download too, would go elsewhere. Point CHROME_PATH at the browser's own program, or TMPDIR at a folder with a shorter path and no line break in it.`;
   let line = "";
   try {
     line = fs.readFileSync(`/proc/${own.id}/cmdline`, "latin1");
@@ -1571,6 +1580,16 @@ async function switchesSaid(browser, left, pid, proxy) {
     if (last(name) !== value) return `runs without the run's --${name} last, ${UNSWITCHED}: a page could have it reach an address the run does not open, past the proxy the run starts for it. Point CHROME_PATH at the browser's own program.`;
   }
   return "";
+}
+
+// Whether two paths lead to one folder, by its numbers on its disk.
+function sameFolder(a, b) {
+  try {
+    const [x, y] = [a, b].map((at) => fs.statSync(at, { bigint: true }));
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false;
+  }
 }
 
 // Whether the process pid is root, or one under it, by the parent each
@@ -1662,28 +1681,16 @@ function tempWhole() {
   return Object.fromEntries(names.filter((name) => process.env[name] && !path.isAbsolute(process.env[name])).map((name) => [name, path.resolve(from, process.env[name])]));
 }
 
-// The profile as the browser is told it: its whole path, or, on Linux, where
-// that is longer than TOLD_MOST, its name from the folder the browser starts
-// in, which is the profile itself. Linux gives a page, 4096 bytes, of a
-// command line that its program wrote over, as Chrome does with its own, and
-// the run reads its switches back from there (see switchesSaid()): with a
-// temp folder of more than 3042 bytes the profile's path had pushed the last
-// of them out, and 0.2.0 stopped as if a program had started the browser
-// without them. The name stays in it, by which the browser's processes are
-// found once it has ended (see endAll()).
-const TOLD_MOST = 2_000;
-const profileTold = (profile) => (process.platform === "linux" && Buffer.byteLength(profile) > TOLD_MOST ? path.join("..", path.basename(profile)) : profile);
-
 // The temp folder a browser on Linux is handed, where it makes its lock's
 // socket, whose path has room for 107 bytes (see roomIn): its profile where
 // the socket has room there, so that all it leaves there goes with the
 // profile, else the run's temp folder, as a whole path, where it has room
 // there, and else ".", the folder the browser starts in, which is its profile
-// again and leaves room however long the path is. A temp folder of a longer
-// path stopped a run until 0.2.0 but where TMPDIR named it from the folder
-// the run started in, where the browser started too. own: false for a
-// browser whose lock did not fit after all, which takes ".". null elsewhere,
-// where the system names the folder.
+// again and leaves room however long the path is (see switchesSaid()). A temp
+// folder of a longer path stopped a run until 0.2.0 but where TMPDIR named it
+// from the folder the run started in, where the browser started too. own:
+// false for a browser whose lock did not fit after all, which takes ".". null
+// elsewhere, where the system names the folder.
 //
 // The browser makes the folder of that socket with mode 0700, looks at the
 // mode it has, and ends where it is another, as on a disk that gives every
@@ -1843,6 +1850,20 @@ function configIn(profile) {
   return process.platform === "linux" ? { CHROME_CONFIG_HOME: profile } : {};
 }
 
+// The line of user-dirs.dirs that names the profile's Downloads folder (see
+// downloadsIn()), in quotes, with a backslash before a quote, a backslash, a $
+// or a backquote, as the file is read. The browser reads it by lines, 511
+// bytes at most at a time: where a line feed in the profile's path, or its
+// length, would cut the line, it names the folder by way of the one the
+// browser runs in, which is its profile (see switchesSaid()). Until 0.2.0 it
+// was cut, so that with such a temp folder the first bytes of a download went
+// to the folder that the part before the cut names, outside the profile.
+const BY_ITS_FOLDER = 'XDG_DOWNLOAD_DIR="/proc/self/cwd/Downloads"';
+function downloadsLine(profile) {
+  const line = `XDG_DOWNLOAD_DIR="${path.join(profile, "Downloads").replace(/["\\$`]/g, "\\$&")}"`;
+  return line.includes("\n") || Buffer.byteLength(line) > 511 ? BY_ITS_FOLDER : line;
+}
+
 // On Linux the browser writes what a download it refuses sends to a
 // hidden file in the user's Downloads folder (.com.google.Chrome. and six
 // characters) and removes it a moment later: a browser killed in that
@@ -1851,12 +1872,7 @@ function configIn(profile) {
 // user-dirs.dirs of the config folder (XDG_CONFIG_HOME, ~/.config by
 // default), so the browser gets a config folder in its profile whose
 // user-dirs.dirs names the profile's Downloads folder, which goes with the
-// profile, by way of the folder the browser starts in, which is its profile
-// (see start()). The line is the same for every profile: the browser reads
-// the file by lines, 511 bytes at most at a time, and until 0.2.0 it held
-// the profile's own path, which a line feed in it, or its length, cut
-// there, so that with such a temp folder the first bytes of a download went
-// to the folder that the part before the cut names, outside the profile.
+// profile (see downloadsLine()).
 // That config folder links to every other entry of the user's own config
 // folder, so the browser reads the user's fonts and other settings as
 // before; the links go with the profile and what they lead to stays. On
@@ -1885,7 +1901,7 @@ function downloadsIn(profile) {
       // Left out.
     }
   }
-  fs.writeFileSync(path.join(config, "user-dirs.dirs"), 'XDG_DOWNLOAD_DIR="/proc/self/cwd/Downloads"\n');
+  fs.writeFileSync(path.join(config, "user-dirs.dirs"), `${downloadsLine(profile)}\n`);
   return { XDG_CONFIG_HOME: config };
 }
 

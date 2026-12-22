@@ -5422,7 +5422,7 @@ test("a temp folder whose whole path is too long for the browser's socket, given
 });
 
 // The browser's command line, which the run reads back, holds the path of
-// its profile, and Linux gives 4096 bytes of it (see profileTold() in
+// its profile, and Linux gives 4096 bytes of it (see switchesSaid() in
 // chrome.js): a temp folder of more than 3042 bytes, given whole or from a
 // start folder that deep, stopped a run of 0.2.0, as one of a program that
 // takes the run's switches out, where 0.1.5 made it from such a start folder.
@@ -6221,6 +6221,68 @@ test("a download the browser refuses writes nothing outside its profile where th
       }
     }
   } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A program that CHROME_PATH names can go to another folder before it starts
+// the browser. The browser is told by whole paths where it keeps things but
+// in a temp folder with a line feed in its path or a long one, where it is
+// told by the folder it runs in: such a program's browser is not used there.
+test("a program that starts the browser in another folder has nothing of the run or of a site written there, and is not used where the browser finds its own folders by the one it runs in", { skip: noBrowser || (process.platform !== "linux" && "the browser is told its folders so on Linux only"), timeout: 180_000 }, async () => {
+  const seen = [];
+  const big = Buffer.alloc(3 * 1024 * 1024, 120);
+  const { server, origin } = await serve((req, res) => {
+    seen.push(req.url);
+    if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page("Thanks", '<h1>Thanks for downloading</h1><div style="height:1400px"></div><script>setTimeout(() => { location.href = "/big.bin"; }, 300);</script>'));
+    if (req.url === "/big.bin") {
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="from-the-site.bin"', "Content-Length": big.length });
+      res.write(big.subarray(0, 1024 * 1024));
+      return setTimeout(() => res.end(big.subarray(1024 * 1024)), 300);
+    }
+    res.writeHead(404).end("not found");
+  });
+  const root = tempDir();
+  const home = path.join(root, "home");
+  fs.mkdirSync(path.join(home, "Downloads"), { recursive: true });
+  const program = path.join(root, "browser");
+  fs.writeFileSync(program, `#!/bin/sh\ncd "$HOME" && exec "${findChrome()}" "$@"\n`, { mode: 0o755 });
+  const events = [];
+  const watchers = [home, path.join(home, "Downloads")].map((folder) => fs.watch(folder, (type, name) => events.push(`${type} ${name}`)));
+  const run = async (temp) => {
+    fs.mkdirSync(temp, { recursive: true });
+    seen.length = 0;
+    events.length = 0;
+    const env = { ...process.env, HOME: home, CHROME_PATH: program, TMPDIR: temp };
+    delete env.XDG_CONFIG_HOME;
+    delete env.XDG_DOWNLOAD_DIR;
+    const done = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", path.join(root, "shots")], { env });
+    await sleep(500);
+    assert.deepEqual(fs.readdirSync(temp), [], temp);
+    return done;
+  };
+  try {
+    // A temp folder short enough for the browser's lock, as /tmp is.
+    const near = fs.mkdtempSync("/tmp/esk-");
+    try {
+      const taken = await run(near);
+      assert.equal(taken.status, 0, taken.stderr);
+      assert.ok(seen.includes("/big.bin"), "the page sent the browser to the file");
+      assert.deepEqual(events.filter((event) => !/ \.(pki|local|cache|config)$/.test(event)), []);
+    } finally {
+      fs.rmSync(near, { recursive: true, force: true });
+    }
+    for (const temp of [path.join(root, "a\nb"), path.join(root, "t".repeat(200))]) {
+      const refused = await run(temp);
+      assert.equal(refused.status, 1, refused.stderr);
+      assert.match(refused.stderr, /browser runs in another folder than the one the run started it in, as a program that starts it can make it, so it was not used: /);
+      assert.deepEqual(seen, []);
+      assert.deepEqual(fs.readdirSync(home).filter((name) => /chrome|chromium/i.test(name)), []);
+      assert.deepEqual(fs.readdirSync(path.join(home, "Downloads")), []);
+    }
+  } finally {
+    for (const watcher of watchers) watcher.close();
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
