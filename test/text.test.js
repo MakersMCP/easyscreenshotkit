@@ -100,7 +100,7 @@ test("an address read back to its letters keeps the escapes of the characters no
 // from any address, which the file showed where it is viewed.
 test("SCREENSHOTS.md escapes what starts a picture, a link, emphasis, HTML or a character reference in a site's words, and keeps an address to be copied", () => {
   const title = "![p](http://pic.invalid/p.png) <img src=http://pic.invalid/i.png> *a* _b_ ~~c~~ &lt;d &#60; a_b";
-  const said = "!\\[p\\](http://pic.invalid/p.png) \\<img src=http://pic.invalid/i.png\\> \\*a\\* \\_b\\_ \\~\\~c\\~\\~ \\&lt;d &\\#60; a_b";
+  const said = "!\\[p\\](http://pic.invalid/p.png) &lt;img src=http://pic.invalid/i.png> \\*a\\* \\_b\\_ \\~\\~c\\~\\~ \\&lt;d \\&#60; a_b";
   const site = checkScreenshots([{ src: "/home_wide.png", sizes: "1920x1080", type: `image/png ${title}`, form_factor: "wide", label: "Home" }], [{ format: "png", width: 1920, height: 1080 }]);
   const manifest = {
     url: "https://acme.com/about_us?utm_source=a&copy=1",
@@ -143,7 +143,7 @@ test("SCREENSHOTS.md escapes what starts a picture, a link, emphasis, HTML or a 
     `| pwa/screenshots/wide-01.png | 1920x1080 | wide | 01 home | "Label \\| ${said}" |`,
     `- Screenshot 1 (/home_wide.png): type says "image/png ${said}" and the file is PNG.`,
     `- <https://acme.com/x*y>: a reason ${said}`,
-    `- <https://acme.com/#/plants> (other, menu link "${said}")`,
+    `- https://acme.com/#/plants (other, menu link "${said}")`,
     `- a note \\&copy; ${said}`,
   ]) {
     assert.ok(lines.includes(line), `${line}\n\n${text}`);
@@ -151,4 +151,19 @@ test("SCREENSHOTS.md escapes what starts a picture, a link, emphasis, HTML or a 
   // The same words where they go to the terminal and into the JSON keep
   // their own characters.
   assert.ok(site.tips.some((tip) => tip.includes(`type says "image/png ${title}"`)), site.tips.join("\n"));
+});
+
+// GitHub's Markdown makes a link of an address in words by itself and takes
+// what follows it without a space into it, a backslash too, so a < escaped by
+// one there started HTML. And what starts nothing where it stands is no
+// different from the site's own words, as the | most titles hold.
+test("no words of a site bring a < of their own into SCREENSHOTS.md, an address before it or not, and a #, a > or a | within a line stays as it is", () => {
+  const { mdText, mdLine, mdQuoted, quotedWords } = pick;
+  assert.equal(mdQuoted("https://acme.com/<img src=http://pic.invalid/i.png>"), '"https://acme.com/&lt;img src=http://pic.invalid/i.png>"');
+  assert.equal(mdText("www.acme.com<b>x</b>"), "www.acme.com&lt;b>x&lt;/b>");
+  assert.equal(mdLine(`menu link ${quotedWords("https://acme.com/a*b<b>")}`), 'menu link "<https://acme.com/a*b>&lt;b>"');
+  assert.equal(mdQuoted("Acme | Tools for C# > #1 of teams"), '"Acme | Tools for C# > #1 of teams"');
+  assert.equal(mdText("Acme | https://acme.com/app/#/plants > more"), "Acme | https://acme.com/app/#/plants > more");
+  // At a line's start they are a heading and a quote.
+  assert.deepEqual(["# Acme", " ## Acme", "> Acme"].map(mdText), ["\\# Acme", " \\## Acme", "\\> Acme"]);
 });

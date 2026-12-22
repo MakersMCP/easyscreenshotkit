@@ -1704,7 +1704,7 @@ function pwaMarkdown(pwa, pages) {
       "",
       "| File | Size | Form factor | Page | Label |",
       "| --- | --- | --- | --- | --- |",
-      ...pwa.screenshots.map((shot) => `| ${shot.file} | ${shot.sizes} | ${shot.form_factor} | ${name(shot.page)} | ${mdQuoted(shot.label)} |`),
+      ...pwa.screenshots.map((shot) => `| ${shot.file} | ${shot.sizes} | ${shot.form_factor} | ${name(shot.page)} | ${mdQuoted(shot.label).replace(/\|/g, "\\|")} |`),
       "",
     );
   }

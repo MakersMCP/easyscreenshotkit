@@ -530,20 +530,26 @@ function linePart(text) {
 
 // A line, or a part of one, on its way into SCREENSHOTS.md, whose
 // backslashes and backticks are escaped (see linePart() and quotedWords()):
-// the other characters that start something of Markdown's in it escaped too,
-// a link or a picture, emphasis, HTML, a heading, a table's cell, a line
-// through the words and a named character, the set easyfontkit's
-// escapeMarkdown() escapes (its lib/text.js). Until 0.2.0 they were not, so
-// a page's title could show a picture of its own, from any address, or a
-// link where the file is viewed. An underscore between two letters or digits
-// starts nothing and stays, as in a file's name. So does a web address, to
-// be copied as it is: in angle brackets, as the browser writes it, where it
-// holds one of those characters, and as text where it holds a backslash or a
-// backtick. An address ends at a space, < or >, and the end of a sentence or
-// a closing bracket that it opened none for is not part of it, as in
-// GitHub's Markdown. What shows nothing goes first (HIDDEN), as shown()
-// takes it out, so that it parts no & from the name after it.
-const MARKDOWN = /[*[\]<>|#~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|&(?=[a-z][a-z0-9]*;)/giu;
+// the other characters that start something of Markdown's there escaped too,
+// a link or a picture, emphasis, HTML, a line through the words, a named or a
+// numbered character, and a heading or a quote at its start. Until 0.2.0 they
+// were not, so a page's title could show a picture of its own, from any
+// address, or a link where the file is viewed. It is easyfontkit's
+// escapeMarkdown() (its lib/text.js) but for where a character stands: a #, a
+// > or a | within a line starts nothing, and most titles hold a |, so each
+// stays as it is, and a table's cell has its | escaped where it is written.
+// An underscore between two letters or digits starts nothing either and stays,
+// as in a file's name. So does a web address, to be copied as it is: in angle
+// brackets, as the browser writes it, where it holds one of those characters,
+// and as text where it holds a backslash or a backtick. An address ends at a
+// space, < or >, and the end of a sentence or a closing bracket that it opened
+// none for is not part of it, as in GitHub's Markdown. What shows nothing goes
+// first (HIDDEN), as shown() takes it out, so that it parts no & from the name
+// after it. A < is written as &lt; and never after a backslash: right after an
+// address GitHub takes the backslash for a part of the address, and the < then
+// starts HTML. So the only < in the file are those around an address.
+const MARKDOWN = /[*[\]<~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|&(?=#?[a-z0-9]+;)/giu;
+const escaped = (part) => part.replace(MARKDOWN, (char) => (char === "<" ? "&lt;" : `\\${char}`));
 const ADDRESS_IN = /\bhttps?:\/\/[^\s<>]+/g;
 function addressLength(address) {
   let end = address.length;
@@ -565,7 +571,6 @@ function addressLength(address) {
 }
 function mdLine(text) {
   const line = String(text).replace(HIDDEN, "");
-  const escaped = (part) => part.replace(MARKDOWN, "\\$&");
   let out = "";
   let at = 0;
   for (const found of line.matchAll(ADDRESS_IN)) {
@@ -575,7 +580,8 @@ function mdLine(text) {
     out += escaped(line.slice(at, found.index)) + (/[\\`]/.test(address) ? escaped(address) : escaped(address) === address ? address : `<${address}>`);
     at = end;
   }
-  return out + escaped(line.slice(at));
+  // A heading or a quote starts a line alone.
+  return (out + escaped(line.slice(at))).replace(/^(\s*)([#>])/, "$1\\$2");
 }
 
 // What a site or an input gave, in a line of SCREENSHOTS.md alone.
@@ -611,7 +617,7 @@ function quotedWords(text) {
 
 // The same in a line of SCREENSHOTS.md alone, with every character of
 // Markdown's in them escaped (see mdLine()), an address they hold among them.
-const mdQuoted = (text) => quotedWords(String(text).replace(HIDDEN, "")).replace(MARKDOWN, "\\$&");
+const mdQuoted = (text) => escaped(quotedWords(String(text).replace(HIDDEN, "")));
 
 // The folder the run was started in, from which the paths it is given are
 // read: build() judges whole paths alone, and the run judges every path it
