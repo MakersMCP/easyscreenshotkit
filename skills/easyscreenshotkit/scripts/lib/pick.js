@@ -16,7 +16,7 @@ const path = require("path");
 const zlib = require("zlib");
 const { guardFor, getChecked, hostOf, hostFits, sharedAddresses, unescaped, noEnd, shownAddress } = require("./address");
 const { TURN, pacer, timeLeft } = require("./time");
-const { UNSEEN } = require("./text");
+const { UNSEEN } = require("./unseen");
 
 const fold = (text) =>
   String(text || "")
@@ -456,7 +456,7 @@ function viewOf(raw) {
 const HIDDEN = /[\u200b\u2060\ufeff\ud800-\udfff\u{e0000}-\u{e007f}]/gu;
 
 // Those, and every other character that shows nothing where it stands (UNSEEN
-// in text.js), as a soft hyphen, a Hangul filler or a variation selector after
+// in unseen.js), as a soft hyphen, a Hangul filler or a variation selector after
 // a letter, but those that set the direction of text (ACTING): what no line
 // the kit prints and no line of SCREENSHOTS.md has in it. Until 0.2.0 these
 // had the others in them wherever a value came in as it is, as a manifest's
@@ -481,7 +481,7 @@ const MARKS = /^[\u061c\u200e\u200f]$/;
 // stands for /, ?, # or the like stays as it is, and so does one for a
 // character that would act on the terminal it is printed on (%1B, %0A) or
 // that shows nothing (%E2%80%8B, %F3%A0%81%81), a variation selector after
-// a character it is not made for among them (see UNSEEN in text.js): the
+// a character it is not made for among them (see UNSEEN in unseen.js): the
 // address as it is written, never with letters in it that no one sees.
 function readable(text) {
   let out = String(text);

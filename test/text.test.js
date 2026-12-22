@@ -2,14 +2,16 @@
 
 // What a site wrote, as the kit takes it in and writes it: the characters no
 // screen shows go where a page's title, its headings and the words of its
-// links come in (lib/text.js), and what starts something of Markdown's own
-// is escaped where they go into SCREENSHOTS.md (lib/pick.js mdLine()).
+// links come in (lib/text.js, by the rule of lib/unseen.js), and what starts
+// something of Markdown's own is escaped where they go into SCREENSHOTS.md
+// (lib/pick.js mdLine()).
 
 const assert = require("node:assert/strict");
 const os = require("node:os");
 const test = require("node:test");
 const vm = require("node:vm");
-const { withoutHidden, pageWords } = require("../skills/easyscreenshotkit/scripts/lib/text");
+const { pageWords } = require("../skills/easyscreenshotkit/scripts/lib/text");
+const { withoutHidden, IN_PAGE } = require("../skills/easyscreenshotkit/scripts/lib/unseen");
 const pick = require("../skills/easyscreenshotkit/scripts/lib/pick");
 const { readInfo, readLinks, readHeadings, readSections, writeMarkdown } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { checkScreenshots } = require("../skills/easyscreenshotkit/scripts/lib/pwa");
@@ -57,6 +59,8 @@ test("a page's words lose the characters no screen shows and keep those a script
     ["\u1820\u180e. \u1021\ufe01", "\u1820. \u1021"],
     // One that shows nothing between a letter and its joiner goes alone.
     ["\u0647\u200b\u200d.", "\u0647\u200d."],
+    // Between two joiners it leaves one of them.
+    ["\u0645\u06cc\u200c\u200b\u200d\u062e", "\u0645\u06cc\u200c\u062e"],
     // Tags that spell no flag, and one more after a flag that is whole.
     ["\u{1f3f4}\u{e0067}\u{e0062}\u{e0078}\u{e007f}", "\u{1f3f4}"],
     [`\u{1f3f4}${TAG("gbeng")}\u{e007f}\u{e0061}`, `\u{1f3f4}${TAG("gbeng")}\u{e007f}`],
@@ -91,14 +95,18 @@ test("a page's words lose the characters no screen shows and keep those a script
     // Where a mark of Chinese and Japanese stands in its square, and the
     // dotted form of a letter of Myanmar.
     "\u3001\ufe00\u3002\ufe01\uff01\ufe00 \u1000\ufe00",
+    // Joined letters of Rohingya and Yezidi, and two points of Hebrew that a
+    // grapheme joiner keeps in their order, all of which 0.2.1 took out.
+    "\u{10d00}\u200c\u{10d01} \u{10e80}\u200d\u{10e81}",
+    "\u05d9\u05b0\u05e8\u05d5\u05bc\u05e9\u05c1\u05b8\u05dc\u05b7\u034f\u05b4\u05dd",
   ];
   for (const text of kept) assert.equal(withoutHidden(text), text, JSON.stringify(text));
   // In the page, where a step's words are looked for, it is the same.
-  const { IN_PAGE } = require("../skills/easyscreenshotkit/scripts/lib/text");
   const seen = vm.runInNewContext(IN_PAGE);
   for (const text of [...gone.flat(), ...kept]) assert.equal(seen(text), withoutHidden(text), JSON.stringify(text));
   assert.equal(pageWords(` \u200b Acme ${spelled("x")} `), "Acme");
   assert.equal(pageWords("\u200b\u2060"), "");
+  for (const text of [...gone.flat(), ...kept]) assert.equal(pageWords(text), withoutHidden(text).trim(), JSON.stringify(text));
 });
 
 // What the kit takes in as it is, a manifest's sizes, a label in a steps file
@@ -129,7 +137,7 @@ test("no way out of the kit has a character no screen shows in it: the terminal 
   for (const filter of [printable, printed, shown, mdText]) assert.equal(filter("\u043f\u200c\u0440\u200d\u0438 \u00e9\u200da \u3164\u200d. \u17b4\u200c."), "\u043f\u0440\u0438 \u00e9a . .", filter.name);
   // What a script or an emoji needs stays, and so do the marks of
   // right-to-left words.
-  for (const needed of ["❤\ufe0f 1\ufe0f\u20e3", "👩\u200d💻", "می\u200cخواهم", "क्\u200dष", "葛\u{e0100}城", "丈\ufe00", "ᠰᠠᠶ\u180bᠢᠨ", "מחירים\u200f", "\u0627\u061c1", "\u06f2\u06f0\u200c\u0633\u0627\u0644\u0647 PDF\u200c\u0647\u0627", "\u3001\ufe00"]) {
+  for (const needed of ["❤\ufe0f 1\ufe0f\u20e3", "👩\u200d💻", "می\u200cخواهم", "क्\u200dष", "葛\u{e0100}城", "丈\ufe00", "ᠰᠠᠶ\u180bᠢᠨ", "מחירים\u200f", "\u0627\u061c1", "\u06f2\u06f0\u200c\u0633\u0627\u0644\u0647 PDF\u200c\u0647\u0627", "\u3001\ufe00", "\u{10d00}\u200c\u{10d01} \u05dc\u05b7\u034f\u05b4\u05dd"]) {
     for (const filter of [printable, printed, shown, mdText, shownPath]) assert.equal(filter(needed), needed, `${filter.name}: ${JSON.stringify(needed)}`);
     assert.equal(jsonText(needed), JSON.stringify(needed));
   }
