@@ -8,15 +8,15 @@
 // and get the access its default ACL gives, as files written there directly
 // would. The part folder itself is this user's alone (see makePart()), so in
 // a folder that others may write to as well, no one else puts a file or a
-// link where the run writes. Once the run has ended well, commit() puts them in place: the
-// earlier run's files go aside into the part folder, the new ones come in,
-// and the new manifest (manifest.json, or steps.json for a demo) takes the
-// place of the old one in one rename, last. Only then do the earlier files
-// go, with the part folder. So at no moment is the folder without a
-// manifest, or without the files of one run or the other. A run that fails,
-// is refused or is stopped removes its part folder and leaves the rest as
-// it was. commit() is synchronous: Node runs a signal's handler between two
-// synchronous steps, never in the middle of one.
+// link where the run writes. Once the run has ended well, commit() puts them
+// in place: the earlier run's files go aside into the part folder, the new
+// ones come in, and the new manifest (manifest.json, or steps.json for a
+// demo) takes the place of the old one in one rename, last. Only then do the
+// earlier files go, with the part folder. So at no moment is the folder
+// without a manifest, or without the files of one run or the other. A run
+// that fails, is refused or is stopped removes its part folder and leaves
+// the rest as it was. commit() is synchronous: Node runs a signal's handler
+// between two synchronous steps, never in the middle of one.
 
 const fs = require("fs");
 const os = require("os");
@@ -123,13 +123,13 @@ function begin(dir, spec) {
 // name, tells it from a folder of another kind moved to its name (see
 // isPart()). It has not the whole name: its path stays shorter so than the
 // longest one a run makes there, which the out folder leaves room for (ROOM
-// in options.js). It is this process's own, so its owner is the one this disk gives what this user makes, which
-// is one user for everything on some (a network share, a disk with no
-// owners): a part folder with another owner came in the place of the one
-// just made. A disk that keeps no modes, as NTFS often is on Linux, gives
-// the folder the mode every folder has there, which is all that is asked of
-// it then. A folder and not a file, as it is made and removed with no file
-// descriptor (see removePart()).
+// in options.js). It is this process's own, so its owner is the one this
+// disk gives what this user makes, which is one user for everything on some
+// (a network share, a disk with no owners): a part folder with another owner
+// came in the place of the one just made. A disk that keeps no modes, as
+// NTFS often is on Linux, gives the folder the mode every folder has there,
+// which is all that is asked of it then. A folder and not a file, as it is
+// made and removed with no file descriptor (see removePart()).
 const markOf = (part) => path.join(part, `.part-${path.basename(part).slice(-8)}`);
 function makePart(dir, part) {
   const taken = () => new Error(`${dir} cannot be written to: something else came in the place of the folder the run had just made there to build its files in. Pick another folder with --out.`);

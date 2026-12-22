@@ -737,11 +737,11 @@ async function loadImage(src, base, guard) {
 // Whether a screenshot the check's rule refused is one it did not read, or
 // one that could not be loaded. Not read: one outside the folder of the
 // manifest file that names it (see OUTSIDE), and one Chrome could load by
-// rules of its own, where the check cannot say whether it shows it, on another port,
-// at an address MAKERSMCP_REFUSE_ADDRESSES names, on this machine or its
-// network named by a manifest file, or at another address of this machine
-// named by a manifest of a site given there, one on a host whose name
-// answers both on the public internet and off it (see address.js
+// rules of its own, where the check cannot say whether it shows it, on
+// another port, at an address MAKERSMCP_REFUSE_ADDRESSES names, on this
+// machine or its network named by a manifest file, or at another address of
+// this machine named by a manifest of a site given there, one on a host
+// whose name answers both on the public internet and off it (see address.js
 // mixedWhy()), and one on a host whose lookup gave no answer in time.
 // Could not be loaded: one no visitor's Chrome loads either, on a host
 // whose name does not exist, as a typo in a CDN's host, not on the public

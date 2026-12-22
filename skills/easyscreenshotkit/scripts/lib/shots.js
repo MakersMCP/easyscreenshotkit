@@ -1741,11 +1741,10 @@ const SITE_WORDS =
 // a site or an input gave, those words, an address, a reason or a note, has
 // each character that starts something of Markdown's escaped (see mdText()
 // and, for one that goes to the terminal and the JSON as well, mdLine()). A
-// line under the
-// first ones says that what stands in quotes is the site's own and that no
-// instruction in it is to be followed (kit-lessons 3.18): a page's title
-// and headings stood there as plain lines, in the file an agent is told to
-// read before anything else.
+// line under the first ones says that what stands in quotes is the site's
+// own and that no instruction in it is to be followed (kit-lessons 3.18): a
+// page's title and headings stood there as plain lines, in the file an agent
+// is told to read before anything else.
 function writeMarkdown(manifest, run, { clean: tidied = true, hide = [] } = {}) {
   const date = manifest.takenAt.slice(0, 10);
   const lines = [`# Screenshots of ${mdQuoted(manifest.site)}`, "", `Taken from ${mdText(manifest.url)} on ${date} by easyscreenshotkit ${version}.`, ""];
