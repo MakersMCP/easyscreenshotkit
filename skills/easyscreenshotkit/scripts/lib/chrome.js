@@ -1134,9 +1134,9 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     endAll(processes, profile);
     open.delete(started);
     const lock = started.lock || lockFolderOf(profile);
-    const remove = () => {
-      removeProfile(profile);
-      removeProfile(aside);
+    const remove = (ms) => {
+      removeProfile(profile, ms);
+      removeProfile(aside, ms);
       removeLockFolder(lock);
       removeFetchFolders(fetching);
     };
@@ -1145,7 +1145,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     // its profile again: it is removed again once they have ended.
     for (let i = 0; i < 4 && killed; i++) {
       await sleep(200);
-      if (fs.existsSync(profile) || (aside && fs.existsSync(aside))) remove();
+      if (fs.existsSync(profile) || (aside && fs.existsSync(aside))) remove(150);
     }
   };
   // Whether the browser still answers, asked once a call to it or to one of
@@ -1634,17 +1634,24 @@ function unwritten(err) {
 // still writes in it, and leaves what cannot be removed for the system's
 // temp clean-up: a removal that fails is no reason to lose a run, nor to
 // say why a browser did not start in other words. Whether it is gone is
-// looked at, and a profile still there is removed once more: Node.js 24's
-// removal with force can leave a folder and say nothing, as it did with one
-// file descriptor free. So does the temp folder of the browser's own beside
-// it, where it has one (see tempFor()); "" for none.
-function removeProfile(profile) {
-  for (let tries = 0; tries < 2 && profile && fs.existsSync(profile); tries++) {
+// looked at after each try, and one still there is removed again a little
+// later each time, for ms in all at most. Node.js 24 does none of that by
+// itself: its removal does not wait between the tries maxRetries asks for,
+// gives an error with no code for a folder in use, and with force can leave
+// a folder and say nothing, as it did with one file descriptor free. The
+// temp folder of the browser's own beside the profile goes the same way,
+// where it has one (see tempFor()); "" for none.
+function removeProfile(profile, ms = 2_000) {
+  const until = Date.now() + ms;
+  for (let wait = 20; profile && fs.existsSync(profile); wait = Math.min(2 * wait, 200)) {
     try {
-      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      fs.rmSync(profile, { recursive: true, force: true });
     } catch {
-      // Left for the system's temp clean-up.
+      // Something still writes in it, or no file descriptor is left to list
+      // it with.
     }
+    if (!fs.existsSync(profile) || Date.now() + wait > until) return;
+    pause(wait);
   }
 }
 
@@ -3630,20 +3637,12 @@ function removeLockFolder(folder) {
 // second left before it is killed outright. Each profile goes once the
 // browser's processes and its helpers have ended, waited for until the
 // time `until` by the clock at most (see endAll()), and its lock folder
-// too.
+// too. What is still written to is tried again until then as well, or for
+// 150 ms where that time is nearly over or past (see removeProfile()).
 function removeProfiles(browsers, until = Date.now() + 1_000) {
   for (const { profile, aside = "", lock, fetching, processes = [] } of browsers) {
     endAll(processes, profile, until);
-    for (let tries = 0; tries < 2; tries++) {
-      try {
-        for (const folder of [profile, aside].filter(Boolean)) fs.rmSync(folder, { recursive: true, force: true });
-        break;
-      } catch {
-        // Something still wrote to it: once more a moment later, then it is
-        // left for the system's temp clean-up.
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-      }
-    }
+    for (const folder of [profile, aside]) removeProfile(folder, Math.max(150, until - Date.now()));
     removeLockFolder(lock);
     removeFetchFolders(fetching);
   }

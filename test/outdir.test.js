@@ -14,7 +14,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { openShots, prepareDir } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { openDemo, prepareDemoDir } = require("../skills/easyscreenshotkit/scripts/lib/demo");
-const { LOCK } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
+const { LOCK, stopAll } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
 const { OUT_MOST } = require("../skills/easyscreenshotkit/scripts/lib/options");
 const { exact } = require("./build-cases");
 
@@ -380,6 +380,48 @@ test("a link another user put on the way to the out folder is not gone through, 
   ownedBy((file) => ([link, shared].includes(file) ? another : undefined), () => prepareDir(at));
   ownedBy((file) => (file === link ? 0 : undefined), () => prepareDir(at));
   prepareDir(at);
+});
+
+// A file in the part folder can be held a moment as a run ends, by a virus
+// scanner on Windows for one, and Node.js 24's removal does not wait by
+// itself: the folder was tried three times in 100 ms and left there. A run
+// that is stopped has no time to wait for it: its own next one takes it away.
+test("a part folder that something holds goes once it is let go, as a run fails and as it ends well, and a run that is stopped tries for a moment alone", (t) => {
+  const root = inRoot(t);
+  const dir = path.join(root, "shots");
+  const remove = fs.rmSync;
+  let held = 0;
+  let tries = 0;
+  t.after(() => (fs.rmSync = remove));
+  fs.rmSync = (file, ...rest) => {
+    if (!String(file).includes(`${path.sep}.easyscreenshotkit-part-`)) return remove(file, ...rest);
+    tries += 1;
+    if (held <= 0) return remove(file, ...rest);
+    held -= 1;
+    throw Object.assign(new Error(""), { code: "" });
+  };
+  const failed = openShots(dir);
+  failed.write("01-home-desktop.png", "new");
+  held = 6;
+  failed.abort();
+  assert.deepEqual([held, fs.existsSync(dir)], [0, false]);
+
+  for (const words of ["earlier", "new"]) {
+    const run = openShots(dir);
+    run.write("01-home-desktop.png", words);
+    run.write("manifest.json", MANIFEST);
+    held = words === "new" ? 6 : 0;
+    run.commit(["01-home-desktop.png", "manifest.json"]);
+    assert.deepEqual([held, fs.readdirSync(dir).sort(), fs.readFileSync(path.join(dir, "01-home-desktop.png"), "utf8")], [0, ["01-home-desktop.png", "manifest.json"], words]);
+  }
+
+  const stopped = openShots(dir);
+  stopped.write("01-home-desktop.png", "newer");
+  held = Infinity;
+  tries = 0;
+  stopAll();
+  assert.ok(tries >= 1 && tries <= 4, `${tries} tries`);
+  assert.deepEqual(parts(dir), [path.basename(stopped.part)]);
 });
 
 // /proc is there and takes no folder: the system answers a mkdir in it with

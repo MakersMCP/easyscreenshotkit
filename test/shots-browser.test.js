@@ -555,6 +555,50 @@ test("a profile that cannot be removed after a browser that did not start leaves
   }
 });
 
+// Node.js 24's removal does not wait between the tries it is asked for, and
+// gives an error with an empty code for a folder something still writes in,
+// or says nothing and leaves it: two rounds of it were over in a moment, and
+// the profile stayed in the temp folder. Here a removal does nothing eight
+// times, in either way, before the system lets the folder go.
+test("a browser's profile that something still holds as the browser ends goes once it is let go, whether its removal fails with no code or says nothing", { skip: (process.platform === "win32" && "the stand-in browser is a shell script") || noTemp, timeout: 60_000 }, async () => {
+  const root = tempDir();
+  const tmp = path.join(root, "tmp");
+  fs.mkdirSync(tmp);
+  const fake = path.join(root, "browser");
+  fs.writeFileSync(fake, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+  const remove = fs.rmSync;
+  Object.assign(process.env, { CHROME_PATH: fake, TMPDIR: tmp });
+  let held = 0;
+  let fails = false;
+  try {
+    fs.rmSync = (file, ...rest) => {
+      if (!path.basename(String(file)).startsWith("easyscreenshotkit-chrome-") || held <= 0) return remove(file, ...rest);
+      held -= 1;
+      if (fails) throw Object.assign(new Error(""), { code: "" });
+    };
+    setTimeLimit(60_000);
+    for (fails of [true, false]) {
+      const how = fails ? "fails" : "says nothing";
+      held = 8;
+      await assert.rejects(launch(), { message: "browser did not start. Try again, or point CHROME_PATH at another browser." });
+      assert.deepEqual([held, fs.readdirSync(tmp)], [0, []], how);
+      // As a run that is stopped removes it, with the time it has left.
+      const profile = fs.mkdtempSync(path.join(tmp, "easyscreenshotkit-chrome-"));
+      held = 8;
+      removeProfiles([{ profile, lock: "", fetching: null, processes: [] }], Date.now() + 5_000);
+      assert.deepEqual([held, fs.readdirSync(tmp)], [0, []], how);
+    }
+  } finally {
+    fs.rmSync = remove;
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // A browser that ended before it answered and printed why, in words that
 // trying again or another browser would not help with, was told to try
 // again or to get another: Chrome's line is quoted, with what to do. A

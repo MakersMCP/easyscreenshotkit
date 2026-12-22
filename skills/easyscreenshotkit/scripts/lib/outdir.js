@@ -185,13 +185,20 @@ function isPart(at, own) {
 
 // Removes a part folder, its mark last, so that one whose removal is cut
 // short is known as a run's by the next: with the mark in it, or empty.
-// Synchronous and short: a process that is being stopped may have a second
-// left before it is killed outright. Whether it is gone is looked at, and
-// an empty folder is removed with no file descriptor: Node.js 24's removal
-// needs one, so a run whose process had as many files open as it may left
-// its empty part folder, and the folder it made for it, in place.
-function removePart(at, own) {
-  for (let tries = 0; tries < 3 && isPart(at, own); tries++) {
+// Whether it is gone is looked at, and one still there, as with a file in it
+// that a virus scanner holds on Windows, is removed again a little later
+// each time, for ms in all at most: Node.js 24's removal does not wait by
+// itself, and gives an error with no code for a folder in use. BRIEF where
+// there is no time: a process that is being stopped may have a second left
+// before it is killed outright, and what a killed run left goes with a later
+// one as well. An empty folder is removed with no file descriptor: Node.js
+// 24's removal needs one, so a run whose process had as many files open as
+// it may left its empty part folder, and the folder it made for it, in
+// place.
+const BRIEF = 150;
+function removePart(at, own, ms = 1_500) {
+  const until = Date.now() + ms;
+  for (let wait = 20; isPart(at, own); wait = Math.min(2 * wait, 200)) {
     let names = [];
     try {
       names = fs.readdirSync(at);
@@ -218,8 +225,8 @@ function removePart(at, own) {
         // There still, or its folder is gone.
       }
     }
-    // Once more a moment later.
-    pause(50);
+    if (Date.now() + wait > until) return;
+    pause(wait);
   }
 }
 
@@ -815,10 +822,10 @@ function told(run, err) {
 
 // Takes away what the run built, and the folders it made when they are
 // empty. Nothing else in the folder is touched.
-function abort(run) {
+function abort(run, ms) {
   if (run.ended) return;
   end(run);
-  removePart(run.part, run.own);
+  removePart(run.part, run.own, ms);
   removeMade(run.made);
 }
 
@@ -836,7 +843,7 @@ function stopAll() {
   const browsers = killBrowsers();
   const children = killChildren();
   const stopped = [...live];
-  for (const run of stopped) abort(run);
+  for (const run of stopped) abort(run, BRIEF);
   if (browsers.length || children) {
     // A write of ffmpeg's may still be on its way. A browser's helpers end
     // a moment after they are killed, and write to its profile meanwhile,
@@ -846,7 +853,7 @@ function stopAll() {
     if (children) pause(300);
     removeProfiles(browsers, until);
     for (const run of stopped) {
-      removePart(run.part, run.own);
+      removePart(run.part, run.own, BRIEF);
       removeMade(run.made);
     }
   }
@@ -906,7 +913,7 @@ function sweep(target, own) {
     // leftover of an earlier process that had the same number.
     if (ours.has(at) || (Number(m[1]) !== process.pid && running(Number(m[1])))) continue;
     if (!ofRun(lstat(at), own) || Date.now() - touched(at) < STALE) continue;
-    if (isPart(at, own)) removePart(at, own);
+    if (isPart(at, own)) removePart(at, own, BRIEF);
     else {
       try {
         fs.rmdirSync(at);
