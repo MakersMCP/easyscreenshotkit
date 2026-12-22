@@ -261,9 +261,22 @@ const REFUSED = {
 };
 const refused = (err) => REFUSED[err.errno === -122 ? "EDQUOT" : err.code];
 
-// Makes the folder a run saves in, with the folders above it.
+// Makes the folder a run saves in, with the folders above it. The first of
+// them that is not there is made by itself: where the system answers ENOENT
+// for a folder in one that is there, as it does in /proc, Node.js's
+// recursive mkdir asks for the one above, is told that it is there and asks
+// for the same one again, for good, and as it holds the process, no Ctrl-C
+// ended a run given such an --out (0.2.0; Node.js 22 and 24).
 function makeFolder(dir, target) {
+  const first = toMake(target).pop();
   try {
+    try {
+      if (first) fs.mkdirSync(first);
+    } catch (err) {
+      // One another run made meanwhile, or a link that leads nowhere, is
+      // left to the call below.
+      if (err.code !== "EEXIST") throw err;
+    }
     fs.mkdirSync(target, { recursive: true });
   } catch (err) {
     const root = path.parse(target).root;
@@ -272,6 +285,7 @@ function makeFolder(dir, target) {
     const file = ["EEXIST", "ENOTDIR", "ENOENT"].includes(err.code) && inTheWay(target);
     if (file) throw new Error(notAFolder(dir, target, file));
     if (refused(err)) throw new Error(`${dir} cannot be made: ${refused(err)}. Pick another folder with --out.`);
+    if (err.code === "ENOENT" && first && fs.existsSync(path.dirname(first))) throw new Error(`${dir} cannot be made: the system makes no folder in ${path.dirname(first)}. Pick another folder with --out.`);
     throw err;
   }
 }

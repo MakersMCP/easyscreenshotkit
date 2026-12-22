@@ -382,6 +382,24 @@ test("a link another user put on the way to the out folder is not gone through, 
   prepareDir(at);
 });
 
+// /proc is there and takes no folder: the system answers a mkdir in it with
+// ENOENT, as if it were not there. Node.js's recursive mkdir then asked for
+// the folder above, was told that it is there, and asked for the same one
+// again, for good, with the process held, so that no Ctrl-C ended it. Each
+// run here is killed after 20 s.
+test("an out folder that the system makes nowhere, as one in /proc, is refused at once by both commands, before any browser is started", { skip: process.platform !== "linux" && "/proc is Linux's" }, (t) => {
+  const root = inRoot(t);
+  const chrome = path.join(root, "chrome");
+  fs.writeFileSync(chrome, `#!/bin/sh\necho "$@" >> ${path.join(root, "started")}\nexit 1\n`, { mode: 0o755 });
+  for (const [out, above] of [["/proc/films/acme", "/proc"], ["/proc/films", "/proc"], ["/proc/self/films/acme", "/proc/self"]]) {
+    for (const [command, name] of [[[], "easyscreenshotkit"], [["demo"], "easyscreenshotkit demo"]]) {
+      const run = spawnSync(process.execPath, [CLI, ...command, "http://127.0.0.1:9/", "--out", out], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", env: { ...process.env, CHROME_PATH: chrome } });
+      assert.deepEqual([run.status, run.signal, run.stdout, run.stderr], [1, null, "", `${name}: ${out} cannot be made: the system makes no folder in ${above}. Pick another folder with --out.\n`], `${command} ${out}`);
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(root, "started")), "a browser was started");
+});
+
 // Node.js works fs.realpathSync out by itself, but for its native form: it
 // takes a ".." in a link's text back by the text, where the system goes up
 // from where the name before it leads, and on a link such as out to y/../out
