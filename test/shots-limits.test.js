@@ -1370,6 +1370,10 @@ test("a page a redirect sent to a long address is named by its first 200 charact
   const dead = far("/dead", "z");
   const desk = far("/d", "d");
   const phone = far("/m", "m");
+  // The title of a page in the site's own words stands in quotes that no
+  // quote in it ends, and starts no code span.
+  const asks = 'Just a moment... "now" `run` \\';
+  const asked = '"Just a moment... \\"now\\" \\`run\\` \\\\"';
   let home = "page";
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const { server, origin } = await serve((req, res) => {
@@ -1381,7 +1385,7 @@ test("a page a redirect sent to a long address is named by its first 200 charact
     if (req.url === "/tobot") return res.writeHead(302, { Location: bot }).end();
     if (req.url === "/todead") return res.writeHead(302, { Location: dead }).end();
     if (req.url.startsWith("/gone?")) return res.writeHead(404, html).end(page("Gone", "<main><h1>Gone</h1></main>"));
-    if (req.url.startsWith("/bot?")) return res.writeHead(200, html).end(page("Just a moment...", "<p>Checking your browser before accessing the site.</p>"));
+    if (req.url.startsWith("/bot?")) return res.writeHead(200, html).end(page(asks, "<p>Checking your browser before accessing the site.</p>"));
     if (req.url.startsWith("/dead?")) return void req.socket.destroy();
     if (req.url === "/twin") return res.writeHead(302, { Location: android ? phone : desk }).end();
     if (req.url.startsWith("/d?") && android) return res.writeHead(302, { Location: phone }).end();
@@ -1395,9 +1399,9 @@ test("a page a redirect sent to a long address is named by its first 200 charact
     // The run's start page and the tour's home page.
     for (const [mode, words, tour] of [
       ["404", `${cut(gone)} answered 404, so no screenshots were taken.`, false],
-      ["bot", `${cut(bot)} answered with a bot check ("Just a moment...") instead of its page, so no screenshots were taken. Open the site in a normal browser to check it.`, false],
+      ["bot", `${cut(bot)} answered with a bot check (${asked}) instead of its page, so no screenshots were taken. Open the site in a normal browser to check it.`, false],
       ["404", `${cut(gone)} answered 404, so no demo was recorded.`, true],
-      ["bot", `${cut(bot)} answered with a bot check ("Just a moment...") instead of its page, so no demo was recorded. Open the site in a normal browser to check it.`, true],
+      ["bot", `${cut(bot)} answered with a bot check (${asked}) instead of its page, so no demo was recorded. Open the site in a normal browser to check it.`, true],
     ]) {
       home = mode;
       const out = path.join(root, `${mode}-${tour}`);
@@ -1410,7 +1414,7 @@ test("a page a redirect sent to a long address is named by its first 200 charact
     for (const [steps, words] of [
       ["  - visit: /to404\n", `step 1 (visit): ${cut(gone)} answered 404.`],
       ['  - visit: /\n  - click: "#to404"\n', `step 2 (click): ${cut(gone)} answered 404.`],
-      ['  - visit: /\n  - click: "#tobot"\n', `step 2 (click): ${cut(bot)} answered with a bot check ("Just a moment...") instead of its page, so it cannot be recorded. Open the site in a normal browser to check it.`],
+      ['  - visit: /\n  - click: "#tobot"\n', `step 2 (click): ${cut(bot)} answered with a bot check (${asked}) instead of its page, so it cannot be recorded. Open the site in a normal browser to check it.`],
       ['  - visit: /\n  - click: "#todead"\n', `step 2 (click): ${cut(dead)} could not be opened.`],
     ]) {
       const file = path.join(root, `steps-${words.slice(0, 6)}-${steps.length}.yaml`);

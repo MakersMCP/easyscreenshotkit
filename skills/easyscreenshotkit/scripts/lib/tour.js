@@ -14,7 +14,7 @@ const net = require("net");
 const { openTab, closeTab, navigate, CLOSED_UNDER } = require("./chrome");
 const { waitForContent, settle, walk, watchRequests, watchFiles } = require("./page");
 const { readInfo, readLinks, rejectAtOnce, rejectReason, slugOf, siteName, identity, pagesAsked, waitForView, notOpened, alternateNote, watchFailedMoves } = require("./shots");
-const { homeOf, pageKey, routeOf, viewKey, pathOf, readable, siteOf, atHomeHost, sitesOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, kindOf, alternateFor, inLanguage, ROUTE_LINK, ROUTE_ELSEWHERE } = require("./pick");
+const { homeOf, pageKey, routeOf, viewKey, pathOf, readable, siteOf, atHomeHost, sitesOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, kindOf, alternateFor, inLanguage, quotedWords, ROUTE_LINK, ROUTE_ELSEWHERE } = require("./pick");
 const { TOP_COVER } = require("./record");
 const { pageWords } = require("./text");
 const { timeLeft } = require("./time");
@@ -134,7 +134,7 @@ async function pickPages(chrome, asked, { pages: wanted = 4, extra = [], lang = 
       await settle(tab, 6_000);
       if (failedMove()) throw failedMove();
       let info = await readInfo(tab);
-      if (info.challenge) throw Object.assign(new Error(`${shownAddress(nav.url)} answered with a bot check ("${info.title || "a challenge page"}") instead of its page, so no demo was recorded. Open the site in a normal browser to check it.`), { refused: "a bot check instead of the page" });
+      if (info.challenge) throw Object.assign(new Error(`${shownAddress(nav.url)} answered with a bot check (${quotedWords(info.title || "a challenge page")}) instead of its page, so no demo was recorded. Open the site in a normal browser to check it.`), { refused: "a bot check instead of the page" });
       // The site's own home page in the language asked for, when it names
       // one, at the home page's host when it is at another of this
       // machine's own names on its port, as a link of the site is.

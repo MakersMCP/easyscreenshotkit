@@ -26,7 +26,7 @@ const { launch, browserProblem, openTab, closeTab, tellHeld, navigate, currentUr
 const { AROUND, metrics, scrollTo, walk, showsContent, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, showsLoadingSign, looksEmpty, waitForFonts, clearHover, resetPictureWait, capture, captureScreen, capturePage } = require("./page");
 const { clean } = require("./clean");
 const { keyOfUrl } = require("./proxy");
-const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, linePart, mdText, mdLine, mdQuoted, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
+const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, linePart, mdText, mdLine, quotedWords, mdQuoted, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
 const { pageWords } = require("./text");
 const { pngFileIsWhole, pngSize, tagPng } = require("./png");
 const { PWA_SHOTS, LOOKED_AT, planPwa, checkManifest, cutManifest } = require("./pwa");
@@ -2153,7 +2153,7 @@ async function takeShots(rawUrl, options = {}) {
     // as long as it likes.
     if (result.nav.status >= 400) throw new Error(`${shownAddress(result.nav.url)} answered ${result.nav.status}, so no screenshots were taken.`);
     if (result.info.challenge) {
-      throw new Error(`${shownAddress(result.nav.url)} answered with a bot check ("${result.info.title || "a challenge page"}") instead of its page, so no screenshots were taken. Open the site in a normal browser to check it.`);
+      throw new Error(`${shownAddress(result.nav.url)} answered with a bot check (${quotedWords(result.info.title || "a challenge page")}) instead of its page, so no screenshots were taken. Open the site in a normal browser to check it.`);
     }
     const lastVisit = Date.now() - begun;
     name = siteName(result.info, result.nav.url);

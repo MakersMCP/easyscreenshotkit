@@ -28,7 +28,7 @@ const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networ
 const { shownAddress, digestOf } = require("./address");
 const { clean } = require("./clean");
 const { readInfo, siteName, lostFiles, cutWords, LOSS, CUT_WORDS } = require("./shots");
-const { routeOf, viewOf, viewKey, LONG_LINK } = require("./pick");
+const { routeOf, viewOf, viewKey, quotedWords, LONG_LINK } = require("./pick");
 const { pageWords, withoutHidden } = require("./text");
 const { ease, clamp, moveDuration, scrollDuration, curve, pointAt } = require("./motion");
 const { lightnessOf } = require("./compose");
@@ -1456,7 +1456,7 @@ class Recorder {
     // page lands on as long as it likes.
     const shown = shownAddress(url);
     if ((await this.eval('location.protocol === "chrome-error:"')) === true) throw new Error(unopenedWords(url));
-    if (info.challenge) throw new Error(`${shown} answered with a bot check ("${info.title || "a challenge page"}") instead of its page, so it cannot be recorded. Open the site in a normal browser to check it.`);
+    if (info.challenge) throw new Error(`${shown} answered with a bot check (${quotedWords(info.title || "a challenge page")}) instead of its page, so it cannot be recorded. Open the site in a normal browser to check it.`);
     if (status >= 400) throw new Error(`${shown} answered ${status}.`);
     // A page this one sent itself on to meanwhile, with nothing of it drawn
     // (see sentOnUndrawn()).
