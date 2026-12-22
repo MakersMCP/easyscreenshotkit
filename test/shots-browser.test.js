@@ -21,6 +21,7 @@ const { PassThrough } = require("node:stream");
 const test = require("node:test");
 const vm = require("node:vm");
 const { takeShots, fileNotes, pictureNotes, lostFile, lostFiles, DEVICES } = require("../skills/easyscreenshotkit/scripts/lib/shots");
+const { makeTemp } = require("../skills/easyscreenshotkit/scripts/lib/temp");
 const { findChrome, launch, startWait, openTab, closeTab, navigate, pipeTo, currentUrl, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, BARRED, CAME, HALTED, CLOSED_UNDER, CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor, KEPT_OUT } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { keyOf } = require("../skills/easyscreenshotkit/scripts/lib/proxy");
@@ -592,7 +593,7 @@ test("a browser's profile that something still holds as the browser ends goes on
       await assert.rejects(launch(), { message: "browser did not start. Try again, or point CHROME_PATH at another browser." });
       assert.deepEqual([held, fs.readdirSync(tmp)], [0, []], how);
       // As a run that is stopped removes it, with the time it has left.
-      const profile = fs.mkdtempSync(path.join(tmp, "easyscreenshotkit-chrome-"));
+      const profile = makeTemp(tmp, "easyscreenshotkit-chrome-");
       held = 8;
       removeProfiles([{ profile, lock: "", fetching: null, processes: [] }], Date.now() + 5_000);
       assert.deepEqual([held, fs.readdirSync(tmp)], [0, []], how);
@@ -5956,20 +5957,24 @@ test("a run ends every process of its browser before its profile goes, as it end
 // gone.
 test("a browser's profile goes once a look finds no process naming it, while a helper keeps starting others", { skip: process.platform !== "linux" && "the processes are read from /proc", timeout: 60_000 }, async () => {
   const root = tempDir();
-  // A name of its own, as a browser's profile has: the processes that name
-  // it are killed.
-  const profile = fs.mkdtempSync(path.join(root, "easyscreenshotkit-chrome-"));
+  const profiles = [];
   const helpers = [];
   try {
     for (let round = 1; round <= 5; round++) {
-      fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+      // A name of its own, as a browser's profile has: the processes that name
+      // it are killed.
+      const profile = makeTemp(root, "easyscreenshotkit-chrome-");
+      profiles.push(profile);
+      fs.mkdirSync(path.join(profile, "Default"));
       const helper = spawn("sh", ["-c", 'while :; do sh -c \'sleep 0.3; mkdir -p "$0/Default/Late"\' "$0" & sleep 0.005; done', profile], { stdio: "ignore", detached: true });
       helpers.push(helper);
       // Running, with the processes it has started for 300 ms.
       while (naming(profile).length < 20) await sleep(20);
       removeProfiles([{ profile, lock: "", fetching: null, processes: [] }]);
       assert.equal(fs.existsSync(profile), false, `round ${round}`);
-      await sleep(600);
+      // Those that sleep still when the helper is gone make nothing there as they
+      // end, however long a busy machine takes over it.
+      for (let looks = 0; looks < 100 && (looks < 6 || naming(profile).length); looks++) await sleep(100);
       assert.deepEqual(naming(profile), [], `round ${round}`);
       assert.equal(fs.existsSync(profile), false, `round ${round}: a process the helper started made the profile again`);
     }
@@ -5982,7 +5987,7 @@ test("a browser's profile goes once a look finds no process naming it, while a h
         // Ended already.
       }
     }
-    for (const pid of naming(profile)) process.kill(Number(pid), "SIGKILL");
+    for (const pid of profiles.flatMap(naming)) process.kill(Number(pid), "SIGKILL");
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -6033,7 +6038,7 @@ os.waitpid(pid, 0)
 // the profile had gone while the process killed had not ended.
 test("a browser's profile goes once the processes killed have ended, one held at its exit 300 ms too", { skip: process.platform !== "linux" && "the processes are read from /proc", timeout: 60_000 }, async (t) => {
   const root = tempDir();
-  const profile = fs.mkdtempSync(path.join(root, "easyscreenshotkit-chrome-"));
+  const profile = makeTemp(root, "easyscreenshotkit-chrome-");
   const script = path.join(root, "held.py");
   const report = path.join(root, "report");
   fs.writeFileSync(script, HELD);
