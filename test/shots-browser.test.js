@@ -5653,9 +5653,11 @@ test("in a temp folder others may write to, a browser's profile is in a folder n
     assert.deepEqual(fs.readdirSync(team), []);
   });
   // It comes at the name the temp folder shows, or at the whole path, which the
-  // browser's command line shows once it runs, in a folder of somebody else's.
+  // browser's command line shows once it runs: in a folder of somebody else's, or
+  // in one where nobody may change another's names, as in /tmp, by a link to that.
   const swap = (then) => `cd "$(dirname "$0")" && for at in team/easyscreenshotkit-chrome-*; do mv "$at" away && ${then}; done`;
-  for (const [script, whole] of [[swap('mv mine "$at"'), false], [swap('mkdir "$at" && chmod 777 "$at" && mv mine "$at/${profile##*/}"'), true]]) {
+  const [theirs, sticky] = ['mkdir "$at" && chmod 777 "$at" && mv mine "$at/${profile##*/}"', 'mkdir -m 1777 open && ln -s "$PWD/open" "$at" && mv mine "open/${profile##*/}"'].map(swap);
+  for (const [script, whole] of [[swap('mv mine "$at"'), false], [theirs, true], [sticky, true]]) {
     await inTeam(async ({ root, team, start }) => {
       const mine = path.join(root, "mine");
       fs.mkdirSync(path.join(mine, "letters"), { recursive: true });

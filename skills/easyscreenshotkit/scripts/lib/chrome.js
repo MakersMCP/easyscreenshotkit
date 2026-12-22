@@ -20,7 +20,7 @@ const { startProxy, authorityOfUrl, keyOfUrl, siteOf, wordsFor, RECORDS_MOST, HE
 const programs = require("./programs");
 const { wholePath } = require("./program");
 const { startedIn } = require("./pick");
-const { othersRename, makeTemp, isMade, forgetTemp } = require("./temp");
+const { othersRename, makeTemp, isOurs, forgetTemp } = require("./temp");
 
 const MAC = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -1650,12 +1650,12 @@ function unwritten(err) {
 // a folder and say nothing, as it did with one file descriptor free. The
 // temp folder of the browser's own beside the profile goes the same way,
 // where it has one (see tempFor()); "" for none.
-// Where others may give a name in the temp folder to something else (see
-// temp.js), only the folder the run made goes by its name, or one that a helper
-// made again in the folder around it, which is this user's alone.
+// Where others may give a name in the temp folder to something else, only the
+// folder the run made goes by its name, or one that a helper made again in the
+// very folder the first was in, which is this user's alone (temp.js isOurs()).
 function removeProfile(profile, ms = 2_000) {
   const until = Date.now() + ms;
-  for (let wait = 20; profile && fs.existsSync(profile) && (isMade(profile) || !othersRename(path.dirname(profile))); wait = Math.min(2 * wait, 200)) {
+  for (let wait = 20; profile && fs.existsSync(profile) && isOurs(profile); wait = Math.min(2 * wait, 200)) {
     try {
       fs.rmSync(profile, { recursive: true, force: true });
     } catch {
