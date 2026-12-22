@@ -5652,16 +5652,20 @@ test("in a temp folder others may write to, a browser's profile is in a folder n
     assert.equal(mode, "drwx------");
     assert.deepEqual(fs.readdirSync(team), []);
   });
-  const script = 'cd "$(dirname "$0")" && for at in team/easyscreenshotkit-chrome-*; do mv "$at" away && mv mine "$at"; done';
-  await inTeam(async ({ root, team, start }) => {
-    const mine = path.join(root, "mine");
-    fs.mkdirSync(path.join(mine, "letters"), { recursive: true });
-    fs.writeFileSync(path.join(mine, "letters", "one.txt"), "mine");
-    await start();
-    const [name] = fs.readdirSync(team);
-    assert.match(String(name), /^easyscreenshotkit-chrome-/);
-    assert.deepEqual(snapshot(path.join(team, name)), { "letters/": "", "letters/one.txt": Buffer.from("mine").toString("base64") });
-  }, { script });
+  // It comes at the name the temp folder shows, or at the whole path, which the
+  // browser's command line shows once it runs, in a folder of somebody else's.
+  const swap = (then) => `cd "$(dirname "$0")" && for at in team/easyscreenshotkit-chrome-*; do mv "$at" away && ${then}; done`;
+  for (const [script, whole] of [[swap('mv mine "$at"'), false], [swap('mkdir "$at" && chmod 777 "$at" && mv mine "$at/${profile##*/}"'), true]]) {
+    await inTeam(async ({ root, team, start }) => {
+      const mine = path.join(root, "mine");
+      fs.mkdirSync(path.join(mine, "letters"), { recursive: true });
+      fs.writeFileSync(path.join(mine, "letters", "one.txt"), "mine");
+      const [profile] = await start();
+      const [name] = fs.readdirSync(team);
+      assert.match(String(name), /^easyscreenshotkit-chrome-/);
+      assert.deepEqual(snapshot(whole ? profile : path.join(team, name)), { "letters/": "", "letters/one.txt": Buffer.from("mine").toString("base64") });
+    }, { script });
+  }
 });
 
 // The browser itself there, as it is closed and as a run that is stopped kills
