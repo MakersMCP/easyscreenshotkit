@@ -411,15 +411,21 @@ test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its
       assert.ok(mp4Frames(path.join(out, "demo.mp4")) > 0, `${bytes}: the video is whole`);
     }
     // Every run of ffmpeg that named a picture named the palette
-    // ./palette.png, started in the frames folder of the demo's part folder
-    // in the out folder; the others named none.
+    // ./palette.png, started in the frames folder of the folder the demo
+    // builds its files in, in its part folder in the out folder; the others
+    // named none.
     const named = tools.runs().filter(([n]) => n > 0);
     assert.ok(named.length >= 4, `${named.length} runs named a picture`);
     for (const [n, at] of named) {
       assert.equal(n, 13, `ffmpeg was given a picture's path of ${n} bytes`);
       assert.equal(path.basename(at), "frames");
-      assert.match(path.basename(path.dirname(at)), /^\.easyscreenshotkit-part-/);
-      assert.ok(outs.includes(path.dirname(path.dirname(at))), "in an out folder");
+      // On macOS a path this long leaves no room for that folder, and the
+      // files are in the part folder itself (see WORK in outdir.js).
+      const work = path.dirname(at);
+      const part = process.platform === "linux" ? path.dirname(work) : work;
+      if (part !== work) assert.match(path.basename(work), /^work-[0-9a-f]{16}$/);
+      assert.match(path.basename(part), /^\.easyscreenshotkit-part-/);
+      assert.ok(outs.includes(path.dirname(part)), "in an out folder");
     }
   } finally {
     server.close();

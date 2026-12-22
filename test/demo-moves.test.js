@@ -232,9 +232,12 @@ test("a demo's visit holds its pause when the page moves on to another page with
 // a page that reloaded itself 300 ms after its load event held wait: 3 for
 // 155.5 s, and one that reloaded at its load event held it until the run's
 // time was up, in runs of 180 s and 300 s alike (Chrome 155). Here a steps
-// file of visit / and wait: 3 on a page that reloads itself 600 ms after the
-// demo has made it ready, as the glide of a few pixels that ends ready()
-// tells it (see measure() in record.js): the demo is made, and a preload
+// file of visit / and wait: 9 on a page that reloads itself two seconds
+// after the demo has made it ready, as the glide of a few pixels that ends
+// ready() tells it (see measure() in record.js): two seconds, as a page that
+// goes on before the video has a frame of it gives way to the next (see
+// comeIn()), and on a machine at a load of 60 and more a frame took longer
+// than the 600 ms there were here. The demo is made, and a preload
 // notes the steps, the wait's hold and the pages followed, and fails the
 // step at a third page followed within the hold, so a hold with no bound
 // fails the test in those words, a hold at a time. The demo's end follows
@@ -249,11 +252,11 @@ test("a demo's visit holds its pause when the page moves on to another page with
 // machine several times slower.
 test("a demo's wait on a page that keeps reloading itself follows two pages, ends there and the demo is made", { skip: missing, timeout: 900_000 }, async () => {
   const { server, origin } = await serve((req, res) => {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Again</title><script>const seen = []; addEventListener("scroll", () => { seen.push(Math.round(scrollY)); if (seen.length > 3) seen.shift(); if (seen.join() === "12,6,0") setTimeout(() => location.reload(), 600); });</script></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">Again</h1><div style="height:2000px"></div></body></html>`);
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Again</title><script>const seen = []; addEventListener("scroll", () => { seen.push(Math.round(scrollY)); if (seen.length > 3) seen.shift(); if (seen.join() === "12,6,0") setTimeout(() => location.reload(), 2_000); });</script></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">Again</h1><div style="height:2000px"></div></body></html>`);
   });
   const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-again-"));
   const steps = path.join(root, "steps.yaml");
-  fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 3\n`);
+  fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 9\n`);
   const told = path.join(root, "told.txt");
   const preload = path.join(root, "told.js");
   const lib = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/lib");
@@ -326,7 +329,7 @@ Recorder.prototype.ending = function (...args) {
     const ended = lines.slice(lines.indexOf("ending") + 1).filter((line) => /^(follow|back)/.test(line));
     assert.ok(lines.includes("ending") && ended.length <= 3, why);
     assert.equal(wait.opened, `${origin}/`, why);
-    assert.ok(wait.end - wait.start < 3, `the wait was recorded as ${(wait.end - wait.start).toFixed(3)} s. ${why}`);
+    assert.ok(wait.end - wait.start < 9, `the wait was recorded as ${(wait.end - wait.start).toFixed(3)} s. ${why}`);
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
