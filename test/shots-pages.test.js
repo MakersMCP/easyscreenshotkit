@@ -1307,7 +1307,8 @@ test("a page that replaces String, Array and JSON built-ins is read in the kit's
     siteName(info, `${origin}/`);
     const given = handed.at(-1);
     assert.deepEqual([given.title.length, given.description.length, given.heading.length], [999, 1_000, 200], "what READ_INFO handed over");
-    assert.deepEqual([info.title, info.heading], [spoken, "Acme ".repeat(40)]);
+    // The heading without the space its cut ends on (pageWords() in text.js).
+    assert.deepEqual([info.title, info.heading], [spoken, "Acme ".repeat(40).trim()]);
     await readLinks(tab);
     const links = handed.at(-1);
     assert.equal(links.length, MANY_LINKS, "how many links READ_LINKS handed over");
