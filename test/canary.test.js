@@ -318,9 +318,10 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
     runs.once = await runAsync(["--params-once", once], { env: env(once), cwd: dir });
     runs.skill = await runAsync(["--params-once", skillFile], { env: env(skillFile), cwd: project, cli: path.join(SKILL, "scripts", "easyscreenshotkit.js") });
     runs.kept = await runAsync(["--params", kept], { env: env(), cwd: dir });
-    // makersmcp 0.2.9's record_demo_video with a steps file, and no folder,
-    // so the demo saves in the folder named from the steps file's host.
-    runs.demo = await runAsync(["--params", "-"], { input: `${JSON.stringify({ command: "demo", steps, background, zoom: 1.5, fps: 24, "no-gif": false, timeout: 600 })}\n`, env: env(), cwd: dir });
+    // makersmcp 0.2.9's record_demo_video with a steps file beside the
+    // address, which it always gives, and no folder, so the demo saves in
+    // the folder named from the address's host.
+    runs.demo = await runAsync(["--params", "-"], { input: `${JSON.stringify({ command: "demo", url: `http://${canary}.localhost:${port}/?q=${canary}`, steps, background, zoom: 1.5, fps: 24, "no-gif": false, timeout: 600 })}\n`, env: env(), cwd: dir });
   } finally {
     watched = stop();
   }
@@ -330,12 +331,12 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
   assert.equal(JSON.parse(runs.kept.stdout).name, `Acme ${canary}`);
   assert.ok(!fs.existsSync(once) && !fs.existsSync(skillFile) && fs.existsSync(kept));
   // No process held it, but ffmpeg as part of an absolute path, the demo's
-  // folder named from the steps file's host: the watcher saw the kit's
+  // folder named from the address's host: the watcher saw the kit's
   // processes, the browsers and the demo's ffmpeg with it.
   assert.deepEqual(watched.held, []);
   assert.ok(watched.seen.looks > 20 && watched.seen.kits >= 5 && watched.seen.browsers >= 5 && watched.seen.ffmpegs >= 1 && watched.seen.tolerated >= 1, JSON.stringify(watched.seen));
   const demoDir = path.join(dir, `easyscreenshotkit-demo-${canary}.localhost`);
-  assert.ok(fs.existsSync(path.join(demoDir, "demo.mp4")), "the demo saved in the folder named from the steps file's host");
+  assert.ok(fs.existsSync(path.join(demoDir, "demo.mp4")), "the demo saved in the folder named from the address's host");
   // No program a node process of the runs started held it, and each
   // started once its --params-once file was gone.
   const started = fs.readFileSync(spawns, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));

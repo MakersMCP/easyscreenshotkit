@@ -1671,7 +1671,7 @@ test("every program a run starts gets PATH's absolute folders alone, the browser
     fs.rmSync(said, { force: true });
     const steps = path.join(root, "steps.yaml");
     fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 1\n`);
-    const demo = await runCli(["demo", "--steps", steps, "--out", path.join(root, "demo")], { cwd: work, env: { ...process.env, ...programs, PATH: ["", ".", "bin", "./bin", rest].join(path.delimiter) } });
+    const demo = await runCli(["demo", `${origin}/`, "--steps", steps, "--out", path.join(root, "demo")], { cwd: work, env: { ...process.env, ...programs, PATH: ["", ".", "bin", "./bin", rest].join(path.delimiter) } });
     assert.equal(demo.status, 0, demo.stderr);
     noneRan("the demo");
     const starts = given();
@@ -1758,7 +1758,7 @@ test("the screenshots save in a folder of 3918 bytes as a whole path, putting as
     const demo = exact(root, 4031, "🙂");
     const steps = path.join(root, "steps.yaml");
     fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - wait: 1\n`);
-    const made = await runCli(["demo", "--steps", steps, "--out", demo]);
+    const made = await runCli(["demo", `${origin}/`, "--steps", steps, "--out", demo]);
     assert.equal(made.status, 0, made.stderr);
     assert.deepEqual(fs.readdirSync(demo).sort(), ["demo.gif", "demo.mp4", "poster.png", "steps.json"]);
   } finally {

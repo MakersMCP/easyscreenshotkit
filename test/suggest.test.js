@@ -43,12 +43,12 @@ test("the summary names the run's folder from the folder the run was started in:
 
 test("a demo's run again, in demo.yaml and its summary, is the parameters with the folder and demo.yaml in it by their paths from the folder the demo was started in, written as JSON writes them, and no command line", () => {
   for (const [dir, out, steps] of [["easyscreenshotkit-demo-acme.com", "./easyscreenshotkit-demo-acme.com", `./easyscreenshotkit-demo-acme.com${path.sep}demo.yaml`], ["demo/acme", "./demo/acme", `./demo/acme${path.sep}demo.yaml`], ["/abs/demo/", fromCwd("/abs/demo"), `${fromCwd("/abs/demo")}${path.sep}demo.yaml`], ["-x", "./-x", `./-x${path.sep}demo.yaml`]]) {
-    assert.deepEqual(demo.againWith(dir), { command: "demo", steps, out }, dir);
+    assert.deepEqual(demo.againWith(dir, "https://acme.com/"), { command: "demo", url: "https://acme.com/", steps, out }, dir);
   }
   // A name that holds what a shell, Markdown or JSON acts on is data in it.
-  const text = paramsText(demo.againWith("x$(id)`id`\"'\n\u{202e}"));
-  assert.equal(text, `{"command": "demo", "steps": "./x$(id)\\u0060id\\u0060\\"'\\n\\u202e${path.sep === "/" ? "/" : "\\\\"}demo.yaml", "out": "./x$(id)\\u0060id\\u0060\\"'\\n\\u202e"}`);
-  assert.deepEqual(JSON.parse(text), demo.againWith("x$(id)`id`\"'\n\u{202e}"));
+  const text = paramsText(demo.againWith("x$(id)`id`\"'\n\u{202e}", "https://acme.com/$(id)`id`'"));
+  assert.equal(text, `{"command": "demo", "url": "https://acme.com/$(id)\\u0060id\\u0060'", "steps": "./x$(id)\\u0060id\\u0060\\"'\\n\\u202e${path.sep === "/" ? "/" : "\\\\"}demo.yaml", "out": "./x$(id)\\u0060id\\u0060\\"'\\n\\u202e"}`);
+  assert.deepEqual(JSON.parse(text), demo.againWith("x$(id)`id`\"'\n\u{202e}", "https://acme.com/$(id)`id`'"));
   assert.doesNotMatch(text, /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{202a}-\u{202e}`]/u);
 });
 
@@ -94,10 +94,10 @@ test("a folder given by its whole path, through a link to the start folder too, 
       assert.equal(summary({ dir: given, manifest: shots }).split("\n")[0], `Saved 1 page of acme.com to ${named}`, given);
       const lines = demo.summary({ dir: given, manifest: recorded, tour: true }).split("\n");
       assert.equal(lines[0], `Recorded a 4 s demo of acme.com in ${named}`, given);
-      const again = { command: "demo", steps: `${named}${sep}demo.yaml`, out: named };
-      assert.deepEqual(demo.againWith(given), again, given);
+      const again = { command: "demo", url: recorded.url, steps: `${named}${sep}demo.yaml`, out: named };
+      assert.deepEqual(demo.againWith(given, recorded.url), again, given);
       assert.ok(lines.includes(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText(again)}`), lines.join("\n"));
-      for (const line of [...lines, paramsText(demo.againWith(given))]) assert.ok(!line.includes(root), line);
+      for (const line of [...lines, paramsText(demo.againWith(given, recorded.url))]) assert.ok(!line.includes(root), line);
     }
   } finally {
     process.chdir(was);
@@ -115,12 +115,12 @@ test("a folder given by its whole path, through a link to the start folder too, 
 test("the run again and the summaries keep each character of the folder's name that shows nothing, the run again as JSON's escape and the summary as an address writes it, where they left it out and named another folder", () => {
   const tag = String.fromCodePoint(0xe0041);
   const name = `z\u200bw\u2060j\ufeffb${tag}t\u200dz\u200e\u061c`;
-  const again = demo.againWith(name);
-  assert.deepEqual(again, { command: "demo", steps: `./${name}${path.sep}demo.yaml`, out: `./${name}` });
+  const again = demo.againWith(name, "https://acme.com/");
+  assert.deepEqual(again, { command: "demo", url: "https://acme.com/", steps: `./${name}${path.sep}demo.yaml`, out: `./${name}` });
   const text = paramsText(again);
   assert.deepEqual(JSON.parse(text), again);
   const escaped = "./z\\u200bw\\u2060j\\ufeffb\\udb40\\udc41t\\u200dz\\u200e\\u061c";
-  assert.equal(text, `{"command": "demo", "steps": "${escaped}${path.sep === "/" ? "/" : "\\\\"}demo.yaml", "out": "${escaped}"}`);
+  assert.equal(text, `{"command": "demo", "url": "https://acme.com/", "steps": "${escaped}${path.sep === "/" ? "/" : "\\\\"}demo.yaml", "out": "${escaped}"}`);
   // Printed as the kit prints a summary, through printable() and printed().
   const shots = printed(printable(summary({ dir: name, manifest }))).split("\n");
   const shown = "./z%E2%80%8Bw%E2%81%A0j%EF%BB%BFb%F3%A0%81%81t\u200dz\u200e\u061c";

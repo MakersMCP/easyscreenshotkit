@@ -98,7 +98,7 @@ test("no control character a page, a manifest, a steps file, a folder's name or 
   const runs = [
     await run([`${site}/`, "--pages", "2", "--sizes", "desktop", "--pwa", "--out", shots]),
     await run([`${site}/`, "--pages", "2", "--sizes", "desktop", "--json", "--out", path.join(dir, "json")]),
-    await run(["demo", "--steps", steps, "--no-gif", "--timeout", "300", "--out", path.join(dir, "demo")]),
+    await run(["demo", `${site}/`, "--steps", steps, "--no-gif", "--timeout", "300", "--out", path.join(dir, "demo")]),
     await run(["--pwa-check", manifestFile]),
     await run(["--pwa-check", manifestFile, "--json"]),
     // Refusals that name a value of the command line.

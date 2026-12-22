@@ -5353,7 +5353,7 @@ test("a run started in a folder that is not there any more, with whole paths, is
     assert.equal(shots.status, 0, shots.stderr);
     if (findFfmpeg()) {
       const job = path.join(root, "job.json");
-      fs.writeFileSync(job, JSON.stringify({ command: "demo", steps, out: path.join(root, "demo"), "no-gif": true }));
+      fs.writeFileSync(job, JSON.stringify({ command: "demo", url: `${origin}/`, steps, out: path.join(root, "demo"), "no-gif": true }));
       const demo = await from(["--params-once", job]);
       assert.equal(demo.status, 0, demo.stderr);
       assert.ok(fs.existsSync(path.join(root, "demo", "demo.mp4")));

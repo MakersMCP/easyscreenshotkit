@@ -67,7 +67,7 @@ async function waitsHold(cases) {
       const wait = pause ? `wait: 1\n    pause: ${seconds - 1}` : `wait: ${seconds}`;
       fs.writeFileSync(steps, `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n  - ${wait}\n`);
       const out = path.join(root, `${name}-${pause}`);
-      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/${name}`, "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr, json: status === 0 ? JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8")) : null }));
@@ -146,7 +146,7 @@ test("a demo's wait holds its seconds when a move asked within them is still und
       const wait = pause ? "wait: 1\n    pause: 5" : "wait: 6";
       fs.writeFileSync(steps, `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n  - ${wait}\n  - wait: 1\n`);
       const out = path.join(root, `${name}-${pause}`);
-      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/${name}`, "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr, json: status === 0 ? JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8")) : null }));
@@ -204,7 +204,7 @@ test("a demo's visit holds its pause when the page moves on to another page with
     fs.writeFileSync(steps, `url: ${origin}/start\nsteps:\n  - visit: /start\n    pause: 5\n  - wait: 1\n`);
     const out = path.join(root, "demo");
     const run = await new Promise((resolve) => {
-      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/start`, "--steps", steps, "--no-gif", "--timeout", "200", "--out", out]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr }));
@@ -299,7 +299,7 @@ Recorder.prototype.ending = function (...args) {
   const out = path.join(root, "out");
   try {
     const run = await new Promise((resolve) => {
-      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "600", "--out", out]);
+      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", `${origin}/`, "--steps", steps, "--no-gif", "--timeout", "600", "--out", out]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr }));
@@ -393,7 +393,7 @@ for (const name of ["ending", "follow", "back"]) {
       fs.writeFileSync(steps, name === "asks" ? `url: ${origin}/first\nsteps:\n  - visit: /first\n  - visit: /asks\n    pause: 0\n` : `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n    zoom: false\n`);
       const out = path.join(root, name);
       const run = await new Promise((resolve) => {
-        const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "120", "--out", out]);
+        const child = spawn(process.execPath, ["--require", preload, CLI, "demo", `${origin}/${name === "asks" ? "first" : name}`, "--steps", steps, "--no-gif", "--timeout", "120", "--out", out]);
         let stderr = "";
         child.stderr.on("data", (d) => (stderr += d));
         child.on("close", (status) => resolve({ status, stderr }));
@@ -476,7 +476,7 @@ Recorder.prototype.ready = async function (depth = 0) {
   const out = path.join(root, "out");
   try {
     const run = await new Promise((resolve) => {
-      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
+      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", `${origin}/`, "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr }));
@@ -518,7 +518,7 @@ test("a demo of a page with a meta refresh of 2 s stops in words that say the pa
   const out = path.join(root, "out");
   try {
     const run = await new Promise((resolve) => {
-      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/`, "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr }));
@@ -595,7 +595,7 @@ Recorder.prototype.ready = async function (depth = 0) {
   const out = path.join(root, "out");
   try {
     const run = await new Promise((resolve) => {
-      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
+      const child = spawn(process.execPath, ["--require", preload, CLI, "demo", `${origin}/`, "--steps", steps, "--no-gif", "--timeout", "1200", "--out", out]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr }));
@@ -673,7 +673,7 @@ test("a demo of pages that send themselves on to each other 50 ms after their lo
     const steps = path.join(root, "steps.yaml");
     fs.writeFileSync(steps, `url: ${origin}/a\nsteps:\n  - visit: /a\n  - wait: 3\n`);
     const run = await new Promise((resolve) => {
-      const child = spawn(process.execPath, [CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "1200", "--out", path.join(root, "demo")]);
+      const child = spawn(process.execPath, [CLI, "demo", `${origin}/a`, "--steps", steps, "--no-gif", "--timeout", "1200", "--out", path.join(root, "demo")]);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stderr }));

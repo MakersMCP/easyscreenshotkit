@@ -1,9 +1,11 @@
 "use strict";
 
 // Which addresses a run opens and reads. A run opens the address it is given,
-// whatever host it is on, a steps file's url when the command line gives
-// none included, as long as its host's name can be looked up here (see
-// below), and what it finds from there
+// whatever host it is on, as long as its host's name can be looked up here
+// (see below). A steps file's url is that address when the command line gives
+// none, but on the public internet alone: one on this machine or its network
+// stops the demo, as the file can be someone else's (see fileAloneWords() in
+// demo.js). And a run opens what it finds from there
 // (a page of the tour, a step's visit, a redirect, a move of a page or of a
 // frame in it, a window a page opens, a sitemap, a manifest and its
 // screenshots) only while that is a web address on the public internet that

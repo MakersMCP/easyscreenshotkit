@@ -423,7 +423,7 @@ test("the demo.yaml of a tour of a name under localhost with a label longer than
         ],
       };
       const yaml = path.join(dir, "demo.yaml");
-      fs.writeFileSync(yaml, toYaml(tour, [`The tour easyscreenshotkit ${version} took of ${host}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${paramsText(againWith(dir))}.`]));
+      fs.writeFileSync(yaml, toYaml(tour, [`The tour easyscreenshotkit ${version} took of ${host}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${paramsText(againWith(dir, asked))}.`]));
       assert.ok(fs.readFileSync(yaml, "utf8").includes(`\nurl: "${asked}"\nsteps:\n  - visit: "${asked}"\n`), asked);
       assert.deepEqual(await loadSteps(yaml), tour, asked);
       assert.deepEqual(readSteps(yaml), tour, asked);

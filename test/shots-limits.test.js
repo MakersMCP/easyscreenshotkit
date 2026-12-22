@@ -800,7 +800,7 @@ test("an address a page sends the browser on to is named by its first 200 charac
     assert.ok(taken.notes.includes(`opened ${origin}/jump and landed on ${`${origin}/landed?${"x".repeat(10_000)}`.slice(0, 200)}`), JSON.stringify(taken.notes).slice(0, 600));
     const steps = path.join(root, "steps.yaml");
     fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - visit: /lead\n`);
-    const demo = await runCli(["demo", "--steps", steps, "--no-gif", "--timeout", "150", "--out", path.join(root, "demo")]);
+    const demo = await runCli(["demo", `${origin}/`, "--steps", steps, "--no-gif", "--timeout", "150", "--out", path.join(root, "demo")]);
     assert.equal(demo.status, 1, demo.stderr.slice(-400));
     assert.ok(demo.stderr.length < 10_000, `the demo printed ${demo.stderr.length} characters`);
     assert.equal(lastLine(demo.stderr), `easyscreenshotkit demo: step 2 (visit): Could not open ${origin}/lead: ${words}.`);
@@ -1404,7 +1404,7 @@ test("a page a redirect sent to a long address is named by its first 200 charact
     ]) {
       const file = path.join(root, `steps-${words.slice(0, 6)}-${steps.length}.yaml`);
       fs.writeFileSync(file, `url: ${origin}/\nsteps:\n${steps}`);
-      const run = await runCli(["demo", "--steps", file, "--no-gif", "--timeout", "120", "--out", path.join(root, "demo")]);
+      const run = await runCli(["demo", `${origin}/`, "--steps", file, "--no-gif", "--timeout", "120", "--out", path.join(root, "demo")]);
       assert.equal(run.status, 1, `${steps}: ${run.stderr.slice(-400)}`);
       assert.equal(lastLine(run.stderr), `easyscreenshotkit demo: ${words}`, steps);
     }

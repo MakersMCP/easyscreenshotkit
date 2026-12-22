@@ -1121,7 +1121,7 @@ test("a demo from a steps file whose page stops answering as a visit step record
   try {
     const steps = path.join(root, "steps.yaml");
     fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n  - visit: /busy\n`);
-    const run = await busyDemo(["--steps", steps, "--out", path.join(root, "demo")]);
+    const run = await busyDemo([`${origin}/`, "--steps", steps, "--out", path.join(root, "demo")]);
     saysBusy(run);
     assert.match(run.stderr, /02 Open \/busy/);
   } finally {
@@ -1180,7 +1180,7 @@ test("a tour's demo.yaml clicks a link by an href that holds characters that sho
     assert.equal(tour.status, 0, tour.stderr);
     const yaml = fs.readFileSync(path.join(dir, "demo.yaml"), "utf8");
     assert.ok(yaml.includes(`click: ${JSON.stringify('a[href="/docs\\200b \\e0041 "]')}`), yaml);
-    const again = await run(["--steps", path.join(dir, "demo.yaml"), "--no-gif", "--json", "--out", path.join(root, "again")]);
+    const again = await run([`${origin}/`, "--steps", path.join(dir, "demo.yaml"), "--no-gif", "--json", "--out", path.join(root, "again")]);
     assert.equal(again.status, 0, again.stderr + again.stdout.slice(0, 2_000));
     const made = JSON.parse(again.stdout);
     assert.ok(made.pages.some((shown) => new URL(shown.url).pathname === docs), JSON.stringify(made.pages));

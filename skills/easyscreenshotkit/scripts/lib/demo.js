@@ -110,31 +110,33 @@ only, on port 80 or 443 unless they are on the scheme, host and port given
 or at https on the host and port of an http address given, and that host and
 port when the address given is on this machine or its network, as a site you
 run there is, with https on 443 of a name under a domain of the internet, as
-intranet.acme.com, or a public IPv4 address given by http on port 80; a
-steps file's url is the address given when the command line gives none. On
-the port given, localhost, 127.0.0.1 and [::1] are the host given when it is
-one of them, where they reach an address of it: from localhost the other
-two, and from 127.0.0.1 or [::1] localhost. Any other name is another host,
-a name under localhost too, though it leads to the same address. Away from
-that host and port, a visit step to localhost, 127.0.0.1, a private network
-or another address of that kind, or to an address of this machine's own on
-the public internet, as its system lists them, to another port of a host on
-the public internet, or to a page that redirects to one or moves on to one
-before it has loaded, stops the demo, and so does a click on a link to a
-page that moves on so; a click on a link to one, or to a page that redirects
-to one, leaves the page where it was, with a note in steps.json, and a frame
-or a window a page opens there is not loaded; a tour leaves such a page out
-and says so. A host whose name does not resolve here or gives no answer in
-10 s is not opened either, and an address given on one stops the demo. A
-host whose name answers both with an address on the public internet and with
-one the demo does not open away from the address given is not opened
-wherever the demo meets it, the address given included, which stops the
-demo, with "on a host whose name answers with an address on the public
-internet, <address>, and with one ...": to take such a site, have the
-machine answer its name with the address you mean alone, as a line in its
-hosts file does. Nothing on update.googleapis.com, where Chrome's own
-reports go, is opened: the browser sends that host past the proxy, and its
-own lookup finds no name for it.
+intranet.acme.com, or a public IPv4 address given by http on port 80. A
+steps file's url is the address given when the command line gives none and
+it is on the public internet; on this machine or its network it stops the
+demo before the browser starts, as a file can come from someone else: give
+that address yourself, beside the steps file. On the port given, localhost,
+127.0.0.1 and [::1] are the host given when it is one of them, where they
+reach an address of it: from localhost the other two, and from 127.0.0.1 or
+[::1] localhost. Any other name is another host, a name under localhost too,
+though it leads to the same address. Away from that host and port, a visit
+step to localhost, 127.0.0.1, a private network or another address of that
+kind, or to an address of this machine's own on the public internet, as its
+system lists them, to another port of a host on the public internet, or to a
+page that redirects to one or moves on to one before it has loaded, stops
+the demo, and so does a click on a link to a page that moves on so; a click
+on a link to one, or to a page that redirects to one, leaves the page where
+it was, with a note in steps.json, and a frame or a window a page opens
+there is not loaded; a tour leaves such a page out and says so. A host whose
+name does not resolve here or gives no answer in 10 s is not opened either,
+and an address given on one stops the demo. A host whose name answers both
+with an address on the public internet and with one the demo does not open
+away from the address given is not opened wherever the demo meets it, the
+address given included, which stops the demo, with "on a host whose name
+answers with an address on the public internet, <address>, and with one
+...": to take such a site, have the machine answer its name with the address
+you mean alone, as a line in its hosts file does. Nothing on
+update.googleapis.com, where Chrome's own reports go, is opened: the browser
+sends that host past the proxy, and its own lookup finds no name for it.
 The browser reaches the network only through a proxy the demo starts for it
 on 127.0.0.1, which holds every other request it makes to the same rule, a
 page's pictures, styles, scripts and data included, as its own DNS over
@@ -234,6 +236,17 @@ function fileId(at) {
     return "";
   }
 }
+
+// What stops a demo whose address is a steps file's own url, `asked`, on
+// this machine or its network, before the browser starts. An address there
+// is opened only as the person who runs the demo gives it, on the command
+// line or as url in the parameters: until 0.2.0 the file's was opened as
+// that one is, so whoever wrote the file chose which program of the
+// person's machine or network the demo opened, clicked in and typed into.
+// The address is given back, up to the length every line names one by, as
+// the parameters write it, which no shell reads.
+const fileAloneWords = (asked) =>
+  `Could not open ${shownAddress(asked)}: it comes from the steps file alone and is on this machine or its network, where a demo opens only the address you give it yourself. If this is the site you mean, give it beside the steps file, on the command line or in the parameters as ${asked.length > ADDRESS_SHOWN ? '"url"' : paramsText({ url: asked }).slice(1, -1)}.`;
 
 // The run's folder, for outdir.js: created when missing, used when it is
 // empty or an earlier demo made it, whose files the new run's replace once
@@ -705,6 +718,7 @@ async function makeDemo(rawUrl, options = {}) {
     const guard = await guardFor(asked);
     if (guard.unresolved) throw unresolvedError(asked, guard);
     if (guard.refused) throw refusedError(asked, guard);
+    if (guard.local && !rawUrl) throw new Error(fileAloneWords(asked));
     fs.mkdirSync(frames);
     chrome = await launch({ args: [`--force-device-scale-factor=${density}`], guard });
     recorder = new Recorder(chrome, { dir: frames, out: target, base: asked, fps, viewport, hide: [...hide, ...(script ? script.hide : [])], clean: tidy, theme, lang, reducedMotion, log });
@@ -867,7 +881,7 @@ async function makeDemo(rawUrl, options = {}) {
     };
     run.write("steps.json", jsonText(manifest, 2) + "\n");
     if (tour) {
-      const header = [`The tour easyscreenshotkit ${version} took of ${new URL(asked).hostname.replace(/^www\./, "")}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${paramsText(againWith(target))}.`];
+      const header = [`The tour easyscreenshotkit ${version} took of ${new URL(asked).hostname.replace(/^www\./, "")}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${paramsText(againWith(target, asked))}.`];
       run.write(TOUR_FILE, toYaml({ url: asked, steps: records.map((record) => asWritten(record.step)) }, header));
     }
   } catch (err) {
@@ -891,10 +905,13 @@ async function makeDemo(rawUrl, options = {}) {
 // folder's name, which a reader typed in a shell. A folder given by its
 // whole path, as makersmcp gives a hosted run its folder on the worker, is
 // named from the start folder too, so the demo.yaml a person downloads
-// names no folder of the worker's (see fromStart() in pick.js).
-const againWith = (dir) => {
+// names no folder of the worker's (see fromStart() in pick.js). url: the
+// address the tour was given, which stands beside the steps, as the one in
+// the file is not opened on this machine or its network where nobody else
+// gives it (see fileAloneWords()).
+const againWith = (dir, url) => {
   const out = fromStart(dir);
-  return { command: "demo", steps: `${out.replace(/[\\/]+$/, "")}${path.sep}${TOUR_FILE}`, out };
+  return { command: "demo", url, steps: `${out.replace(/[\\/]+$/, "")}${path.sep}${TOUR_FILE}`, out };
 };
 
 // The files a run saved, and what it did. tour: whether it was a tour,
@@ -914,7 +931,7 @@ function summary({ dir, manifest, tour = false }) {
   if (manifest.gif) lines.push(`  demo.gif    ${manifest.gif.width}x${manifest.gif.height}, ${manifest.gif.fps} fps, ${mb(manifest.gif.bytes)}`);
   lines.push(`  poster.png  ${manifest.poster.width}x${manifest.poster.height}`);
   lines.push(`  steps.json  ${manifest.steps.length} steps with their start and end, in seconds and frames`);
-  if (tour) lines.push(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText(againWith(dir))}`);
+  if (tour) lines.push(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText(againWith(dir, manifest.url))}`);
   lines.push("");
   for (const step of manifest.steps) lines.push(`  ${clock(step.start).padStart(5)}  ${step.label}`);
   for (const note of manifest.notes) lines.push("", `  Note: ${note}`);
