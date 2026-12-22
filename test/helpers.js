@@ -41,10 +41,13 @@ function onCi() {
 // workflows install ffmpeg, and a runner on which either was not found
 // would pass with every such test skipped. So a test file that needs them
 // calls this before its first test: on CI it stops there, saying what is
-// missing, and elsewhere it does nothing.
+// missing, and elsewhere it does nothing. A job that runs without a browser on
+// purpose says why in EASYSCREENSHOTKIT_TESTS_WITHOUT_CHROME, as test.yml's
+// no-chrome does, and needs ffmpeg alone.
 function missingOnCi() {
   if (!onCi()) return;
-  const missing = [!findChrome() && "no Chrome, Chromium, Edge or Brave", !findFfmpeg() && "no ffmpeg"].filter(Boolean);
+  const without = String(process.env.EASYSCREENSHOTKIT_TESTS_WITHOUT_CHROME || "").trim();
+  const missing = [!without && !findChrome() && "no Chrome, Chromium, Edge or Brave", !findFfmpeg() && "no ffmpeg"].filter(Boolean);
   if (missing.length) throw new Error(`${missing.join(" and ")} found on CI, where every runner has to have Google Chrome and ffmpeg: the tests that need them would be skipped, so this file fails instead`);
 }
 

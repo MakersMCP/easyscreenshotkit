@@ -2649,7 +2649,12 @@ function heldFolder() {
   fs.writeFileSync(preload, HELD);
   const pipe = path.join(root, "pipe");
   assert.equal(spawnSync("mkfifo", [pipe]).status, 0);
-  return { root, preload, env: { ...process.env, HELD_PIPE: pipe } };
+  // The browser and ffmpeg a run looks for before it looks up a name: none of
+  // these runs comes as far as to start either, so both are a stand-in, and
+  // the tests need neither.
+  const tool = path.join(root, "tool");
+  fs.writeFileSync(tool, "#!/bin/sh\necho 'ffmpeg version 8.0'\necho ' V....D libx264 H.264'\n", { mode: 0o755 });
+  return { root, preload, env: { ...process.env, HELD_PIPE: pipe, CHROME_PATH: tool, FFMPEG_PATH: tool } };
 }
 
 test("a run that could not look up the name of the address given ends once it has said so, by its own exit code, while the system still looks for the name", holds, () => {

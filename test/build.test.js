@@ -20,27 +20,29 @@ const { spawnSync } = require("node:child_process");
 
 const CLI = path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/easyscreenshotkit.js");
 const { readObject, build } = require(CLI);
+const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { missingOnCi } = require("./helpers");
 
 // On CI a runner without the browser or ffmpeg fails the file here: a
-// demo's values are run as flags only where ffmpeg is.
+// demo's values are run as flags only where both are.
 missingOnCi();
 
 const { OUT, S, D, CASES, flagsOf, host, exact } = require("./build-cases");
 
 const kit = (argv, input) => spawnSync(process.execPath, [CLI, ...argv], { input, encoding: "utf8", timeout: 60_000 });
 
-// A demo made with flags looks for ffmpeg before it reads its pages.
+// A demo made with flags looks for the browser and for ffmpeg before it reads
+// its pages.
 test("build() refuses each value the kit refuses before any work from the values alone, in the kit's words, as a run with the parameters does, and the same values as flags are refused as before", (t) => {
-  const ffmpeg = Boolean(findFfmpeg());
-  if (!ffmpeg) t.diagnostic("no ffmpeg installed: a demo's values are not run as flags");
+  const lacks = (!findChrome() && "no Chrome, Chromium, Edge or Brave") || (!findFfmpeg() && "no ffmpeg");
+  if (lacks) t.diagnostic(`${lacks} installed: a demo's values are not run as flags`);
   for (const [label, object, words, printed = words, flagWords = printed] of CASES) {
     assert.throws(() => build(readObject(object)), { message: words }, label);
     const name = object.command === "demo" ? "easyscreenshotkit demo" : "easyscreenshotkit";
     const params = kit(["--params", "-"], JSON.stringify(object));
     assert.deepEqual([params.status, params.stderr, params.stdout], [1, `${name}: ${printed}\n`, ""], label);
-    if (object.command === "demo" && !ffmpeg) continue;
+    if (object.command === "demo" && lacks) continue;
     const flags = kit(flagsOf(object));
     assert.deepEqual([flags.status, flags.stderr, flags.stdout], [1, `${name}: ${flagWords}\n`, ""], `${label}, as flags`);
   }

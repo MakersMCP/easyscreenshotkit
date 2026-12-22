@@ -1042,7 +1042,7 @@ chrome.openTab = async (browser, device, options = {}) => {
 // and a synchronous one held the process so that only SIGKILL ended it. A
 // read that is not synchronous lets a stop through, and a pipe that is
 // written to, as --steps <(a generator) gives, is read as before.
-test("a --steps file that is a named pipe waits for its writer, and a stop ends the wait", { skip: (process.platform === "win32" && "no named pipes of that kind on Windows") || (!ffmpeg && "no ffmpeg installed"), timeout: 60_000 }, async () => {
+test("a --steps file that is a named pipe waits for its writer, and a stop ends the wait", { skip: (process.platform === "win32" && "no named pipes of that kind on Windows") || (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || (!ffmpeg && "no ffmpeg installed"), timeout: 60_000 }, async () => {
   const root = tempDir();
   const pipe = path.join(root, "steps.yaml");
   try {
