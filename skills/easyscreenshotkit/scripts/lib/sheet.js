@@ -69,7 +69,7 @@ function sheetHtml(manifest, dir) {
 // picture to show; throws when it cannot be drawn or saved.
 async function renderSheet(chrome, manifest, run) {
   if (!manifest.pages.some((page) => picksFor(page).length)) return null;
-  run.write("sheet.html", sheetHtml(manifest, run.part));
+  run.write("sheet.html", sheetHtml(manifest, run.work));
   const tab = await openTab(chrome, SHEET, { own: true });
   try {
     await navigate(tab, pathToFileURL(run.file("sheet.html")).href);

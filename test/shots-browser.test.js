@@ -136,7 +136,7 @@ test("a run that fails or is stopped leaves the earlier run's files as they were
     const pageTaken = (stderr) => /^01 home {2}\/$/m.test(stderr);
     const pictureMade = () => {
       try {
-        return fs.readdirSync(dir).some((name) => name.startsWith(".easyscreenshotkit-part-") && fs.readdirSync(path.join(dir, name)).some((file) => file.endsWith(".png")));
+        return fs.readdirSync(dir).some((name) => name.startsWith(".easyscreenshotkit-part-") && fs.readdirSync(path.join(dir, name), { recursive: true }).some((file) => file.endsWith(".png")));
       } catch {
         return false;
       }

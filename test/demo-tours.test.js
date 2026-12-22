@@ -22,6 +22,7 @@ const { readSteps } = require("../skills/easyscreenshotkit/scripts/lib/steps");
 const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { makeGif, startVideo, gifIsWhole, mp4Frames } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
+const { kindOf } = require("../skills/easyscreenshotkit/scripts/lib/programs");
 const { checkBackdrop } = require("../skills/easyscreenshotkit/scripts/lib/compose");
 const { readPng, pngOf, serve, near, runUntilOver, tempProblem, missingOnCi, sh, reachAt, mostParsed } = require("./helpers");
 const { CLI, ffmpeg, GREEN, PURPLE, RED, ORANGE, BLUE, TEAL, page, fixture, frameOf, tempDir, unzoomed, snapshot, withNames } = require("./demo-helpers");
@@ -422,6 +423,66 @@ test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its
     }
   } finally {
     server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Every user of the machine can read a command line, and in 0.2.0 ffmpeg's
+// held the whole path of the folder a demo builds its files in. Here the
+// video goes to ffmpeg through a named pipe, so each pass of the GIF waits
+// until its command line has been read.
+test("ffmpeg's command line, which every user of the machine can read, names a demo's files without the folder they are built in, and ffmpeg writes no video over a file that is there", { skip: (!ffmpeg && "no ffmpeg installed") || (process.platform !== "linux" && "a command line is read from /proc") || (kindOf(ffmpeg).script && "a script is given whole paths"), timeout: 120_000 }, async () => {
+  const root = tempDir();
+  // The command lines of the ffmpegs this process has going.
+  const lines = () =>
+    fs.readdirSync("/proc").flatMap((pid) => {
+      try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+        if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) !== process.pid) return [];
+        const words = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").slice(0, -1);
+        return words[0] === ffmpeg ? [words] : [];
+      } catch {
+        return [];
+      }
+    });
+  const seen = async (which) => {
+    for (;;) {
+      const line = lines().find(which);
+      if (line) return line;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  try {
+    const dir = path.join(root, "hidden-0123456789abcdef");
+    const frames = path.join(dir, "frames");
+    fs.mkdirSync(frames, { recursive: true });
+    const whole = path.join(root, "whole.mp4");
+    const made = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10:duration=1", "-pix_fmt", "yuv420p", "-movflags", "+faststart", whole], { encoding: "utf8" });
+    assert.equal(made.status, 0, made.stderr);
+
+    const sink = startVideo(ffmpeg, path.join(dir, "demo.mp4"), { fps: 10, encoder: { args: ["-c:v", "mpeg4"] } });
+    const encode = await seen(() => true);
+    sink.kill();
+    await assert.rejects(sink.end());
+    assert.equal(encode[encode.length - 1], "demo.mp4");
+
+    const pipe = path.join(dir, "piped.mp4");
+    assert.equal(spawnSync("mkfifo", [pipe]).status, 0);
+    const gif = makeGif(ffmpeg, pipe, path.join(dir, "demo.gif"), { dir: frames });
+    const passes = [];
+    for (const last of ["./palette.png", "../demo.gif"]) {
+      passes.push(await seen((words) => words[words.length - 1] === last));
+      await fs.promises.writeFile(pipe, fs.readFileSync(whole));
+    }
+    assert.equal((await gif).width, 960);
+    for (const line of [encode, ...passes]) assert.deepEqual(line.filter((word) => word.includes(root) || word.includes("hidden-")), [], line.join(" "));
+    assert.ok(passes.every((line) => line.includes("../piped.mp4")));
+
+    fs.writeFileSync(path.join(dir, "demo.mp4"), "something of the user's");
+    const over = startVideo(ffmpeg, path.join(dir, "demo.mp4"), { fps: 10, encoder: { args: ["-c:v", "mpeg4"] } });
+    await assert.rejects(over.end(), /^Error: ffmpeg could not write demo\.mp4: /);
+    assert.equal(fs.readFileSync(path.join(dir, "demo.mp4"), "utf8"), "something of the user's");
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

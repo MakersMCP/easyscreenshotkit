@@ -489,7 +489,7 @@ test("a stopped run names its folder with no character that acts on the terminal
   fs.mkdirSync(dir);
   const pictureMade = () => {
     try {
-      return fs.readdirSync(dir).some((name) => name.startsWith(".easyscreenshotkit-part-") && fs.readdirSync(path.join(dir, name)).some((file) => file.endsWith(".png")));
+      return fs.readdirSync(dir).some((name) => name.startsWith(".easyscreenshotkit-part-") && fs.readdirSync(path.join(dir, name), { recursive: true }).some((file) => file.endsWith(".png")));
     } catch {
       return false;
     }

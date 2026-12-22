@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { openShots, prepareDir } = require("../skills/easyscreenshotkit/scripts/lib/shots");
+const { openShots, prepareDir, PICTURE_NAME_MOST } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { openDemo, prepareDemoDir } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { LOCK, stopAll } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
 const { OUT_MOST } = require("../skills/easyscreenshotkit/scripts/lib/options");
@@ -98,7 +98,7 @@ test("a run writes no file through a link that stands in its part folder under t
   fs.writeFileSync(mine, "a file of the user's\n");
   const dir = path.join(root, "shots");
   const run = openShots(dir);
-  fs.symlinkSync(mine, path.join(run.part, "SCREENSHOTS.md"));
+  fs.symlinkSync(mine, path.join(run.work, "SCREENSHOTS.md"));
   run.write("SCREENSHOTS.md", "# Screenshots");
   run.write("SCREENSHOTS.md", "# Screenshots, again");
   run.write("manifest.json", MANIFEST);
@@ -139,7 +139,7 @@ test("a run whose part folder another folder took the place of saves nothing the
   const late = openShots(dir);
   late.write("manifest.json", MANIFEST);
   swap(late);
-  assert.throws(() => late.commit(["manifest.json"]), (err) => err.message === `Could not move this run's files into ${dir}: the folder they were built in is not there any more, or another stands in its place. This run added nothing to the folder.`);
+  assert.throws(() => late.commit(["manifest.json"]), (err) => err.message === `Could not move this run's files into ${dir}: the folder they were built in is not there any more, or another stands in its place. What the folder held before this run is as it was.`);
   whole(late.part);
   assert.deepEqual(parts(dir), [path.basename(late.part)]);
 
@@ -152,7 +152,7 @@ test("a run whose part folder another folder took the place of saves nothing the
   const rename = fs.renameSync;
   fs.renameSync = (from, to) => {
     rename(from, to);
-    if (to !== path.join(dir, "manifest.json")) return;
+    if (path.resolve(to) !== path.join(dir, "manifest.json")) return;
     rename(lock, path.join(root, "away-lock"));
     rename(mine, lock);
   };
@@ -181,7 +181,8 @@ test("earlier files that a failed run could not put back stay in a folder of the
   // back to its own.
   const rename = fs.renameSync;
   fs.renameSync = (from, to) => {
-    if (to === path.join(dir, "manifest.json") || (to === path.join(dir, "02-pricing-desktop.png") && from.includes(`${path.sep}earlier${path.sep}`))) throw Object.assign(new Error("EACCES: permission denied, rename"), { code: "EACCES" });
+    const at = path.resolve(to);
+    if (at === path.join(dir, "manifest.json") || (at === path.join(dir, "02-pricing-desktop.png") && from.includes(`${path.sep}earlier${path.sep}`))) throw Object.assign(new Error("EACCES: permission denied, rename"), { code: "EACCES" });
     rename(from, to);
   };
   let said = "";
@@ -394,7 +395,7 @@ test("a part folder that something holds goes once it is let go, as a run fails 
   let tries = 0;
   t.after(() => (fs.rmSync = remove));
   fs.rmSync = (file, ...rest) => {
-    if (!String(file).includes(`${path.sep}.easyscreenshotkit-part-`)) return remove(file, ...rest);
+    if (!path.resolve(String(file)).includes(`${path.sep}.easyscreenshotkit-part-`)) return remove(file, ...rest);
     tries += 1;
     if (held <= 0) return remove(file, ...rest);
     held -= 1;
@@ -422,6 +423,359 @@ test("a part folder that something holds goes once it is let go, as a run fails 
   stopAll();
   assert.ok(tries >= 1 && tries <= 4, `${tries} tries`);
   assert.deepEqual(parts(dir), [path.basename(stopped.part)]);
+});
+
+// In a folder that others may write to, another user can give a run's part
+// folder another name at any moment and put a link, or another folder of
+// this user's, under the one it had, and do the same with the run's lock and
+// with what an earlier run left. Here that is done right before each single
+// call a run makes to the file system while such a folder is there, once a
+// call, and so is what this user's file manager does with a folder put in the
+// trash: the run's folder goes into that other one (away). No one else can do
+// that with it, as it takes the right to write in it, so there the moment
+// between a look and the move after it is left out. Whatever the run does
+// next, the other folder keeps every file, none of its files comes into the
+// out folder, and what the run says of that one is so. A run of 0.2.0 moved,
+// wrote over and removed files in it.
+const STEPS = ["writeFileSync", "mkdirSync", "rmdirSync", "unlinkSync", "renameSync", "rmSync"];
+const CALLS = ["existsSync", "lstatSync", "statSync", "readdirSync", "readFileSync", ...STEPS];
+const EARLIER = { "01-home-desktop.png": "earlier", "02-pricing-desktop.png": "earlier too", "SCREENSHOTS.md": "earlier", "pwa/screenshots/wide-01.png": "earlier", "pwa/manifest-screenshots.json": "{}", "manifest.json": MANIFEST };
+const NEW = { "01-home-desktop.png": "new", "SCREENSHOTS.md": "new", "pwa/screenshots/wide-01.png": "new", "pwa/manifest-screenshots.json": "{ }", "manifest.json": `${MANIFEST}\n` };
+// A folder of the user's own, with the names a run gives among its files.
+const MINE = Object.fromEntries(["letters/one.txt", "holder.json", "README.txt", ".DS_Store", ...Object.keys(EARLIER)].map((rel) => [rel, `my own ${rel}`]));
+const putAll = (folder, files) => {
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(folder, rel)), { recursive: true });
+    fs.writeFileSync(path.join(folder, rel), text);
+  }
+};
+// The files below a folder with their words, through no link, those below a
+// folder that skip names left out.
+const filesIn = (folder, skip = () => false, rel = "") => {
+  const files = {};
+  for (const entry of fs.readdirSync(path.join(folder, rel), { withFileTypes: true })) {
+    const at = path.join(rel, entry.name);
+    if (skip(entry.name)) continue;
+    if (entry.isDirectory()) Object.assign(files, filesIn(folder, skip, at));
+    else if (entry.isFile()) files[at.split(path.sep).join("/")] = fs.readFileSync(path.join(folder, at), "utf8");
+  }
+  return files;
+};
+const HOUR_AGO = new Date(Date.now() - 3_600_000);
+const aged = (folder) => {
+  for (const name of fs.readdirSync(folder, { recursive: true })) fs.utimesSync(path.join(folder, name), HOUR_AGO, HOUR_AGO);
+  fs.utimesSync(folder, HOUR_AGO, HOUR_AGO);
+};
+
+// One run in root, over an earlier one, with the change made before the call
+// number at (0 for none), or, given turn(), the two names exchanged before
+// each call it says true for and, with steps, only while that call is made:
+// then every look is at the run's own folder and what follows it meets the
+// other. Gives how many calls or exchanges there were, and what the run said.
+// how: the name of the folder changed (name), what stands there before the
+// run (before), what of the run goes wrong (fails, stays), what the user's
+// own folder holds (own), and whether the process can go into no folder
+// (byPath), or the out folder's path is too long for the folder a run adds
+// in its part folder (deep).
+function runWithChange(root, { name, before = () => {}, fails = false, stays = [], own = MINE, byPath = false, deep = false }, { at = 0, kind = "link", turn = null, steps = false } = {}) {
+  const dir = deep ? exact(path.join(root, "shared"), process.platform === "linux" ? 3_850 : 900) : path.join(root, "shared", "shots");
+  // Exchanged are two names in the out folder: another user moves no folder
+  // of this one's to another folder.
+  const mine = path.join(turn && kind === "folder" ? dir : root, "mine");
+  putAll(dir, EARLIER);
+  putAll(mine, own);
+  fs.chmodSync(mine, 0o700);
+  aged(mine);
+  before(dir);
+  // Node.js 22 takes the calls its removal of a folder makes at its first.
+  fs.rmSync(path.join(root, "none"), { recursive: true, force: true });
+  const real = Object.fromEntries(CALLS.map((call) => [call, fs[call]]));
+  const [chdir, wait, now] = [process.chdir, Atomics.wait, Date.now];
+  // By the path and with no such folder, as on Windows, a run has its looks
+  // alone, and the moment between one and the step after it is left out too.
+  const looks = byPath && deep;
+  const { ino } = fs.statSync(mine);
+  let [calls, changed, waited, said] = [0, "", 0, ""];
+  const other = path.join(dir, kind === "link" ? "a-link" : "mine");
+  if (turn && kind === "link") fs.symlinkSync(mine, other);
+  const exchange = (call) => {
+    changed = changed || real.readdirSync(dir).filter((one) => name.test(one)).map((one) => path.join(dir, one))[0] || "";
+    if (!changed || !turn(call) || !real.lstatSync(changed, { throwIfNoEntry: false })) return false;
+    calls++;
+    const between = path.join(dir, "between");
+    real.renameSync(changed, between);
+    real.renameSync(other, changed);
+    real.renameSync(between, other);
+    return true;
+  };
+  const change = (call = "") => {
+    if (turn) return exchange(call);
+    const there = changed ? "" : real.readdirSync(dir).find((one) => name.test(one));
+    if (!there || ++calls !== at || (kind === "away" && call === "renameSync") || (looks && ["unlinkSync", "renameSync", "rmSync"].includes(call))) return false;
+    changed = path.join(dir, there);
+    real.renameSync(changed, path.join(kind === "away" ? mine : dir, `moved-${there}`));
+    if (kind === "link") fs.symlinkSync(mine, changed);
+    else if (kind === "folder") real.renameSync(mine, changed);
+    return true;
+  };
+  for (const call of CALLS) {
+    fs[call] = (...args) => {
+      const met = change(call);
+      if (call === "renameSync" && !args[0].includes("earlier/manifest") && stays.includes(path.relative(dir, path.resolve(args[1])))) throw Object.assign(new Error("EACCES: permission denied, rename"), { code: "EACCES" });
+      try {
+        return real[call](...args);
+      } finally {
+        if (steps && met) exchange(call);
+      }
+    };
+  }
+  // No wait of a run's takes time here.
+  Atomics.wait = (array, index, value, ms) => ((waited += ms), "timed-out");
+  Date.now = () => now() + waited;
+  process.chdir = (to) => {
+    if (byPath) throw new Error("ENOENT: process.chdir");
+    const met = change("chdir");
+    try {
+      chdir(to);
+    } finally {
+      if (steps && met) exchange("chdir");
+    }
+  };
+  try {
+    const run = openShots(dir, { pwa: true });
+    try {
+      for (const [rel, text] of Object.entries(NEW)) run.write(rel, text);
+      if (fails) throw new Error("the site did not answer");
+    } catch (err) {
+      run.abort();
+      throw run.told(err);
+    }
+    run.commit(Object.keys(NEW));
+  } catch (err) {
+    said = err.message;
+  } finally {
+    Object.assign(fs, real);
+    [process.chdir, Atomics.wait, Date.now] = [chdir, wait, now];
+  }
+  // Where the user's folder is now.
+  const behind = [mine, changed].find((at) => at && (fs.lstatSync(at, { throwIfNoEntry: false }) || {}).ino === ino);
+  return { calls, said, dir, behind };
+}
+
+const PART_NAME = /^\.easyscreenshotkit-part-/;
+const DEAD_NAME = /^\.easyscreenshotkit-part-99999999-/;
+const deadPart = (dir) => {
+  const dead = path.join(dir, ".easyscreenshotkit-part-99999999-0123abcd");
+  fs.mkdirSync(path.join(dead, ".part-0123abcd"), { recursive: true });
+  putAll(path.join(dead, "work-0123456789abcdef"), { "01-home-desktop.png": "half", "earlier/SCREENSHOTS.md": "half" });
+  fs.chmodSync(dead, 0o700);
+  aged(dead);
+};
+const staleLockIn = (dir) => {
+  putAll(path.join(dir, LOCK), { "holder.json": `${JSON.stringify({ host: os.hostname(), pid: 99999999, token: "0" })}\n` });
+  aged(path.join(dir, LOCK));
+};
+const LOCK_NAME = new RegExp(`^${LOCK.replace(/\./g, "\\.")}$`);
+for (const [what, how] of Object.entries({
+  "its files in place of an earlier run's": { name: PART_NAME },
+  "its files in place of an earlier run's below a long path": { name: PART_NAME, deep: true },
+  "nothing, as it fails": { name: PART_NAME, fails: true },
+  "nothing below a long path, as it fails": { name: PART_NAME, fails: true, deep: true },
+  "nothing, as its manifest cannot take its place": { name: PART_NAME, stays: ["manifest.json"] },
+  "nothing, as one earlier file cannot go back either": { name: PART_NAME, stays: ["manifest.json", "02-pricing-desktop.png"] },
+  "its files, and takes away what a killed run left": { name: DEAD_NAME, before: deadPart },
+  "its files, its lock changed": { name: LOCK_NAME },
+  "its files, its lock changed for a folder without a holder.json": { name: LOCK_NAME, own: { "letters/one.txt": "my own" }, inside: true },
+  "its files, and takes over a lock that a killed run left": { name: LOCK_NAME, before: staleLockIn },
+})) {
+  for (const byPath of how.inside ? [false] : [false, true]) {
+    test(`a run that saves ${what} touches no file of a folder that another user puts in the place of its own at any moment${byPath ? ", where it cannot go into its folders" : ""}`, { skip: noModes }, (t) => {
+      const root = inRoot(t);
+      let count = 0;
+      const once = (change) => {
+        const place = path.join(root, String(count++));
+        const told = runWithChange(place, { ...how, byPath }, change);
+        const at = change ? `${change.kind}, call ${change.at}: ${told.said}` : told.said;
+        const runs = (one) => /^((moved-)?\.easyscreenshotkit-|a-link$|mine$)/.test(one);
+        assert.ok(told.behind, `the user's folder is gone, ${at}`);
+        const theirs = filesIn(told.behind, runs);
+        // By the path a new file under a name of the run's own can come there.
+        if (byPath) for (const rel of Object.keys(theirs)) if (/^(\.part|work)-/.test(rel)) delete theirs[rel];
+        assert.deepEqual(theirs, how.own || MINE, at);
+        if (!change) assert.deepEqual(parts(told.dir), [], "the run leaves no folder of its own");
+        const holds = filesIn(told.dir, runs);
+        if (!told.said) assert.deepEqual(holds, NEW, at);
+        else if (/(is as it was|added nothing to the folder|pick another folder with --out)\.$|^(Could not save|Nothing was saved) /i.test(told.said) || how.fails) assert.deepEqual(holds, EARLIER, at);
+        else {
+          // Not all of the earlier files could go back: they are where it says.
+          assert.match(told.said, /Some of (the earlier|this run's) files could not be/, at);
+          const all = [told.dir, told.behind].flatMap((one) => Object.values(filesIn(one)));
+          for (const text of Object.values(EARLIER)) assert.ok(all.includes(text), at);
+        }
+        fs.rmSync(place, { recursive: true, force: true });
+        return told.calls;
+      };
+      const calls = once();
+      assert.ok(calls > 20, `${calls} calls`);
+      for (let at = 1; at <= calls; at++) for (const kind of ["link", "folder", "away"]) once({ at, kind });
+      // And as a program does that gives the two names in turn, over and over:
+      // so that each step meets the other folder, and by seeds, for the same
+      // turns each time. By the path a run can take the holder.json of another
+      // folder for its lock's then, and where it has its looks alone (see
+      // runWithChange()) they are not enough.
+      if (byPath && (how.name === LOCK_NAME || how.deep)) return;
+      let turns = 0;
+      for (const kind of ["link", "folder"]) for (const last of ["", "chdir"]) turns += once({ at: `each step ${last}`, kind, steps: true, turn: (call) => STEPS.includes(call) || call === last });
+      for (let seed = 1; seed <= 24; seed++) {
+        for (const kind of ["link", "folder"]) {
+          let n = seed;
+          const turn = () => (n = (n * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648 < [0.5, 0.25, 0.1][seed % 3];
+          turns += once({ at: `seed ${seed}`, kind, turn });
+        }
+      }
+      assert.ok(turns > 50, `${turns} exchanges`);
+    });
+  }
+}
+
+// By the path, what a run reads in its part folder and what it then removes
+// can be of two folders, where another user gives the names in turn.
+test("a run that cannot go into its part folder removes of what is in it the folder it built its files in, and nothing else", { skip: noModes }, (t) => {
+  const dir = path.join(inRoot(t), "shots");
+  const run = openShots(dir);
+  run.write("01-home-desktop.png", "new");
+  fs.writeFileSync(path.join(run.part, "letter.txt"), "mine");
+  const chdir = process.chdir;
+  process.chdir = () => {
+    throw new Error("ENOENT: process.chdir");
+  };
+  try {
+    run.abort();
+  } finally {
+    process.chdir = chdir;
+  }
+  assert.deepEqual(fs.readdirSync(run.part).sort(), [`.part-${run.part.slice(-8)}`, "letter.txt"]);
+});
+
+// On a disk with no place for what macOS notes of a file, macOS can keep it
+// in a file beside that one, "._" and its name, which moves and goes with it.
+// It is done here for each file and folder a run makes, as nobody has run the
+// kit on macOS yet: a run that takes its own folder or its lock for another's
+// by such a file would save nothing on that disk.
+test("the files macOS can leave beside a run's own do not make its folder or its lock another's", { skip: noModes }, (t) => {
+  const dir = path.join(inRoot(t), "shots");
+  putAll(dir, EARLIER);
+  const real = Object.fromEntries(CALLS.map((call) => [call, fs[call]]));
+  const beside = (at) => path.join(path.dirname(at), `._${path.basename(at)}`);
+  const drop = (at) => real.rmSync(beside(at), { force: true });
+  let made = 0;
+  for (const call of ["writeFileSync", "mkdirSync"]) {
+    fs[call] = (at, ...rest) => {
+      const result = real[call](at, ...rest);
+      real.writeFileSync(beside(at), "a note");
+      made += 1;
+      return result;
+    };
+  }
+  fs.renameSync = (from, to) => {
+    real.renameSync(from, to);
+    if (real.existsSync(beside(from))) real.renameSync(beside(from), beside(to));
+  };
+  for (const call of ["unlinkSync", "rmSync"]) fs[call] = (at, ...rest) => (real[call](at, ...rest), drop(at));
+  fs.rmdirSync = (at) => {
+    // Nothing but such files stands in no folder's way there.
+    const names = real.readdirSync(at);
+    if (names.length && names.every((name) => name.startsWith("._"))) for (const name of names) real.unlinkSync(path.join(at, name));
+    real.rmdirSync(at);
+    drop(at);
+  };
+  try {
+    const run = openShots(dir, { pwa: true });
+    for (const [rel, text] of Object.entries(NEW)) run.write(rel, text);
+    run.commit(Object.keys(NEW));
+    const failed = openShots(dir, { pwa: true });
+    failed.write("01-home-desktop.png", "newer");
+    failed.abort();
+  } finally {
+    Object.assign(fs, real);
+  }
+  assert.ok(made > 10, `${made} made`);
+  assert.deepEqual(filesIn(dir, (name) => name.startsWith("._")), NEW);
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => /easyscreenshotkit-/.test(name)), []);
+});
+
+// What a run whose part folder was moved away says of the folder it saves
+// in: not in the system's words that a file in it is not there, nor, stopped
+// with a signal, that the folder is as it was, with the moved one still in it.
+test("a run whose part folder is gone as it fails, or as it is stopped, says that nothing was saved and why", { skip: noModes }, (t) => {
+  const root = inRoot(t);
+  const dir = path.join(root, "shots");
+  const words = `Nothing was saved in ${dir}: the folder this run builds its files in is not there any more, or another stands in its place`;
+  const failed = openShots(dir);
+  const file = failed.file("frames");
+  fs.renameSync(failed.part, path.join(root, "away"));
+  failed.abort();
+  assert.equal(failed.told(new Error(`ENOENT: no such file or directory, open '${file}'`)).message, words);
+  for (const before of [false, true]) {
+    if (before) putAll(dir, EARLIER);
+    const lib = path.join(path.dirname(CLI), "lib");
+    const script = `
+      require(${JSON.stringify(path.join(lib, "outdir.js"))}).stopOnSignals({ name: "easyscreenshotkit" });
+      const run = require(${JSON.stringify(path.join(lib, "shots.js"))}).openShots(${JSON.stringify(dir)});
+      require("node:fs").renameSync(run.part, ${JSON.stringify(path.join(root, `away-${before}`))});
+      process.kill(process.pid, "SIGTERM");
+      setTimeout(() => {}, 20_000);`;
+    const stopped = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 20_000 });
+    assert.deepEqual([stopped.signal, stopped.stderr], ["SIGTERM", `easyscreenshotkit: stopped. ${words}.\n`]);
+  }
+});
+
+// A run's files are in one folder more than in 0.2.0, which the system, where
+// a path takes 1,023 bytes at most on macOS and 4,095 on Linux, has room for
+// only up to a length of the out folder's own path: past it a run makes that
+// folder no more. A name of the longest a run gives, an earlier run's put
+// aside among them, and with a process's number of the most digits a system
+// gives (see ROOM in options.js).
+test("a run makes no path longer than the system takes with the folder it adds in its part folder, and none of that name where there is no room for it", { skip: noModes }, (t) => {
+  const picture = `01-${"n".repeat(PICTURE_NAME_MOST - "01--desktop.png".length)}-desktop.png`;
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  for (const [system, takes, bytes, adds] of [["darwin", 1_023, 800, true], ["darwin", 1_023, 801, false], ...(process.platform === "linux" ? [["linux", 4_095, 3_800, true], ["linux", 4_095, 3_801, false]] : [])]) {
+    Object.defineProperty(process, "platform", { ...platform, value: system });
+    const dir = exact(inRoot(t), bytes);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const real = Object.fromEntries(CALLS.map((call) => [call, fs[call]]));
+    let longest = "";
+    let added = false;
+    const see = (at) => {
+      const whole = path.resolve(String(at));
+      if (Buffer.byteLength(whole) > Buffer.byteLength(longest)) longest = whole;
+      added = added || whole.includes(`${path.sep}work-`);
+    };
+    for (const call of CALLS) {
+      fs[call] = (...args) => {
+        for (const at of call === "renameSync" ? args.slice(0, 2) : args.slice(0, 1)) see(at);
+        return real[call](...args);
+      };
+    }
+    try {
+      for (let i = 0; i < 2; i++) {
+        const run = openShots(dir, { pwa: true });
+        for (const [rel, text] of Object.entries({ ...NEW, [picture]: "new" })) run.write(rel, text);
+        run.commit([...Object.keys(NEW), picture]);
+      }
+      fs.rmSync(dir, { recursive: true });
+      const demo = openDemo(dir);
+      demo.write("frames/compose.html", "the page of the frames");
+      demo.abort();
+    } finally {
+      Object.assign(fs, real);
+    }
+    assert.equal(added, adds, `${system}, ${bytes} bytes`);
+    assert.match(longest, /[/]earlier[/]01-n+-desktop[.]png$/);
+    const most = Buffer.byteLength(longest) + 10 - String(process.pid).length;
+    assert.ok(most <= takes, `${most} bytes: ${longest}`);
+  }
 });
 
 // /proc is there and takes no folder: the system answers a mkdir in it with

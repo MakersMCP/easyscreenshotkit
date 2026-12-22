@@ -288,7 +288,9 @@ function namesOf(options) {
 // compose.js writes in the folder of the frames. Every other path a run
 // makes in that folder is shorter, the lock's
 // .easyscreenshotkit-commit/holder-<pid>-<8 hex digits>.json (outdir.js
-// lock()) too. So the folder takes WHOLE_MOST less that room as a whole
+// lock()) too. The folder in the part folder that a run builds its files in
+// (outdir.js WORK) is not counted, as a run makes none in a folder of a path
+// that long. So the folder takes WHOLE_MOST less that room as a whole
 // path at most: 3918 bytes for the screenshots, 4031 for a demo. Each path
 // was held to 4096 bytes, as given, and failed once the work was under
 // way, in Node's words: a folder of exactly 4096 bytes as it was made,

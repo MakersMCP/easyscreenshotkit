@@ -1550,13 +1550,18 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
     const open = path.join(dir, ".easyscreenshotkit-part-99999999-00000003");
     const link = path.join(dir, ".easyscreenshotkit-part-99999999-00000004");
     const modes = process.platform !== "win32";
+    // Where a run's files are in it, on Windows with no folder of their own.
+    const homeIn = (folder) => path.join(folder, modes && folder !== unmarked ? "work-0123456789abcdef" : "", "01-home-desktop.png");
     for (const folder of [dead, busy, alive, empty, unmarked, ...(modes ? [open] : [])]) {
       fs.mkdirSync(folder, { mode: 0o700 });
-      const inside = folder === empty ? [] : [path.join(folder, "01-home-desktop.png"), ...(folder === unmarked ? [] : [path.join(folder, `.part-${folder.slice(-8)}`)])];
-      if (inside.length) fs.writeFileSync(inside[0], "left");
-      if (inside.length > 1) fs.mkdirSync(inside[1]);
+      const mark = path.join(folder, `.part-${folder.slice(-8)}`);
+      if (folder !== empty) {
+        fs.mkdirSync(path.dirname(homeIn(folder)), { recursive: true });
+        fs.writeFileSync(homeIn(folder), "left");
+        if (folder !== unmarked) fs.mkdirSync(mark);
+      }
       if (folder === open) fs.chmodSync(open, 0o770);
-      if (folder !== busy) for (const at of [...inside, folder]) fs.utimesSync(at, hourAgo(), hourAgo());
+      if (folder !== busy) for (const at of [homeIn(folder), path.dirname(homeIn(folder)), mark, folder].filter((at) => fs.existsSync(at))) fs.utimesSync(at, hourAgo(), hourAgo());
     }
     if (modes) {
       fs.symlinkSync(alive, link);
@@ -1582,11 +1587,11 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
     assert.deepEqual([text("01-home-desktop.png"), text("SCREENSHOTS.md"), text("keep-me.txt"), text("pwa/screenshots/mine.png")], ["new home", "new md", "mine", "mine"]);
     assert.deepEqual([dead, empty, busy, alive, unmarked].map((folder) => fs.existsSync(folder)), [false, false, true, true, true]);
     if (modes) {
-      assert.ok(fs.existsSync(path.join(open, "01-home-desktop.png")), "a folder whose mode is not a run's stays");
+      assert.ok(fs.existsSync(homeIn(open)), "a folder whose mode is not a run's stays");
       fs.rmSync(open, { recursive: true });
     }
     for (const folder of [busy, alive, unmarked]) {
-      assert.ok(fs.existsSync(path.join(folder, "01-home-desktop.png")), folder);
+      assert.ok(fs.existsSync(homeIn(folder)), folder);
       fs.rmSync(folder, { recursive: true });
     }
 

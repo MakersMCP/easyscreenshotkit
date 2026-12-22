@@ -315,6 +315,18 @@ async function pickEncoder(binary, limit = VERSION_MS) {
   return null;
 }
 
+// A run's file as ffmpeg's command line names it, for an ffmpeg started in
+// the folder dir: as that folder has it. Every user of the machine can read
+// a command line, and the whole path holds the name of the folder the run
+// builds its files in, which is for this user alone to know (WORK in
+// outdir.js). A script that stands in for ffmpeg may go to another folder
+// before it starts the program, so it is given the whole path, as every
+// ffmpeg was until 0.2.0, and so is one on Windows, where a program starts in
+// no folder of a path past 258 characters. ffmpeg writes no video and no GIF
+// over a file that is there (-n), whatever such a path leads to.
+const byWhole = (binary) => process.platform === "win32" || Boolean(programs.kindOf(binary).script);
+const nameFor = (binary, file, dir) => (byWhole(binary) ? file : path.relative(dir, file));
+
 // An MP4 written from JPEG frames piped in one after the other. The frames
 // are sRGB; the video is tagged BT.709, which players expect of HD. It has
 // no title: until 0.2.0 the site's name was its title, given to ffmpeg as
@@ -326,10 +338,11 @@ async function pickEncoder(binary, limit = VERSION_MS) {
 // poster.png's text name the site. Returns {write(buffer), end()}; both
 // wait for ffmpeg.
 function startVideo(binary, file, { fps, encoder }) {
+  const dir = path.dirname(file);
   const child = track(spawn(
     binary,
     [
-      "-hide_banner", "-loglevel", "error", "-xerror", "-y",
+      "-hide_banner", "-loglevel", "error", "-xerror", "-n",
       "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "-",
       "-vf", "scale=in_range=full:in_color_matrix=bt601:out_range=tv:out_color_matrix=bt709,format=yuv420p",
       ...encoder.args,
@@ -337,9 +350,9 @@ function startVideo(binary, file, { fps, encoder }) {
       "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
       "-movflags", "+faststart",
       "-metadata", "comment=Recorded with easyscreenshotkit",
-      file,
+      nameFor(binary, file, dir),
     ],
-    { stdio: ["pipe", "ignore", "pipe"], env: wholePath(process.env) },
+    { stdio: ["pipe", "ignore", "pipe"], env: wholePath(process.env), ...(byWhole(binary) ? {} : { cwd: dir }) },
   ));
   let stderr = "";
   let failed = null;
@@ -403,25 +416,27 @@ const GIF_TRIES = [
 // the folder above as a file of that cut name, each ending with 0, and the
 // GIF's pass then found no palette, so a demo into an out folder of 1000
 // or 1100 bytes failed at its end and left that file behind, where 8.0.1
-// and 9.0.2 wrote each whole. The video and the GIF go by their whole
-// paths, which no version cut, about 1150 bytes in such a demo. Each pass
-// decodes the video with GIF_THREADS threads: given none, ffmpeg takes one
-// more than the cores it counts, each with frames of its own. With ffmpeg
-// 8.0.1 on 24 cores, on that video of noise (see ENCODE_THREADS), the
-// palette's pass at 960 pixels took 427 MB at most and the GIF's 315 MB,
-// and with 2 threads 289 MB and 179 MB, each about a second longer.
+// and 9.0.2 wrote each whole. The video and the GIF go as nameFor() gives
+// them: no version cut a whole path of theirs, about 1150 bytes in such a
+// demo. Each pass decodes the video with GIF_THREADS threads: given none,
+// ffmpeg takes one more than the cores it counts, each with frames of its
+// own. With ffmpeg 8.0.1 on 24 cores, on that video of noise (see
+// ENCODE_THREADS), the palette's pass at 960 pixels took 427 MB at most and
+// the GIF's 315 MB, and with 2 threads 289 MB and 179 MB, each about a
+// second longer.
 const GIF_THREADS = 2;
 
 async function makeGif(binary, video, file, { budget = 8 * 1024 * 1024, dir }) {
   const palette = "./palette.png";
-  const input = ["-threads", String(GIF_THREADS), "-i", video];
+  const input = ["-threads", String(GIF_THREADS), "-i", nameFor(binary, video, dir)];
   let last = null;
   try {
     for (const { width, fps } of GIF_TRIES) {
       const scale = `fps=${fps},scale=${width}:-2:flags=lanczos`;
       const made = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-vf", `${scale},palettegen=max_colors=256:stats_mode=full`, "-update", "1", palette], { cwd: dir });
       if (made.code !== 0) throw new Error(`ffmpeg could not make the GIF's palette: ${lastLine(made.stderr)}`);
-      const gif = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-f", "png_pipe", "-i", palette, "-lavfi", `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, "-loop", "0", file], { cwd: dir });
+      fs.rmSync(file, { force: true });
+      const gif = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-n", ...input, "-f", "png_pipe", "-i", palette, "-lavfi", `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, "-loop", "0", nameFor(binary, file, dir)], { cwd: dir });
       if (gif.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${lastLine(gif.stderr)}`);
       const data = fs.readFileSync(file);
       if (!gifIsWhole(data)) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${CUT_SHORT}`);
