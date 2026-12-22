@@ -771,8 +771,11 @@ test("a --background picture that changes while it is judged is told so before a
     if (process.platform === "win32") return;
     fs.writeFileSync(picture, whole);
     forgetGiven();
+    // The run opens it twice: to know it again, and to read it whole once the
+    // page has judged it, which is when the pipe comes.
+    let opens = 0;
     fs.openSync = (at, ...rest) => {
-      if (at === picture) {
+      if (at === picture && ++opens === 2) {
         fs.rmSync(picture);
         assert.equal(spawnSync("mkfifo", [picture]).status, 0);
       }
