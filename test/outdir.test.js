@@ -19,7 +19,7 @@ const { OUT_MOST } = require("../skills/easyscreenshotkit/scripts/lib/options");
 const { exact } = require("./build-cases");
 
 const CLI = path.join(__dirname, "..", "skills", "easyscreenshotkit", "scripts", "easyscreenshotkit.js");
-const MANIFEST = JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.2.1" });
+const MANIFEST = JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.2.2" });
 const noModes = process.platform === "win32" && "Windows keeps no modes";
 const modeOf = (at) => fs.statSync(at).mode & 0o777;
 const inRoot = (t) => {
