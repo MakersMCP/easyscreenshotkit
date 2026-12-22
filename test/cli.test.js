@@ -2082,6 +2082,16 @@ test("a browser or an ffmpeg that cannot be started stops a run before any work 
         for (let i = 0; i < 3; i++) refused({ CHROME_PATH: launcher }, SHOTS, `easyscreenshotkit: google-chrome did not start: ${said}`);
       });
     }
+    // On a busy machine the launcher's cat starts late, and the run, which
+    // waited one second for the words, said to try again.
+    await t.test("a launcher like Google Chrome's that passes on what is wrong two seconds after the program ended", { skip: armSkip || (!fs.existsSync("/bin/bash") && "needs bash") }, () => {
+      fs.mkdirSync(at("late"));
+      fs.copyFileSync(at("arm", "chrome"), at("late", "chrome"));
+      const launcher = at("late", "google-chrome");
+      fs.writeFileSync(launcher, chromeLike.replace("exec cat >&2", "sleep 2; exec cat >&2"), { mode: 0o755 });
+      const line = spawnSync(launcher, { encoding: "utf8" }).stderr.trim().split("\n")[0];
+      refused({ CHROME_PATH: launcher }, SHOTS, `easyscreenshotkit: google-chrome did not start: it printed "${quote(line)}". ${advice}`);
+    });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

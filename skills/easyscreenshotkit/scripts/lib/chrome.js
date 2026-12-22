@@ -1250,13 +1250,14 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     for (let i = 0; i < 20 && browser.closed() && !exited; i++) await sleep(100);
   }
   // What a browser that ended before it answered printed is read to its
-  // end, a second at most, before it is judged: Google Chrome's launcher
-  // on Linux passes it on through cat, which hands over the loader's or
-  // the shell's line a few milliseconds after the browser ended, and a
+  // end, five seconds at most, before it is judged: Google Chrome's
+  // launcher on Linux passes it on through cat, which hands over the
+  // loader's or the shell's line a few milliseconds after the browser
+  // ended, and on a busy machine more than a second after it, and a
   // program a wrapper left running can hold the pipe open.
   if (exited && !answered && child.stderr && !child.stderr.destroyed) {
     await new Promise((done) => {
-      const timer = setTimeout(done, 1_000);
+      const timer = setTimeout(done, 5_000);
       child.stderr.once("close", () => {
         clearTimeout(timer);
         done();
