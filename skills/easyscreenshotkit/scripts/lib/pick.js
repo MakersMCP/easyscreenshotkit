@@ -552,6 +552,22 @@ function quotedWords(text) {
   return `"${String(text).replace(/[\\`"]/g, "\\$&")}"`;
 }
 
+// The folder the run was started in, from which the paths it is given are
+// read: build() judges whole paths alone, and the run judges every path it
+// takes as the whole path the work reads, before any work, a --params-once
+// file left as it was where one is refused (see pathsOf() in options.js).
+// null where the system does not give its path, as it is not there any more
+// where another shell removed it, or as macOS does not where the terminal
+// has no permission for the folder: a run whose paths are whole goes on from
+// there as from any other folder, and one given a relative path is refused.
+function startedIn() {
+  try {
+    return process.cwd();
+  } catch {
+    return null;
+  }
+}
+
 // A folder or a file the kit names for a reader to take up: the folder a
 // summary names, and the folder and the demo.yaml in it that a demo's run
 // again gives, in demo.yaml and in its summary. It is given from the folder
@@ -575,7 +591,10 @@ function quotedWords(text) {
 // names below that folder kept, so the route never goes up. A path with no
 // such folder on its way lies outside, and is given from the real folder of
 // its own folder, its name kept, as the system walks it.
-function fromStart(file, start = process.cwd()) {
+function fromStart(file, start = startedIn()) {
+  // From a folder that is not there any more no route leads anywhere: the
+  // path stays as it is, a whole one.
+  if (start === null) return String(file);
   const full = path.resolve(start, String(file));
   const home = realOf(start);
   const up = (rel) => path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`);
@@ -677,6 +696,10 @@ const WHOLE_MOST = 4095;
 // words, for a failure that names the path: a name in it longer than its
 // disk takes, or the whole of it longer than WHOLE_MOST.
 const TOO_LONG = "its path, or a name in it, is longer than the system takes";
+
+// A web address, given where a file's path is asked for: it names no file,
+// and a part of it, as a signed one's query, can be longer than any name.
+const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 // A path of the user's, as a line the kit prints names it, a summary's
 // folder: each character in it that shows nothing (HIDDEN), which every
@@ -1611,7 +1634,9 @@ function indexNotes(refused = []) {
 module.exports = {
   WHOLE_MOST,
   TOO_LONG,
+  ADDRESS,
   lineOf,
+  startedIn,
   fromStart,
   shownPath,
   paramsText,

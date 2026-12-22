@@ -20,13 +20,13 @@ const sh = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 // Why the kit starts no browser from this temp folder, in its own words, or
 // false, as a test's skip takes it (an empty reason skips the test too): on
 // Linux one whose path holds PATH's delimiter, where the browser's
-// stand-ins could not come first on its PATH, and on Linux and macOS one
-// whose path leaves no room for the socket the browser opens there (see
-// chrome.js). A test that starts a browser from it, or a program in its
-// place, skips with that.
+// stand-ins could not come first on its PATH, and on macOS one whose path
+// leaves no room for the socket the browser opens there (see chrome.js). A
+// test that starts a browser from it, or a program in its place, skips with
+// that.
 function tempProblem(tmp = os.tmpdir()) {
   if (process.platform === "linux" && tmp.includes(path.delimiter)) return `the temp folder's path, ${tmp}, has a ${path.delimiter} in it, which parts the folders of PATH`;
-  if (process.platform !== "win32" && !roomIn(tmp)) return `the temp folder's path, ${tmp}, is too long for the socket the browser opens there`;
+  if (process.platform === "darwin" && !roomIn(tmp)) return `the temp folder's path, ${tmp}, is too long for the socket the browser opens there`;
   return false;
 }
 

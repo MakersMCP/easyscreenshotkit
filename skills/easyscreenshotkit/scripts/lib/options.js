@@ -14,7 +14,7 @@ const path = require("path");
 const { cut, cutJson } = require("./params");
 const { hideRefusal } = require("./steps");
 const { normalizeUrl, parseSizes, pagesAsked, folderFor, PICTURE_NAME_MOST } = require("./shots");
-const { homeOf, WHOLE_MOST } = require("./pick");
+const { homeOf, WHOLE_MOST, ADDRESS } = require("./pick");
 const { backdropOf, PICTURE_FILE } = require("./compose");
 
 // Each option by its flag's name without the two dashes, as the parameters
@@ -220,11 +220,10 @@ function formOf(options) {
   }
 }
 
-// The most any disk takes in one name of a path: 255 characters of UTF-16
-// on NTFS, on Linux too, and 255 bytes on ext4 and APFS, which no more
-// characters fit in. What a name's own disk takes is asked of it once the
-// parameters are taken (onDisk()). The folder a run saves in
-// holds no longer name, by --out or by default, easyscreenshotkit-<site>
+// The most a name in a path may take: 255 characters of UTF-16, as on NTFS,
+// on Linux too, and no more characters fit in the 255 bytes ext4 takes. What
+// a name's own disk takes is asked of it once the parameters are taken
+// (onDisk()). The folder a run saves in holds no longer name, by --out or by default, easyscreenshotkit-<site>
 // or easyscreenshotkit-demo-<site> as shots.js folderFor() makes it from
 // the address's host: a host of 238 characters or more, 233 for a demo's, as
 // a name of the network may have up to 253, made a name no disk takes, and
@@ -237,6 +236,19 @@ function formOf(options) {
 // is the room for what a demo writes in it (pathsOf()).
 const NAME_MOST = 255;
 const WINDOWS = process.platform === "win32";
+
+// The files a demo reads by a path it is given, each with its option and
+// what it is: its steps file and its background picture. A web address given
+// for one is no file's path, and a part of it, as a signed one's query, can
+// be longer than any name: the work says there is no such file.
+function filesRead(options) {
+  if (options.command !== "demo") return [];
+  const picture = String(options.background || "").trim();
+  return [
+    ["--steps", options.steps === undefined ? "" : String(options.steps), "a steps file"],
+    ["--background", PICTURE_FILE.test(picture) ? picture : "", "a picture file"],
+  ].filter(([, file]) => file && !ADDRESS.test(file));
+}
 
 function namesOf(options) {
   const named = (option, value) => {
@@ -252,9 +264,7 @@ function namesOf(options) {
     return;
   }
   const demo = options.command === "demo";
-  if (demo && options.steps !== undefined) named("--steps", options.steps);
-  const picture = String(options.background || "").trim();
-  if (demo && picture && PICTURE_FILE.test(picture)) named("--background", picture);
+  for (const [option, file] of filesRead(options)) named(option, file);
   if (options.out !== undefined) return named("--out", options.out);
   // A demo's address from its steps file, or an address the work refuses.
   if (!options.url) return;
@@ -297,7 +307,7 @@ const OUT_MOST = { screenshots: WHOLE_MOST - ROOM.screenshots, demo: WHOLE_MOST 
 // in .json or .webmanifest; or a path whose first part names no host.
 function fileByForm(value) {
   const text = String(value);
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return false;
+  if (ADDRESS.test(text)) return false;
   if (/^([/.~\\]|[a-z]:)/i.test(text) || text.includes("\\")) return true;
   const first = text.split("/")[0];
   if (first === text) return /\.(json|webmanifest)$/i.test(text);
@@ -315,18 +325,25 @@ const pastWhole = (option, value, whole, what) => `${option} ${cut(value)} is ${
 // easyscreenshotkit-demo-<site> in the folder the run started in; a demo's
 // steps file and its background picture; and the manifest file --pwa-check
 // names by its form. Each is judged as the whole path the work reads, from
-// cwd, the folder the run started in. Given no cwd, as build() is, which
-// makersmcp and MakersMCP-Api judge a call with, only a whole path is
-// judged, and no folder is read. Refused in the kit's words with exit code
-// 1, the work's, as the work failed them: a steps file, a background or a
-// manifest file of 4096 bytes in Node's words, "could not read ...:
-// ENAMETOOLONG: name too long, open '...'", as "no such picture file", and
-// as "Could not read ...: ENAMETOOLONG.", the code alone. Returns options.
+// cwd, the folder the run started in (startedIn() in pick.js), and where the
+// system does not give that folder's path, null, a relative one is refused,
+// the folder by default among them, a demo's too whose steps file names the
+// site. Given no cwd, as build() is, which makersmcp and MakersMCP-Api judge
+// a call with, only a whole path is judged, and no folder is read. Refused
+// in the kit's words with exit code 1, the work's, as the work failed them:
+// a steps file, a background or a manifest file of 4096 bytes in Node's
+// words, "could not read ...: ENAMETOOLONG: name too long, open '...'", as
+// "no such picture file", and as "Could not read ...: ENAMETOOLONG.", the
+// code alone. Returns options.
 function pathsOf(options, cwd) {
   if (options.help || options.version) return options;
-  const whole = (value) => (cwd !== undefined ? path.resolve(cwd, value) : path.isAbsolute(value) && !WINDOWS ? path.resolve(value) : null);
   const refuse = (message) => {
     throw Object.assign(new Error(message), { exitCode: 1 });
+  };
+  const whole = (value) => {
+    if (cwd === undefined) return path.isAbsolute(value) && !WINDOWS ? path.resolve(value) : null;
+    if (cwd === null && !path.isAbsolute(value)) refuse("The folder easyscreenshotkit was started in is not there any more, or the system does not give its path: run it from another folder, or give --out and every other path as a whole path");
+    return cwd === null ? path.resolve(value) : path.resolve(cwd, value);
   };
   if (options.command === "check") {
     const at = fileByForm(options.pwaCheck) ? whole(String(options.pwaCheck)) : null;
@@ -349,29 +366,24 @@ function pathsOf(options, cwd) {
     }
     const at = asked && whole(folderFor(demo ? "easyscreenshotkit-demo" : "easyscreenshotkit", asked));
     if (at && bytes(at) > most) refuse(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(at)}, is ${bytes(at)} bytes as a whole path, and ${writes} with --out`);
-  }
-  if (!demo) return options;
-  if (options.steps !== undefined) {
-    const at = whole(String(options.steps));
-    if (at && bytes(at) > WHOLE_MOST) refuse(pastWhole("--steps", options.steps, at, "a steps file"));
-  }
-  const text = String(options.background || "").trim();
-  if (text && PICTURE_FILE.test(text)) {
-    const at = whole(text);
-    if (at && bytes(at) > WHOLE_MOST) refuse(pastWhole("--background", text, at, "a picture file"));
+  } else if (cwd === null) whole(".");
+  for (const [option, file, what] of filesRead(options)) {
+    const at = whole(file);
+    if (at && bytes(at) > WHOLE_MOST) refuse(pastWhole(option, file, at, what));
   }
   return options;
 }
 
-// Why the disk of the path `value` does not take it, or "": a name in it
-// longer than that disk takes, as ext4 and APFS take 255 bytes, or the
-// whole path, as macOS takes none of 1024 bytes. The disk is asked with
+// Why the disk of the path `value` does not take it, or "": the whole path,
+// with the room a run takes in a folder (`room`, ROOM), longer than the
+// system takes, as macOS takes none of 1024 bytes, or a name in it longer
+// than that disk takes, as ext4 takes 255 bytes. The disk is asked with
 // lstat, which answers ENAMETOOLONG where making the file would and makes
 // nothing; a name past a folder that is not there is not looked at, so each
-// is asked for right under the nearest one that is. No disk takes less than
-// 143 bytes in a name, eCryptfs's, so a shorter one is not at fault.
-const NAME_LEAST = 143;
-function longForDisk(value) {
+// is asked for right under the nearest one that is. The system answers the
+// same for a whole path, so one as long, but of names of one letter, is
+// asked first.
+function longForDisk(value, room = 0) {
   const past = (file) => {
     try {
       fs.lstatSync(file);
@@ -387,9 +399,11 @@ function longForDisk(value) {
     names.unshift(path.basename(at));
     at = path.dirname(at);
   }
+  const size = bytes(whole);
+  const rest = size + room - bytes(at);
+  if (past(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`)) return `is ${size} bytes as a whole path${room ? `, ${size + room} with what easyscreenshotkit makes in it` : ""}, longer than the system takes`;
   const name = names.find((each) => past(path.join(at, each)));
-  if (name !== undefined && bytes(name) > NAME_LEAST) return `holds a name of ${bytes(name)} bytes, longer than its disk takes`;
-  return name !== undefined || past(whole) ? `is ${bytes(whole)} bytes as a whole path, longer than the system takes` : "";
+  return name === undefined ? "" : `holds a name of ${bytes(name)} bytes, longer than its disk takes`;
 }
 
 // Every path a run takes is asked of its disk (longForDisk()) once the
@@ -403,8 +417,8 @@ function onDisk(options) {
   const refuse = (message) => {
     throw Object.assign(new Error(message), { exitCode: 1 });
   };
-  const asked = (option, value) => {
-    const why = longForDisk(value);
+  const asked = (option, value, room) => {
+    const why = longForDisk(value, room);
     if (why) refuse(`${option} ${why}: ${cut(value)}`);
   };
   if (options.command === "check") {
@@ -412,10 +426,8 @@ function onDisk(options) {
     return;
   }
   const demo = options.command === "demo";
-  if (demo && options.steps !== undefined) asked("--steps", options.steps);
-  const picture = String(options.background || "").trim();
-  if (demo && picture && PICTURE_FILE.test(picture)) asked("--background", picture);
-  if (options.out !== undefined) return asked("--out", options.out);
+  for (const [option, file] of filesRead(options)) asked(option, file);
+  if (options.out !== undefined) return asked("--out", options.out, ROOM[options.command]);
   if (!options.url) return;
   let folder;
   try {
@@ -424,7 +436,7 @@ function onDisk(options) {
     // Refused by the work, in its words.
     return;
   }
-  const why = longForDisk(folder);
+  const why = longForDisk(folder, ROOM[options.command]);
   if (why) refuse(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(folder)}, ${why}: give a folder with --out`);
 }
 

@@ -350,7 +350,7 @@ function envTrouble(kind, code) {
   }
   const seen = lookOnPath(name);
   if (seen.file) return "";
-  if (!seen.other) return `${runs}, and no program by that name is on PATH`;
+  if (!seen.other) return `${runs}, and no program by that name is in a folder PATH gives as a whole path`;
   return `${runs}, and ${seen.other}, the ${name} on PATH, is ${inspect(seen.other) || "no program this user may run"}`;
 }
 
@@ -508,7 +508,7 @@ function named(variable, { name, role = name, fix }) {
   if (set.relative) return { name, role, variable, value, file: "", fix, problem: RELATIVE };
   if (bare(value)) {
     const file = set.file || lookOnPath(value).other;
-    return { name, role, variable, value, file, fix, problem: file ? inspect(file) : "and no program by that name is on PATH" };
+    return { name, role, variable, value, file, fix, problem: file ? inspect(file) : "and no program by that name is in a folder your PATH gives as a whole path" };
   }
   return { name, role, variable, value, file: set.file, fix, problem: inspect(set.file) };
 }

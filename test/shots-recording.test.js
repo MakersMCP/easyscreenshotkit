@@ -934,8 +934,9 @@ test("a click that goes back to a page the back/forward cache keeps shows the cl
 // The test goes back itself once the click, the last step, has ended, and
 // waits for the recorder to hear of the move. With the end before, the page
 // shown last lingered and the video was taken as it stood: both pages were
-// left out of it, and the demo was saved without a word.
-test("a page the tab's history brings back after the last step is judged at the demo's end: one that cannot be opened stops the demo, and one that answers is shown", { skip: noBrowser, timeout: 180_000 }, async () => {
+// left out of it, and the demo was saved without a word. A page the cache
+// brought back, heard of before the end holds anything, is judged as well.
+test("a page the tab's history brings back after the last step is judged at the demo's end: one that cannot be opened stops the demo, and one that answers is shown, also one that is back already", { skip: noBrowser, timeout: 180_000 }, async () => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const noStore = { ...html, "Cache-Control": "no-store" };
   const tall = '<div style="height:1400px"></div>';
@@ -946,6 +947,7 @@ test("a page the tab's history brings back after the last step is judged at the 
       if (n === 1) return res.writeHead(200, noStore).end(page(req.url.slice(1), `<h1>${req.url.slice(1)}</h1>${tall}`));
       return setTimeout(() => (req.url === "/gone" ? req.socket.destroy() : res.writeHead(200, noStore).end(page("Late again", `<h1>Late again</h1>${tall}`))), 2_500);
     }
+    if (req.url === "/back") return res.writeHead(200, html).end(page("Back", `<h1>Back</h1>${tall}`));
     if (req.url === "/cookie") return res.writeHead(200, html).end(page("Cookie", `<h1>Cookie</h1><button id="stay" style="font-size:40px">Stay</button>${tall}<script>document.cookie = "seen=" + Date.now() + "; path=/";</script>`));
     res.writeHead(404).end("not found");
   });
@@ -954,7 +956,7 @@ test("a page the tab's history brings back after the last step is judged at the 
   const chrome = await launch();
   try {
     chrome.guard = await guardFor(`${origin}/`);
-    for (const [first, words] of [["/gone", `${origin}/gone could not be opened.`], ["/late", ""]]) {
+    for (const [first, words, title] of [["/gone", `${origin}/gone could not be opened.`], ["/late", "", "Late again"], ["/back", "", "Back"]]) {
       const recorder = new Recorder(chrome, { dir: fs.mkdtempSync(path.join(root, "frames-")), base: `${origin}/` });
       await recorder.open();
       try {
@@ -962,16 +964,16 @@ test("a page the tab's history brings back after the last step is judged at the 
         await recorder.run({ action: "visit", url: "/cookie" });
         await recorder.run({ action: "click", target: { css: "#stay" }, zoom: false });
         await recorder.tab.send("Runtime.evaluate", { expression: "history.back()" });
-        for (let i = 0; i < 400 && !recorder.navAt && !recorder.unready; i++) await sleep(25);
+        for (let i = 0; i < 400 && !(first !== "/back" && recorder.navAt) && !recorder.unready; i++) await sleep(25);
         let ended = "";
         try {
-          await recorder.ending(1.1);
+          await recorder.ending(first === "/back" ? 0 : 1.1);
         } catch (err) {
           ended = err.message;
         }
         assert.equal(ended, words, first);
-        assert.ok(asked[first] >= 2, first);
-        if (!words) assert.deepEqual(recorder.pages.map((one) => [one.url.replace(origin, ""), one.title]).at(-1), ["/late", "Late again"]);
+        assert.ok(asked[first] >= (first === "/back" ? 1 : 2), first);
+        if (!words) assert.deepEqual(recorder.pages.map((one) => [one.url.replace(origin, ""), one.title]).at(-1), [first, title]);
       } finally {
         await recorder.close();
       }

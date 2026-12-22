@@ -2397,9 +2397,10 @@ class Recorder {
   // meanwhile that brings no page, to a refused address, an address of
   // another kind or one answered 204, is let go and the page stays on
   // camera, and one that brings a page is followed and judged, HOLD_PAGES
-  // at most, as the holds of one step follow. Then a move still under way,
-  // waited for as follow() waits, DOC_WAIT_MS at most, is followed and
-  // judged where it brings a page, and let go where it brings none, and else
+  // at most, as the holds of one step follow. Then a move still under way is
+  // waited for off camera, as overtime() waits, DOC_WAIT_MS at most, the video
+  // stopped where the wait begins, and is followed and judged where it brings
+  // a page, and let go where it brings none, and else
   // a document that came with nothing announced and is not made ready, as a
   // page the tab's history brings back after the last step, is judged (see
   // back()): one page more at most, so the end follows HOLD_PAGES and one
@@ -2409,7 +2410,10 @@ class Recorder {
   // a word. Following each move as it came, the end of 50d0742 followed a
   // page that asked for a refused address every 100 ms 283 times, the next
   // move under way each time, until the run's time was up, and saved
-  // nothing in the words for time, which more time would not have helped.
+  // nothing in the words for time, which more time would not have helped. And
+  // with the wait on camera, a page that asked every 200 ms for an address
+  // that answers 204 after 300 ms stood still for 7.5 s more at the end of
+  // the video.
   async ending(seconds) {
     const last = this.take.urls[this.take.urls.length - 1];
     if (last && this.live) {
@@ -2418,9 +2422,14 @@ class Recorder {
     }
     const at = this.navAt;
     if (at && !this.unready && !this.lost()) {
+      const from = this.live;
       const started = Date.now();
+      if (!this.moveOutcome(at)) {
+        this.stopLive(started);
+        this.cutAfter(started);
+      }
       while (Date.now() - started < DOC_WAIT_MS && !this.moveOutcome(at) && !(this.unready >= at) && !this.lost()) await sleep(30);
-      if (this.moveOutcome(at) === "page") return void (await this.follow());
+      if (this.moveOutcome(at) === "page") return void (await this.follow(from));
       if (!(this.unready >= at)) this.navAt = 0;
     }
     if (this.unready && !this.lost()) await this.back();

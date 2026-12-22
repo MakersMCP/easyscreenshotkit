@@ -481,9 +481,9 @@ async function launch({ args = [], guard = null } = {}) {
     proxy.close();
     throw short(blocked) || new Error(`${name} was not started: the proxy the run starts for it on 127.0.0.1, the browser's one way to the network, cannot be reached here (${blocked}), as a firewall that keeps this user from 127.0.0.1 can make it. Let this user connect to its own ports on 127.0.0.1.`);
   }
-  // A browser whose lock has a longer name than room was left for in its
-  // profile (see roomIn) does not start there: it starts again with the
-  // temp folder as its own.
+  // A browser whose lock has a longer name than room was left for (see
+  // roomIn) does not start: it starts again with its profile as its temp
+  // folder by a name that leaves room for any (see tempFor).
   const wait = startWait();
   let tried;
   // The profiles of the starts that gave no browser, removed again once the
@@ -492,7 +492,7 @@ async function launch({ args = [], guard = null } = {}) {
   try {
     tried = await start(binary, { args, own: true, wait: wait.ms, proxy });
     if (tried.profile) profiles.push(tried.profile);
-    if (tried.tooDeep && tried.own) {
+    if (tried.tooDeep && tried.shorter) {
       tried = await start(binary, { args, own: false, wait: wait.ms, proxy });
       if (tried.profile) profiles.push(tried.profile);
     }
@@ -710,18 +710,19 @@ function storedWords(stored, ran, lost) {
   return `The pages stored ${what} in the browser, so the ${ran} stopped before they could fill the disk, and ${lost} saved.`;
 }
 
-// Starts the browser once. On Linux, with own, its profile is its temp
-// folder too, when there is room for its lock's socket there: the browser
-// makes its lock in its temp folder, and in its first seconds a folder for
-// what it downloads for itself, which it leaves behind when it quits or is
-// killed before the download has ended. Both go with the profile then.
+// Starts the browser once. On Linux its profile is its temp folder too, by
+// its whole path or as the folder it starts in (see tempFor, which own is
+// for): the browser makes its lock in its temp folder, and in its first
+// seconds a folder for what it downloads for itself, which it leaves behind
+// when it quits or is killed before the download has ended. Both go with the
+// profile then.
 // wait: how long it has to answer, its version, the order to refuse
 // downloads, whether it preloads and whether it goes through its proxy all
 // within it. proxy: the run's proxy, the browser's one way to the network
-// (see proxy.js). Returns {chrome} once it answers, else {own, tooDeep,
-// silent, refused, preloading, unproxied, late}: whether its profile was
-// its temp folder, whether it ended because its lock's socket did not fit
-// in that folder, whether it was still running, its pipe open, without an
+// (see proxy.js). Returns {chrome} once it answers, else {shorter, tooDeep,
+// silent, refused, preloading, unproxied, late}: whether its temp folder has
+// a shorter name to try, whether it ended because its lock's socket did not
+// fit in that folder, whether it was still running, its pipe open, without an
 // answer when the wait ran out, the error it answered the order to refuse
 // downloads with, what it said of its preloading when that is not off (see
 // preloadingSaid()), why it does not keep to its proxy (see switchesSaid()
@@ -840,7 +841,8 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     const why = FILES_SHORT.has(err.code) ? `: ${programs.SHORT[err.code]}.` : ` (${programs.worded(err)}). Point TMPDIR at a folder this user can write to.`;
     return { stateless: `easyscreenshotkit could not write the browser's Local State, which turns its own DNS over HTTPS off, in the temp folder, ${os.tmpdir()}${why}`, profile };
   }
-  const inProfile = own && process.platform === "linux" && roomIn(profile);
+  const temp = tempFor(profile, own);
+  const inProfile = temp === profile || temp === ".";
   const locksBefore = lockFolders();
   // In the temp folder, the folders the browser may leave there (see
   // removeFetchFolders); none, in a profile that is its temp folder too.
@@ -1031,7 +1033,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
       // read from the folder it starts in. So each path it is handed is
       // whole: its profile, its temp folder and the folders of its PATH
       // (see standIns).
-      { cwd: profile, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: browserEnv(profile, { ...configIn(profile), ...downloads, ...(inProfile ? { TMPDIR: profile } : tempWhole()), ...apart }) },
+      { cwd: profile, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: browserEnv(profile, { ...configIn(profile), ...downloads, ...tempWhole(), ...(temp ? { TMPDIR: temp } : {}), ...apart }) },
     );
   } catch (err) {
     removeProfile(profile);
@@ -1269,11 +1271,11 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
   // there, empty and with no link to it in the profile, and one of its
   // helpers can make the profile again a moment after it went. Both go once
   // the helpers have ended too.
-  const deep = inProfile && removeStrayLocks(new Set(), { dir: profile });
+  const deep = temp === profile && removeStrayLocks(new Set(), { dir: profile });
   await close();
   await sleep(300);
   removeProfile(profile);
-  return { own: inProfile, tooDeep: removeStrayLocks(locksBefore) || deep, silent, refused, preloading, unproxied, late, unstarted, said: exited && !answered ? printed() : "", profile };
+  return { shorter: temp !== null && temp !== ".", tooDeep: removeStrayLocks(locksBefore) || deep, silent, refused, preloading, unproxied, late, unstarted, said: exited && !answered ? printed() : "", profile };
 }
 
 // What the browser says of its preloading, and whether it sends its
@@ -1628,14 +1630,30 @@ function notRun(binary, stderr) {
   return programs.told(place, what);
 }
 
-// The temp folder the browser is handed where its profile is not its temp
-// folder: TMPDIR as a whole path where the run's is named from the folder
-// the run started in, as the browser starts in another (see start()), and
-// nothing to add where it is whole or not set. Windows names its temp folder
-// otherwise.
+// The variables that name a temp folder, each as a whole path where it names
+// one from the folder the run started in, as the browser starts in another
+// (see start()), and nothing to add for one that is whole or not set.
 function tempWhole() {
-  const given = process.env.TMPDIR;
-  return process.platform !== "win32" && given && !path.isAbsolute(given) ? { TMPDIR: path.resolve(given) } : {};
+  const names = process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR", "TMP", "TEMP"];
+  return Object.fromEntries(names.filter((name) => process.env[name] && !path.isAbsolute(process.env[name])).map((name) => [name, path.resolve(process.env[name])]));
+}
+
+// The temp folder a browser on Linux is handed, where it makes its lock's
+// socket, whose path has room for 107 bytes (see roomIn): its profile where
+// the socket has room there, so that all it leaves there goes with the
+// profile, else the run's temp folder, as a whole path, where it has room
+// there, and else ".", the folder the browser starts in, which is its profile
+// again and leaves room however long the path is. A temp folder of a longer
+// path stopped a run until 0.2.0 but where TMPDIR named it from the folder
+// the run started in, where the browser started too. own: false for a
+// browser whose lock did not fit after all, which takes ".". null elsewhere,
+// where the system names the folder.
+function tempFor(profile, own) {
+  if (process.platform !== "linux") return null;
+  if (!own) return ".";
+  if (roomIn(profile)) return profile;
+  const temp = path.resolve(os.tmpdir());
+  return roomIn(temp) ? temp : ".";
 }
 
 // The browser's environment: the run's, with more (see configIn and

@@ -3,7 +3,7 @@
 
 const fs = require("fs");
 const { takeShots, normalizeUrl, schemeHint } = require("./lib/shots");
-const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, fromStart, shownPath } = require("./lib/pick");
+const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, startedIn, fromStart, shownPath } = require("./lib/pick");
 const { stopOnSignals } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
@@ -182,9 +182,9 @@ For a demo video of the site instead, run easyscreenshotkit demo <url>; see
 easyscreenshotkit demo --help.
 
 Needs Node 22 or newer and Chrome, Chromium, Edge or Brave. Set CHROME_PATH
-to pick the browser, as a path or a name on PATH; one the system cannot
-start stops the run before any work, with what is wrong with it, and so
-does one that preloads pages though its profile asks it not to, as a
+to pick the browser, as a whole path or a name on PATH; one the system
+cannot start stops the run before any work, with what is wrong with it, and
+so does one that preloads pages though its profile asks it not to, as a
 Chrome policy can make it, or that does not use that profile, as a snap's
 or a Flatpak's can, which sees a temp folder of its own, or that sends its
 requests or WebRTC's UDP past the run's proxy, or on Linux runs without
@@ -313,20 +313,6 @@ function failed(name, message, { json }) {
   if (json) process.stdout.write(jsonText({ ok: false, error: message }) + "\n");
   process.stderr.write(printed(`${name}: ${lineOf(message)}\n`));
   process.exitCode = 1;
-}
-
-// The folder the run started in, from which the paths it is given are
-// read: build() judges whole paths alone, and the run judges every path it
-// takes as the whole path the work reads, before any work, a --params-once
-// file left as it was where one is refused (see pathsOf() in
-// lib/options.js). undefined where the system cannot say, as for a folder
-// taken away under the run, where the work says what it finds.
-function startedIn() {
-  try {
-    return process.cwd();
-  } catch {
-    return undefined;
-  }
 }
 
 async function main() {

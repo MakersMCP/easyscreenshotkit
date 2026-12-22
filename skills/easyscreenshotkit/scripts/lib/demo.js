@@ -18,7 +18,7 @@ const fs = require("fs");
 const path = require("path");
 const { launch, browserProblem, busy, storedWords, CRASHED } = require("./chrome");
 const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, folderFor, LOSS } = require("./shots");
-const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, fromStart, shownPath, paramsText, ROUTE_ELSEWHERE } = require("./pick");
+const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, startedIn, fromStart, shownPath, paramsText, ROUTE_ELSEWHERE } = require("./pick");
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
 const { pickPages, tourSteps } = require("./tour");
@@ -189,15 +189,15 @@ is stopped with Ctrl-C or a TERM signal leaves an earlier demo there as it
 was and adds nothing.
 
 Needs Node 22 or newer, Chrome, Chromium, Edge or Brave, and ffmpeg. Set
-CHROME_PATH or FFMPEG_PATH to pick them, as a path or a name on PATH; one
-the system cannot start stops the demo before any work, with what is wrong
-with it, and so does a browser that preloads pages though its profile asks
-it not to, as a Chrome policy can make it, or that does not use that
-profile, as a snap's or a Flatpak's can, which sees a temp folder of its
-own, or that sends its requests or WebRTC's UDP past the demo's proxy, or
-on Linux runs without the demo's switches or with its own after them. The
-demo drives the browser over a pipe, so the browser opens no port; the
-demo's one port is that proxy's, on 127.0.0.1.`;
+CHROME_PATH or FFMPEG_PATH to pick them, as a whole path or a name on PATH;
+one the system cannot start stops the demo before any work, with what is
+wrong with it, and so does a browser that preloads pages though its
+profile asks it not to, as a Chrome policy can make it, or that does not
+use that profile, as a snap's or a Flatpak's can, which sees a temp folder
+of its own, or that sends its requests or WebRTC's UDP past the demo's
+proxy, or on Linux runs without the demo's switches or with its own after
+them. The demo drives the browser over a pipe, so the browser opens no
+port; the demo's one port is that proxy's, on 127.0.0.1.`;
 
 // The demo's options where none is given, kept in options.js, whose
 // build() starts a demo's from them (see DEMO_DEFAULTS there, where
@@ -638,9 +638,6 @@ async function makeDemo(rawUrl, options = {}) {
   programs.forget();
   // Read without holding the process: a named pipe that nothing writes to
   // yet waits for as long as it takes, and a stop has to be heard meanwhile.
-  // The paths given, as the run judges them before any work (pathsOf() in
-  // options.js), for a demo made from this module too.
-  pathsOf({ command: "demo", ...(dir ? { out: dir } : {}), ...(stepsFile ? { steps: stepsFile } : {}), background }, process.cwd());
   const script = stepsFile ? await loadSteps(stepsFile) : null;
   const asked = normalizeUrl(rawUrl || (script && script.url) || "");
   // The folder by default, named after the address, or after the steps
@@ -650,7 +647,7 @@ async function makeDemo(rawUrl, options = {}) {
   if (!dir && (rawUrl || (script && script.url))) {
     const named = { command: "demo", url: rawUrl || script.url };
     namesOf(named);
-    pathsOf(named, process.cwd());
+    pathsOf(named, startedIn());
     onDisk(named);
   }
   const backdrop = backdropOf(background);

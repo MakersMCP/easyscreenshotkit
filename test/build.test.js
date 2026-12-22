@@ -278,8 +278,8 @@ const takes = (folder, name) => {
   return true;
 };
 
-// What a name's own disk takes, 255 bytes on ext4 and APFS and 255
-// characters on NTFS, is asked of it once the parameters are taken, before
+// What a name's own disk takes, 255 bytes on ext4 and 255 characters on
+// NTFS, is asked of it once the parameters are taken, before
 // any work (see onDisk() in lib/options.js): each path a run takes, with a
 // name of 256 bytes, is refused in words that name it, by flags and by
 // --params-once, whose file is gone by then as they say, and no folder is
@@ -316,6 +316,77 @@ test("a name its own disk does not take, in a path a run takes, is told before a
       }
     }
     assert.deepEqual(fs.readdirSync(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A web address given where a demo reads a file is no file's path: with a
+// part longer than any name, as a signed address has one, it was told as "a
+// name of 304 characters, longer than the 255 a disk takes in one name", or
+// in the disk's bytes, where a short one is no such file.
+test("a web address given as a demo's steps file or background, however long a part of it, is told as no such file, as a short one is", () => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-address-"));
+  const env = { ...process.env, CHROME_PATH: path.join(root, "no-browser"), FFMPEG_PATH: path.join(root, "no-ffmpeg") };
+  try {
+    for (const part of ["short", "l".repeat(300), "é".repeat(150), "p/".repeat(1500) + "n"]) {
+      const address = (end) => `https://acme.example/${part}${end}`;
+      for (const [args, said] of [
+        [["acme.com", "--background", address(".png")], `--background: no such picture file: ${address(".png")}`],
+        [["--steps", address(".yaml")], `could not read ${address(".yaml")}: no such file`],
+      ]) {
+        const r = spawnSync(process.execPath, [CLI, "demo", ...args], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
+        assert.deepEqual([r.status, r.stderr], [1, `easyscreenshotkit demo: ${said}\n`]);
+      }
+    }
+    assert.deepEqual(fs.readdirSync(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// macOS takes no path of 1024 bytes, however short its names. Below a folder
+// so deep that a name of 250 bytes, which its disk takes, makes the path
+// longer, that name was told as longer than its disk takes, and a folder that
+// left no room for what a run makes in it ended in Node's words,
+// "ENAMETOOLONG: name too long".
+test("a path longer than the system takes as a whole one, with what a run makes in a folder, as macOS takes none of 1024 bytes, is told as that and never as a name in it, before any work", () => {
+  const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
+  const { ROOM } = require("../skills/easyscreenshotkit/scripts/lib/options");
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-mac-"));
+  try {
+    const mac = path.join(root, "mac.js");
+    fs.writeFileSync(mac, `"use strict";
+const fs = require("node:fs");
+const real = { lstatSync: fs.lstatSync, statSync: fs.statSync, mkdirSync: fs.mkdirSync };
+for (const name of Object.keys(real)) fs[name] = (file, ...rest) => {
+  if (Buffer.byteLength(String(file)) > 1023) throw Object.assign(new Error("ENAMETOOLONG: name too long"), { code: "ENAMETOOLONG", syscall: name });
+  return real[name](file, ...rest);
+};
+`);
+    // A folder of 780 bytes, in names of at most 200 letters.
+    let deep = root;
+    for (let left = 780 - Buffer.byteLength(root); left; left = 780 - Buffer.byteLength(deep)) deep = path.join(deep, "d".repeat(left > 202 ? 200 : left - 1));
+    fs.mkdirSync(deep, { recursive: true });
+    const env = { ...process.env, CHROME_PATH: path.join(root, "no-browser"), FFMPEG_PATH: path.join(root, "no-ffmpeg") };
+    const run = (argv) => spawnSync(process.execPath, ["--require", mac, CLI, ...argv], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
+    for (const [key, end, flags, goesOn, room] of [
+      ["out", "", (v) => ["acme.com", "--out", v], /CHROME_PATH/, ROOM.screenshots],
+      ["out", "", (v) => ["demo", "acme.com", "--out", v], /FFMPEG_PATH/, ROOM.demo],
+      ["steps", ".yaml", (v) => ["demo", "--steps", v], /no such file/, 0],
+      ["pwa-check", ".json", (v) => ["--pwa-check", v], /there is no such file/, 0],
+    ]) {
+      const kit = flags("x")[0] === "demo" ? "easyscreenshotkit demo" : "easyscreenshotkit";
+      const at = (size) => path.join(deep, `${"n".repeat(size - 781 - end.length)}${end}`);
+      for (const size of [1031, 1024 - room]) {
+        const r = run(flags(at(size)));
+        assert.deepEqual([r.status, r.stderr], [1, `${kit}: --${key} is ${size} bytes as a whole path${room ? `, ${size + room} with what easyscreenshotkit makes in it` : ""}, longer than the system takes: ${cut(at(size))}\n`]);
+      }
+      const fits = run(flags(at(1023 - room)));
+      assert.equal(fits.status, 1, fits.stderr);
+      assert.match(fits.stderr, goesOn);
+    }
+    assert.deepEqual(fs.readdirSync(deep), []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

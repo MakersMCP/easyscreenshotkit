@@ -1529,6 +1529,12 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
     fs.rmSync(path.join(dir, "03-features-desktop.png"), { recursive: true });
     assert.deepEqual(snapshot(dir), held);
 
+    // A folder of a name no disk takes, which the command line refuses
+    // before any work, is refused in the kit's words for a run made from this
+    // module too, where Node's were "ENAMETOOLONG: name too long, mkdir".
+    const long = path.join(root, "n".repeat(300));
+    assert.throws(() => openShots(long), (err) => err.message === `${long} cannot be made: its path, or a name in it, is longer than its disk takes. Pick another folder with --out.`);
+
     // The part folder of a run killed outright an hour ago goes once a run
     // ends well; one whose process still runs, or that changed lately, stays.
     const dead = path.join(dir, ".easyscreenshotkit-part-99999999-0123abcd");
@@ -1680,6 +1686,30 @@ test("a run's folder: refused when it holds someone else's files, and an earlier
   }
 });
 
+// An earlier run's file is moved aside, 50 bytes deeper, before the new files
+// take its place. The names this kit gives have their room there (see ROOM in
+// options.js); one of an earlier kit's of a longer name in a folder of a deep
+// path does not, and the run ends in the kit's words, the folder as it was.
+test("an earlier run's file whose path gets longer than the system takes as it is put aside ends the run in the kit's words, with the folder as it was", { skip: process.platform !== "linux" && "a path takes 4095 bytes on Linux" }, () => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-aside-"));
+  try {
+    const name = `01-${"n".repeat(200)}-desktop.png`;
+    let dir = root;
+    for (let left = 4095 - 1 - name.length - root.length; left > 0; left = 4095 - 1 - name.length - dir.length) dir = path.join(dir, "d".repeat(left > 202 ? 200 : Math.max(1, left - 1)));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.1.5" }));
+    fs.writeFileSync(path.join(dir, name), "earlier");
+    const before = snapshot(dir);
+    const run = openShots(dir);
+    run.write("01-home-desktop.png", "new");
+    run.write("manifest.json", "{}");
+    assert.throws(() => run.commit(["01-home-desktop.png", "manifest.json"]), (err) => err.message === `Could not move this run's files into ${dir}: ${path.join(dir, name)}: its path, or a name in it, is longer than its disk takes. What the folder held before this run is as it was.`);
+    assert.deepEqual(snapshot(dir), before);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // A browser or an ffmpeg that cannot be started, named by CHROME_PATH or
 // FFMPEG_PATH or found first on PATH, stops a run before any work with the
 // variable or the lookup that gave it, its path, what is wrong with it and
@@ -1810,7 +1840,7 @@ test("a browser or an ffmpeg that cannot be started stops a run before any work 
     });
     await t.test("a path through a file", () => named((program) => at("afile", program), () => `and there is no file there, as ${at("afile")} is a file, not a folder`));
     await t.test("a path where there is nothing", () => named((program) => at("nothing", program), () => "and there is no file there"));
-    await t.test("a name that is not on PATH", () => named("no-program-by-this-name", () => "and no program by that name is on PATH"));
+    await t.test("a name that is not on PATH", () => named("no-program-by-this-name", () => "and no program by that name is in a folder your PATH gives as a whole path"));
     await t.test("a file in a folder this user may not enter", { skip: asRoot && "root enters any folder" }, () => {
       fs.chmodSync(at("locked"), 0o000);
       try {

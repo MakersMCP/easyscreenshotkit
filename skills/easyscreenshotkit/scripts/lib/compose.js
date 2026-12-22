@@ -14,7 +14,7 @@ const { pathToFileURL } = require("url");
 const { openTab, closeTab, navigate, screenshot } = require("./chrome");
 const { planCamera, cameraAt, cursorAt, ringsAt, keyAt, ease, clamp } = require("./motion");
 const { toRgb } = require("./png");
-const { routeOf, readable, TOO_LONG } = require("./pick");
+const { routeOf, readable, TOO_LONG, ADDRESS } = require("./pick");
 const { cut: cutText } = require("./params");
 
 const WIDTH = 1920;
@@ -78,7 +78,7 @@ function backdropOf(value) {
     try {
       fs.statSync(text);
     } catch (err) {
-      if (err.code === "ENAMETOOLONG") throw new Error(`--background: ${cutText(text)}: ${TOO_LONG}`);
+      if (err.code === "ENAMETOOLONG" && !ADDRESS.test(text)) throw new Error(`--background: ${cutText(text)}: ${TOO_LONG}`);
     }
     if (!fs.existsSync(text)) throw new Error(`--background: no such picture file: ${text}`);
     if (!fs.statSync(text).isFile()) throw noPicture(text);

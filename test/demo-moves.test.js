@@ -343,8 +343,15 @@ Recorder.prototype.ending = function (...args) {
 // each such move as it came, about 150 in 52 s, the next one under way each
 // time, ran out the run's time and saved nothing, a hosted worker held 15
 // minutes at the default 900 s. A preload counts what the end follows; the
-// run's own --timeout of 120 s is a bound against a hang alone.
-test("a demo's end lets go a move that brings no page and follows three pages at most: a last click whose page keeps asking for a refused address, an address of its own scheme or a 204 is made", { skip: missing, timeout: 900_000 }, async () => {
+// run's own --timeout of 120 s is a bound against a hang alone. The end waits
+// for what a move brings off camera: a page that asks every 200 ms for an
+// address answered 300 ms later, by a 204 or by a redirect to a refused
+// address, has a move under way at every moment, and the wait for them was
+// recorded, about 7.5 s of a page that stands still, in a video of 8.9 to
+// 9.4 s where 0.1.5's was 1.4 to 1.6 s. And the page a demo ends on stays up
+// its moment though it asks for refused addresses from its load on: held as
+// a click's step holds, to the first move, it was not in the video.
+test("a demo's end lets go a move that brings no page, follows three pages at most and waits for one off camera: a last click whose page keeps asking for a refused address, an address of its own scheme or a 204, at once or 300 ms later, is made, and a last page that asks for them from its load is shown", { skip: missing, timeout: 900_000 }, async () => {
   const page = (title, script) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0;background:rgb(${GREEN.join(",")})"><h1 style="margin:40px;font:48px sans-serif">${title}</h1><button id="go" style="margin:40px;font:40px sans-serif">Go</button><script>${script}</script></body></html>`;
   const every = (ms, target) => `document.getElementById("go").addEventListener("click", () => { let n = 0; setInterval(() => { location.href = ${target}; }, ${ms}); });`;
   const { server, origin } = await serve((req, res) => {
@@ -352,7 +359,13 @@ test("a demo's end lets go a move that brings no page and follows three pages at
     if (req.url === "/refused") return res.writeHead(200, html).end(page("Refused", every(100, '"http://10.0.0.1:8080/" + n++')));
     if (req.url === "/scheme") return res.writeHead(200, html).end(page("Scheme", every(150, '"acme-app://open/" + n++')));
     if (req.url === "/empty") return res.writeHead(200, html).end(page("Empty", every(200, '"/nothing?" + n++')));
+    if (req.url === "/slow") return res.writeHead(200, html).end(page("Slow", every(200, '"/later/nothing?" + n++')));
+    if (req.url === "/away") return res.writeHead(200, html).end(page("Away", every(200, '"/later/away?" + n++')));
+    if (req.url === "/first") return res.writeHead(200, html).end(page("First", ""));
+    if (req.url === "/asks") return res.writeHead(200, html).end(page("Asks", `let n = 0; addEventListener("load", () => setInterval(() => { location.href = "http://10.0.0.1:8080/" + n++; }, 100));`));
     if (req.url.startsWith("/nothing")) return res.writeHead(204).end();
+    if (req.url.startsWith("/later/nothing")) return setTimeout(() => res.writeHead(204).end(), 300);
+    if (req.url.startsWith("/later/away")) return setTimeout(() => res.writeHead(302, { Location: "http://10.0.0.1:8080/x" }).end(), 300);
     res.writeHead(404).end();
   });
   const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-end-"));
@@ -374,10 +387,10 @@ for (const name of ["ending", "follow", "back"]) {
 `,
   );
   try {
-    for (const name of ["refused", "scheme", "empty"]) {
+    for (const name of ["refused", "scheme", "empty", "slow", "away", "asks"]) {
       fs.rmSync(told, { force: true });
       const steps = path.join(root, `${name}.yaml`);
-      fs.writeFileSync(steps, `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n    zoom: false\n`);
+      fs.writeFileSync(steps, name === "asks" ? `url: ${origin}/first\nsteps:\n  - visit: /first\n  - visit: /asks\n    pause: 0\n` : `url: ${origin}/${name}\nsteps:\n  - visit: /${name}\n  - click: "#go"\n    zoom: false\n`);
       const out = path.join(root, name);
       const run = await new Promise((resolve) => {
         const child = spawn(process.execPath, ["--require", preload, CLI, "demo", "--steps", steps, "--no-gif", "--timeout", "120", "--out", out]);
@@ -390,6 +403,11 @@ for (const name of ["ending", "follow", "back"]) {
       const why = `${name}: the end followed ${end.length}; ${run.stderr.slice(-400)}`;
       assert.equal(run.status, 0, why);
       assert.ok(lines.includes("ending") && end.length <= 3, why);
+      const made = JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8"));
+      if (name === "asks") {
+        const last = made.pages.at(-1);
+        assert.ok(last.url.endsWith("/asks") && last.end - last.start >= 0.8, JSON.stringify(made.pages));
+      } else assert.ok(made.video.duration < 5, `${name}: a video of ${made.video.duration} s`);
     }
   } finally {
     server.close();

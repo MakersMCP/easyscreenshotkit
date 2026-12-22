@@ -29,6 +29,7 @@ const { watchFiles, KEPT_FILES, FILE_URL_KEPT, SEEN_FILES } = require("../skills
 const { Recorder, NAV_HOLD, FADE, HOLD_MS } = require("../skills/easyscreenshotkit/scripts/lib/record");
 const { refusalNotes, pageEntries } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { stopAll } = require("../skills/easyscreenshotkit/scripts/lib/outdir");
+const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { readPng, pngOf, serve, near, descendants, relayBrowser, crashingBrowser, runUntilOver, tempProblem, missingOnCi, sh, reachAt, onTestClock } = require("./helpers");
 const { CLI, MAGENTA, page, fixture, runCli, tempDir, preloadedRun, profilesOf, lockOf, stopCli, standIns, endStandIns, turn, navigating, unreachedBy, filesTab, asked, withNames, NOT_GIVEN, OTHER_PORT, noOpenssl } = require("./shots-helpers");
 
@@ -5269,18 +5270,107 @@ test("a browser killed as its run stops leaves no lock folder, though it had rem
 
 // Chrome opens its lock's socket in the temp folder, and a socket's path
 // has room for 107 bytes: under a temp folder with a longer path, it ends
-// before it answers.
-test("a browser that cannot start says why and leaves nothing in the temp folder", { skip: noBrowser || (process.platform === "win32" && "Windows has no such socket"), timeout: 60_000 }, () => {
-  const root = tempDir();
+// before it answers. On Linux the kit gives the browser a temp folder whose
+// path leaves room (see tempFor() in chrome.js), so here the browser is
+// started by a script that gives it the long one again, as a launcher that
+// sets a temp folder of its own does.
+function deepTemp(root) {
   const tmp = path.join(root, "a-temp-folder-whose-path-is-too-long-for-a-socket".padEnd(Math.max(10, 90 - root.length), "x"));
   fs.mkdirSync(tmp);
+  const env = { TMPDIR: tmp, TMP: tmp };
+  if (process.platform !== "linux") return { tmp, env };
+  const script = path.join(root, "browser");
+  fs.writeFileSync(script, `#!/bin/sh\nTMPDIR=${sh(tmp)} exec ${sh(findChrome())} "$@"\n`, { mode: 0o755 });
+  return { tmp, env: { ...env, CHROME_PATH: script } };
+}
+
+test("a browser that cannot start says why and leaves nothing in the temp folder", { skip: noBrowser || (process.platform === "win32" && "Windows has no such socket"), timeout: 60_000 }, () => {
+  const root = tempDir();
+  const { tmp, env } = deepTemp(root);
   try {
-    const run = spawnSync(process.execPath, [CLI, "http://127.0.0.1:9/", "--out", path.join(root, "shots")], { env: { ...process.env, TMPDIR: tmp, TMP: tmp }, encoding: "utf8", timeout: 50_000 });
+    const run = spawnSync(process.execPath, [CLI, "http://127.0.0.1:9/", "--out", path.join(root, "shots")], { env: { ...process.env, ...env }, encoding: "utf8", timeout: 50_000 });
     assert.equal(run.status, 1, run.stderr);
     assert.match(run.stderr, /did not start: the temp folder's path, .*, is too long for the socket it opens there\. Point TMPDIR at a folder with a shorter path\./);
     assert.deepEqual(fs.readdirSync(tmp), []);
     assert.equal(fs.existsSync(path.join(root, "shots")), false);
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// On Linux a temp folder of any path takes a run: the browser's lock, whose
+// socket's path has room for 107 bytes, is made in its profile, named as the
+// folder the browser starts in where the path is too long (see tempFor() in
+// chrome.js). A TMPDIR that names a folder from the one the run starts in, as
+// tmp, took a run of 0.1.5 from any start folder, as the browser started
+// there too; once the browser started in its profile and was given that
+// folder's whole path, a start folder of 63 bytes or more was enough for it
+// not to start, and its lock folder was left behind.
+test("a temp folder whose whole path is too long for the browser's socket, given whole or from a deep start folder, takes a run and nothing is left in it", { skip: noBrowser || (process.platform !== "linux" && "the browser's temp folder is the system's own there"), timeout: 180_000 }, async () => {
+  const { server, origin } = await fixture();
+  const root = tempDir();
+  const deep = path.join(root, "a-start-folder-of-an-ordinary-project", "d".repeat(130));
+  const start = path.join(deep, "start");
+  fs.mkdirSync(path.join(start, "tmp"), { recursive: true });
+  const far = path.join(deep, "t".repeat(200), "t".repeat(200), "tmp");
+  fs.mkdirSync(far, { recursive: true });
+  try {
+    for (const [name, TMPDIR, tmp] of [["relative", "tmp", path.join(start, "tmp")], ["whole", far, far]]) {
+      const out = path.join(root, name);
+      const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", out], { cwd: start, env: { ...process.env, TMPDIR } });
+      assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+      assert.ok(fs.existsSync(path.join(out, "manifest.json")), name);
+      assert.deepEqual(fs.readdirSync(tmp), [], name);
+    }
+    assert.deepEqual(fs.readdirSync(start), ["tmp"]);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A folder that is taken away under a run, as another shell removes the one
+// a terminal is in, is no folder a relative path can be read from, and a run
+// whose paths are whole needs none: 0.1.5's demo was made there, and one of
+// 0.2.0's builds ended in Node's "uv_cwd", with the --params-once file gone.
+test("a run started in a folder that is not there any more, with whole paths, is made as from any other", { skip: noBrowser || (process.platform === "win32" && "Windows keeps a folder a program runs in"), timeout: 180_000 }, async () => {
+  const { server, origin } = await fixture();
+  const root = tempDir();
+  const gone = path.join(root, "gone");
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, `url: ${origin}/\nsteps:\n  - visit: /\n`);
+  const from = (args) =>
+    new Promise((resolve) => {
+      fs.mkdirSync(gone);
+      const child = spawn("sh", ["-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", gone, process.execPath, CLI, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d));
+      child.stdout.resume();
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+  try {
+    const shots = await from([origin, "--pages", "1", "--sizes", "desktop", "--out", path.join(root, "shots")]);
+    assert.equal(shots.status, 0, shots.stderr);
+    if (findFfmpeg()) {
+      const job = path.join(root, "job.json");
+      fs.writeFileSync(job, JSON.stringify({ command: "demo", steps, out: path.join(root, "demo"), "no-gif": true }));
+      const demo = await from(["--params-once", job]);
+      assert.equal(demo.status, 0, demo.stderr);
+      assert.ok(fs.existsSync(path.join(root, "demo", "demo.mp4")));
+    }
+    // A relative path, the folder by default among them, is read from no
+    // folder there: refused before any work, a --params-once file left.
+    const said = "The folder easyscreenshotkit was started in is not there any more, or the system does not give its path: run it from another folder, or give --out and every other path as a whole path";
+    for (const args of [[origin, "--out", "shots"], [origin], ["--pwa-check", "./manifest.json"]]) {
+      const r = await from(args);
+      assert.deepEqual([r.status, r.stderr], [1, `easyscreenshotkit: ${said}\n`], args.join(" "));
+    }
+    const kept = path.join(root, "kept.json");
+    fs.writeFileSync(kept, JSON.stringify({ command: "demo", steps }));
+    const demo = await from(["--params-once", kept]);
+    assert.deepEqual([demo.status, demo.stderr, fs.existsSync(kept)], [1, `easyscreenshotkit demo: ${said}, and ${kept} was left as it was\n`, true]);
+  } finally {
+    server.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -5295,8 +5385,7 @@ test("a browser keeps its crash reports in its profile, not in the home", { skip
   const root = tempDir();
   const home = path.join(root, "home");
   fs.mkdirSync(home);
-  const tmp = path.join(root, "a-temp-folder-whose-path-is-too-long-for-a-socket".padEnd(Math.max(10, 90 - root.length), "x"));
-  fs.mkdirSync(tmp);
+  const deep = deepTemp(root);
   const env = { ...process.env, HOME: home };
   delete env.XDG_CONFIG_HOME;
   delete env.CHROME_CONFIG_HOME;
@@ -5314,7 +5403,7 @@ test("a browser keeps its crash reports in its profile, not in the home", { skip
     return found;
   };
   try {
-    const crashed = spawnSync(process.execPath, [CLI, origin, "--out", path.join(root, "crashed")], { env: { ...env, TMPDIR: tmp, TMP: tmp }, encoding: "utf8", timeout: 50_000 });
+    const crashed = spawnSync(process.execPath, [CLI, origin, "--out", path.join(root, "crashed")], { env: { ...env, ...deep.env }, encoding: "utf8", timeout: 50_000 });
     assert.equal(crashed.status, 1, crashed.stderr);
     assert.match(crashed.stderr, /is too long for the socket it opens there/);
     assert.deepEqual(reports(), []);
