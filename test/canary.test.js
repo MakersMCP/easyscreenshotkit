@@ -403,11 +403,14 @@ test("the canary of I9: the screenshots, a demo and the check, given through --p
 // What the strace above sees, in the README's security notes: the browser
 // still asks the system to start a stand-in with a page's mailto: address,
 // or the name of a scheme of the page's, on its command line, and the
-// system refuses at once. A tool that records the execs that fail sees it
-// there, so a machine that runs the kit for others must not log execve for
-// the users the kit runs as (D6 of the I2 design). Chrome's own stderr then
-// says only "LaunchProcess: failed to execvp:" and the stand-in's name.
-test("the README says a stand-in is still tried with the page's address on its command line, which a record of the execs that fail would see", () => {
+// system refuses at once. A tool that records the arguments of an exec that
+// fails sees it there, as strace and execsnoop do, so a machine that runs
+// the kit for others must not log a start's arguments for the users the kit
+// runs as (D6 of the I2 design). Linux's audit does not see it: it writes
+// the arguments only once an exec has worked, and of one that fails the
+// program's path alone. Chrome's own stderr then says only "LaunchProcess:
+// failed to execvp:" and the stand-in's name.
+test("the README says a stand-in is still tried with the page's address on its command line, which a record of a failed exec's arguments would see", () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
-  assert.ok(readme.includes("When a page's `mailto:` link, a scheme of its own or `news:` is clicked or framed, the browser still tries the stand-in with that address, or the scheme's name, on its command line; the start fails at once, so no program runs, no process holds it and no other user can see it, but a tool that records the starts that fail, as strace or an audit rule on execve does, would see it, so a machine that runs the kit for others must not log execve for the users the kit runs as."), "README");
+  assert.ok(readme.includes("When a page's `mailto:` link, a scheme of its own or `news:` is clicked or framed, the browser still tries the stand-in with that address, or the scheme's name, on its command line; the start fails at once, so no program runs, no process holds it and no other user can see it, but a tool that records the arguments of a start that fails, as strace or an eBPF tracer such as execsnoop does, would see it, so a machine that runs the kit for others must not log a start's arguments for the users the kit runs as."), "README");
 });
