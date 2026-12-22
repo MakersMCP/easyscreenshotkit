@@ -29,7 +29,7 @@ const { shownAddress, digestOf } = require("./address");
 const { clean } = require("./clean");
 const { readInfo, siteName, lostFiles, cutWords, LOSS, CUT_WORDS } = require("./shots");
 const { routeOf, viewOf, viewKey, quotedWords, LONG_LINK } = require("./pick");
-const { pageWords, withoutHidden } = require("./text");
+const { pageWords, IN_PAGE } = require("./text");
 const { ease, clamp, moveDuration, scrollDuration, curve, pointAt } = require("./motion");
 const { lightnessOf } = require("./compose");
 const { sleep, timeLeft } = require("./time");
@@ -180,7 +180,7 @@ const DEEPER = Symbol("deeper");
 // for a CSS selector the browser cannot read, { error: NOT_CSS }.
 const NOT_CSS = "is not a CSS selector the browser can read";
 const LOCATE = `((spec) => {
-  const seen = ${withoutHidden};
+  const seen = ${IN_PAGE};
   const norm = (s) => seen(String(s || "").replace(/[\\u200b\\u2060\\ufeff\\u{e0000}-\\u{e007f}]/gu, "")).replace(/\\s+/g, " ").trim().toLowerCase();
   const shown = (el) => {
     const r = el.getBoundingClientRect();

@@ -8,6 +8,7 @@
 const assert = require("node:assert/strict");
 const os = require("node:os");
 const test = require("node:test");
+const vm = require("node:vm");
 const { withoutHidden, pageWords } = require("../skills/easyscreenshotkit/scripts/lib/text");
 const pick = require("../skills/easyscreenshotkit/scripts/lib/pick");
 const { readInfo, readLinks, readHeadings, readSections, writeMarkdown } = require("../skills/easyscreenshotkit/scripts/lib/shots");
@@ -38,6 +39,27 @@ test("a page's words lose the characters no screen shows and keep those a script
     // is registered for one has a selector past U+E011F.
     [[..."OBEYme42"].map((letter) => `東${spelled(letter)}`).join(""), "東東東東東東東東"],
     ["漢\ufe05字\u{e0120}", "漢字"],
+    // A joiner beside letters that need none, after a letter no screen shows,
+    // after an emoji alone, or two at a time: 112 of them spelled a sentence.
+    ["\u043f\u0440\u0438\u200c\u0432\u200d\u0435\u0442", "\u043f\u0440\u0438\u0432\u0435\u0442"],
+    ["\u03b1\u200d\u03b2 \u00e9\u200da 1\u200c2", "\u03b1\u03b2 \u00e9a 12"],
+    ["ta\u3164\u200dke\u17b4\u200c", "take"],
+    ["\u{1f468}\u200d", "\u{1f468}"],
+    ["\u0645\u06cc\u200c\u200d\u200c\u062e", "\u0645\u06cc\u200c\u062e"],
+    // Nor beside what these only share with a script that needs one: the dots
+    // of an "a" and the tilde of an "n" as characters of their own, a macron
+    // below, French's narrow space, an apostrophe letter, a Japanese comma.
+    ["a\u0308\u200cn\u0303\u200d e\u0331\u200d \u03b1\u0304\u200c", "a\u0308n\u0303 e\u0331 \u03b1\u0304"],
+    ["Oui\u202f\u200c! k\u02bc\u200do \u4e00\u3001\u200d\u4e8c\u3002\u200c", "Oui\u202f! k\u02bco \u4e00\u3001\u4e8c\u3002"],
+    // A selector where it changes nothing, and Mongolian's signs in Latin.
+    ["5\ufe0f don\u2019\ufe00t \u3042\ufe00", "5 don\u2019t \u3042"],
+    ["a\u180b b\u180e \u180e\u1820\u180c\u180d", "a b \u1820\u180c"],
+    ["\u1820\u180e. \u1021\ufe01", "\u1820. \u1021"],
+    // One that shows nothing between a letter and its joiner goes alone.
+    ["\u0647\u200b\u200d.", "\u0647\u200d."],
+    // Tags that spell no flag, and one more after a flag that is whole.
+    ["\u{1f3f4}\u{e0067}\u{e0062}\u{e0078}\u{e007f}", "\u{1f3f4}"],
+    [`\u{1f3f4}${TAG("gbeng")}\u{e007f}\u{e0061}`, `\u{1f3f4}${TAG("gbeng")}\u{e007f}`],
   ];
   for (const [text, left] of gone) assert.equal(withoutHidden(text), left, JSON.stringify(text));
   const kept = [
@@ -52,9 +74,29 @@ test("a page's words lose the characters no screen shows and keep those a script
     "邉\u{e011f}",
     "ᠰᠠᠶ\u180bᠢᠨ",
     `🏴${TAG("gbeng")}${String.fromCodePoint(0xe007f)}`,
+    `🏴${TAG("gbsct")}\u{e007f} and 🏴${TAG("gbwls")}\u{e007f}`,
     "מחירים",
+    // Persian's half-space after a digit, a Latin name and a closing quote:
+    // "20 years old", "Thursday", "PDFs", "books"; and an abbreviation whose
+    // letter keeps its joined form, with and without its vowel sign.
+    "\u06f2\u06f0\u200c\u0633\u0627\u0644\u0647",
+    "\u06f5\u200c\u0634\u0646\u0628\u0647",
+    "PDF\u200c\u0647\u0627",
+    "\u00ab\u06a9\u062a\u0627\u0628\u00bb\u200c\u0647\u0627",
+    "\u0647\u200d.\u0634 \u0647\u064f\u200d.",
+    // A flag, a person at a computer and a heart on fire.
+    "\u{1f3f3}\ufe0f\u200d\u{1f308} \u{1f9d1}\u{1f3fd}\u200d\u{1f4bb} \u2764\ufe0f\u200d\u{1f525}",
+    // Mongolian's vowel separator, after a letter and after its selector.
+    "\u1820\u180e\u1820 \u182d\u180b\u180e\u1820 \u182d\u180f",
+    // Where a mark of Chinese and Japanese stands in its square, and the
+    // dotted form of a letter of Myanmar.
+    "\u3001\ufe00\u3002\ufe01\uff01\ufe00 \u1000\ufe00",
   ];
   for (const text of kept) assert.equal(withoutHidden(text), text, JSON.stringify(text));
+  // In the page, where a step's words are looked for, it is the same.
+  const { IN_PAGE } = require("../skills/easyscreenshotkit/scripts/lib/text");
+  const seen = vm.runInNewContext(IN_PAGE);
+  for (const text of [...gone.flat(), ...kept]) assert.equal(seen(text), withoutHidden(text), JSON.stringify(text));
   assert.equal(pageWords(` \u200b Acme ${spelled("x")} `), "Acme");
   assert.equal(pageWords("\u200b\u2060"), "");
 });
@@ -83,9 +125,11 @@ test("no way out of the kit has a character no screen shows in it: the terminal 
   assert.deepEqual(JSON.parse(params), { out: words });
   assert.equal(printed(printable(params)), params);
   assert.doesNotMatch(readable(encodeURI(words)), UNSEEN);
+  // A joiner beside letters that need none is one of them.
+  for (const filter of [printable, printed, shown, mdText]) assert.equal(filter("\u043f\u200c\u0440\u200d\u0438 \u00e9\u200da \u3164\u200d. \u17b4\u200c."), "\u043f\u0440\u0438 \u00e9a . .", filter.name);
   // What a script or an emoji needs stays, and so do the marks of
   // right-to-left words.
-  for (const needed of ["❤\ufe0f 1\ufe0f\u20e3", "👩\u200d💻", "می\u200cخواهم", "क्\u200dष", "葛\u{e0100}城", "丈\ufe00", "ᠰᠠᠶ\u180bᠢᠨ", "מחירים\u200f", "\u0627\u061c1"]) {
+  for (const needed of ["❤\ufe0f 1\ufe0f\u20e3", "👩\u200d💻", "می\u200cخواهم", "क्\u200dष", "葛\u{e0100}城", "丈\ufe00", "ᠰᠠᠶ\u180bᠢᠨ", "מחירים\u200f", "\u0627\u061c1", "\u06f2\u06f0\u200c\u0633\u0627\u0644\u0647 PDF\u200c\u0647\u0627", "\u3001\ufe00"]) {
     for (const filter of [printable, printed, shown, mdText, shownPath]) assert.equal(filter(needed), needed, `${filter.name}: ${JSON.stringify(needed)}`);
     assert.equal(jsonText(needed), JSON.stringify(needed));
   }

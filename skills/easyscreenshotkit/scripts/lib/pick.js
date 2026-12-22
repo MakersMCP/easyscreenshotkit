@@ -543,10 +543,9 @@ function linePart(text) {
 // a link or a picture, emphasis, HTML, a line through the words, a named or a
 // numbered character, and a heading or a quote at its start. Until 0.2.0 they
 // were not, so a page's title could show a picture of its own, from any
-// address, or a link where the file is viewed. It is easyfontkit's
-// escapeMarkdown() (its lib/text.js) but for where a character stands: a #, a
-// > or a | within a line starts nothing, and most titles hold a |, so each
-// stays as it is, and a table's cell has its | escaped where it is written.
+// address, or a link where the file is viewed. A #, a > or a | within a line
+// starts nothing, and most titles hold a |, so each stays as it is, and a
+// table's cell has its | escaped where it is written.
 // An underscore between two letters or digits starts nothing either and stays,
 // as in a file's name. So does a web address, to be copied as it is: in angle
 // brackets, as the browser writes it, where it holds one of those characters,
