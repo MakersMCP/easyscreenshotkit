@@ -1699,6 +1699,7 @@ module.exports = {
   lineOf,
   startedIn,
   fromStart,
+  realOf,
   shownPath,
   paramsText,
   fold,

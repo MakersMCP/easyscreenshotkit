@@ -24,6 +24,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { killBrowsers, removeProfiles } = require("./chrome");
 const { killChildren } = require("./ffmpeg");
+const { throughLink } = require("./links");
 const { printed, jsonText, lineOf, startedIn } = require("./pick");
 
 // A run's part folder, named by the process that made it.
@@ -77,7 +78,7 @@ function begin(dir, spec) {
   const part = path.join(target, `.easyscreenshotkit-part-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
   let own;
   try {
-    throughLink(dir, target);
+    overNoLink(dir, target);
     makeFolder(dir, target);
     check(dir, target, spec);
     claim(dir, target, spec);
@@ -273,27 +274,10 @@ function makeFolder(dir, target) {
   }
 }
 
-// Whether a link was put in the folder `home` by one whose place that is:
-// this user, the system's own (root), or the user the folder belongs to, as
-// a service that lays out a folder for a run does. Another user who may
-// write in the folder, as in a shared one, is none of these. Windows names
-// no user of a file.
-function rightful(s, home) {
-  if (typeof process.getuid !== "function" || s.uid === process.getuid() || s.uid === 0) return true;
-  const folder = fs.statSync(home, { throwIfNoEntry: false });
-  return Boolean(folder) && s.uid === folder.uid;
-}
-
-// Refuses a folder that a run would save in over a link, as musicfit does. A
-// project or an archive can bring a link, which git, tar and unzip make as
-// this user, and through it a run would write, and remove the files of an
-// earlier run, wherever it leads. So a run saves in no folder through a link
-// at its own name, nor through one on its way that is in the folder the run
-// started in and leads out of it, nor through one another user put there.
-// Any other link on the way is the system's or this user's own, as /tmp is
-// on a Mac. A file in the way and a link that leads nowhere are inTheWay()'s
-// to name.
-function throughLink(dir, target) {
+// Refuses a folder that a run would save in over a link that can lead it
+// elsewhere, by the rule every kit has (links.js). A file in the way and a
+// link that leads nowhere are inTheWay()'s to name.
+function overNoLink(dir, target) {
   try {
     if (inTheWay(target)) return;
   } catch {
@@ -301,31 +285,8 @@ function throughLink(dir, target) {
     // nothing is made or saved there, and makeFolder() says why.
     return;
   }
-  const refuse = (why) => {
-    throw new Error(`Cannot write to ${dir}: ${why}: give the folder itself as --out.`);
-  };
-  const within = (at, folder) => at === folder || at.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
-  for (let at = target; path.dirname(at) !== at; at = path.dirname(at)) {
-    let s;
-    let home;
-    let to;
-    let here;
-    try {
-      s = lstat(at);
-      if (!s || !s.isSymbolicLink()) continue;
-      home = fs.realpathSync.native(path.dirname(at));
-      to = fs.realpathSync.native(at);
-      // None where the run started in a folder that is not there any more.
-      const start = startedIn();
-      here = start === null ? null : fs.realpathSync.native(start);
-    } catch {
-      continue;
-    }
-    if (at === target) refuse("it is a link, and easyscreenshotkit writes to no folder through one");
-    const named = path.isAbsolute(dir) ? at : path.relative(process.cwd(), at) || at;
-    if (here !== null && within(home, here) && !within(to, here)) refuse(`${named}, on its way, is a link that leads out of the folder easyscreenshotkit runs in`);
-    if (!rightful(s, home)) refuse(`${named}, on its way, is a link another user made`);
-  }
+  const why = throughLink(dir, { kit: "easyscreenshotkit", start: startedIn() });
+  if (why) throw new Error(`Cannot write to ${dir}: ${why}.`);
 }
 
 // What stands where the folder a run saves in, or a folder above it, has
@@ -422,7 +383,7 @@ function checkDir(dir, spec) {
   const target = path.resolve(dir);
   const file = inTheWay(target);
   if (file) throw new Error(notAFolder(dir, target, file));
-  throughLink(dir, target);
+  overNoLink(dir, target);
   if (!fs.existsSync(target)) return;
   check(dir, target, spec);
   claim(dir, target, spec);
@@ -528,7 +489,7 @@ function commit(run, outputs) {
   // kind, is not written over. A marker this kind of run accepts passes, so
   // two runs of one kind take turns.
   try {
-    throughLink(run.dir, target);
+    overNoLink(run.dir, target);
     check(run.dir, target, spec);
     if (!isPart(part, run.own)) throw new Error("the folder they were built in is not there any more, or another stands in its place.");
   } catch (err) {

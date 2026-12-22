@@ -1234,10 +1234,16 @@ test("a screenshot that a manifest file names outside its own folder is not read
       fs.symlinkSync(path.join("..", "private", "there.png"), path.join(dir, "link.png"));
       fs.symlinkSync(path.join("..", "private", "gone.png"), path.join(dir, "nowhere.png"));
       fs.symlinkSync(path.join(root, "private"), path.join(dir, "out"));
+      // A .. after a link climbs from where that link leads: these lead to
+      // the folder private/, where by their letters alone they stay in dir.
+      fs.mkdirSync(path.join(root, "private", "deeper"));
+      fs.symlinkSync(path.join("..", "private", "deeper"), path.join(dir, "down"));
+      fs.symlinkSync("down/../there.png", path.join(dir, "up.png"));
+      fs.symlinkSync("down/../gone.png", path.join(dir, "upgone.png"));
       // One that stays in the folder is followed.
       fs.symlinkSync(path.join("shots", "wide.png"), path.join(dir, "own.png"));
     }
-    const outside = ["../private/there.png", "../private/gone.png", "%2e%2e/private/there.png", ...(links ? ["link.png", "nowhere.png", "out/there.png", "out/gone.png"] : [])];
+    const outside = ["../private/there.png", "../private/gone.png", "%2e%2e/private/there.png", ...(links ? ["link.png", "nowhere.png", "out/there.png", "out/gone.png", "up.png", "upgone.png"] : [])];
     const check = (srcs, given = path.join(dir, "manifest.json")) => {
       fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ screenshots: srcs.map((src) => ({ src, sizes: "1920x1080", type: "image/png", form_factor: "wide", label: "Home" })) }));
       const run = spawnSync(process.execPath, [CLI, "--pwa-check", given, "--json"], { encoding: "utf8", timeout: 30_000 });
@@ -1263,6 +1269,32 @@ test("a screenshot that a manifest file names outside its own folder is not read
     assert.deepEqual(report.desktop, links ? [1, 2, 3, 4] : [1, 2, 3]);
     assert.deepEqual(report.unchecked, []);
     assert.ok(report.problems.includes(`Screenshot ${links ? 5 : 4} (shots/gone.png): could not be loaded (there is no file ${path.join(path.dirname(given), "shots", "gone.png").replace(/[\\`]/g, "\\$&")}).`), report.problems.join("\n"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A chain of links of any length, whose last leads out of the folder: the
+// system follows 40 of one path on Linux and 32 on macOS, and where the walk
+// down them ended with a link still to follow, its picture was read.
+test("no chain of links has the check read a picture outside the manifest file's folder, however long it is", { skip: process.platform === "win32" && "Windows lets few users make a link", timeout: 60_000 }, () => {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-chain-"));
+  try {
+    fs.mkdirSync(path.join(root, "site"));
+    fs.writeFileSync(path.join(root, "there.png"), pngHead(1234, 777));
+    const longest = 130;
+    for (let n = 1; n <= longest; n++) fs.symlinkSync(n === 1 ? "../there.png" : `${n - 1}.png`, path.join(root, "site", `${n}.png`));
+    const lengths = Array.from({ length: longest }, (_, i) => i + 1);
+    for (let at = 0; at < longest; at += 8) {
+      const some = lengths.slice(at, at + 8);
+      const file = path.join(root, "site", "manifest.json");
+      fs.writeFileSync(file, JSON.stringify({ screenshots: some.map((n) => ({ src: `${n}.png`, sizes: "1234x777", type: "image/png" })) }));
+      const run = spawnSync(process.execPath, [CLI, "--pwa-check", file, "--json"], { encoding: "utf8", timeout: 30_000 });
+      const report = JSON.parse(run.stdout);
+      assert.deepEqual(report.screenshots.map((shot) => shot.image), some.map(() => null), `${some}`);
+      // Said to lead out while it can be told, and then as the system does.
+      report.screenshots.forEach((shot, i) => assert.ok(["it is outside the manifest file's folder", ...(some[i] > 30 ? ["ELOOP"] : [])].includes(shot.unread || shot.error), `${some[i]}: ${shot.unread || shot.error}`));
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -223,6 +223,7 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
   fs.symlinkSync("../elsewhere", path.join(project, "out"));
   fs.symlinkSync("real", path.join(project, "inside"));
   fs.symlinkSync("project", path.join(root, "alias"));
+  fs.symlinkSync("project/out", path.join(root, "users"));
   const was = process.cwd();
   try {
     for (const [cwd, at, why] of [
@@ -236,6 +237,8 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
       // The start folder named through a link of the user's: the link in it
       // still leads out of it.
       [project, path.join(root, "alias", "out", "shots"), `${path.join(root, "alias", "out")}, on its way, ${OUT}`],
+      // One of the user's own that leads through it.
+      [project, "../users/shots", `${path.join("..", "users")}, on its way, leads through${OUT.slice("is".length)}`],
     ]) {
       process.chdir(cwd);
       for (const open of [prepareDir, openShots, prepareDemoDir, openDemo]) assert.throws(() => open(at), (err) => err.message === `Cannot write to ${at}: ${why}`, `${open.name} ${at}`);
@@ -264,6 +267,30 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
   whole();
 });
 
+// The system names no place for such a start folder, and with that a link was
+// taken for none in this release's first form.
+test("a link is refused as well where the start folder is below one this user may not look in", { skip: noModes || (process.getuid() === 0 && "root looks in every folder") }, (t) => {
+  const root = fs.realpathSync.native(inRoot(t));
+  const closed = path.join(root, "closed");
+  const elsewhere = path.join(root, "elsewhere");
+  fs.mkdirSync(path.join(closed, "start"), { recursive: true });
+  fs.mkdirSync(elsewhere);
+  const link = path.join(root, "shots");
+  fs.symlinkSync(elsewhere, link);
+  const was = process.cwd();
+  try {
+    process.chdir(path.join(closed, "start"));
+    fs.chmodSync(closed, 0);
+    for (const open of [prepareDir, openShots, prepareDemoDir, openDemo]) assert.throws(() => open(link), (err) => err.message === `Cannot write to ${link}: ${LINK}`, open.name);
+    // Below it, as any link of this user's out of the start folder.
+    prepareDir(path.join(link, "new"));
+  } finally {
+    fs.chmodSync(closed, 0o700);
+    process.chdir(was);
+  }
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
+});
+
 test("a link put at the out folder's name while the run works is not gone through: the run puts no file in place", { skip: noModes }, (t) => {
   const root = inRoot(t);
   const dir = path.join(root, "shots");
@@ -288,7 +315,7 @@ function ownedBy(whose, body) {
     fs[name] = (at, ...rest) => {
       const s = real[name](at, ...rest);
       const uid = s && whose(path.resolve(String(at)));
-      return uid === undefined || !s ? s : Object.assign(s, { uid });
+      return uid === undefined || !s ? s : Object.assign(s, { uid: typeof s.uid === "bigint" ? BigInt(uid) : uid });
     };
   }
   try {

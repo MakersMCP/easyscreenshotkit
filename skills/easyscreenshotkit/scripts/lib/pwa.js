@@ -27,7 +27,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { pngSize } = require("./png");
-const { oneLine, linePart, quotedWords, paramsText, TOO_LONG, WHOLE_MOST } = require("./pick");
+const { oneLine, linePart, quotedWords, paramsText, realOf, TOO_LONG, WHOLE_MOST } = require("./pick");
 const { pageWords, withoutHidden } = require("./text");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
 const version = require("./version");
@@ -656,35 +656,44 @@ const DATA = /^data:([^,]*?)(;base64)?,(.*)$/is;
 // web address.
 const fromWeb = (src, base) => Boolean(base.url || /^https?:\/\//i.test(src));
 
-// Where a path on this machine leads once each link on it is followed, also
-// where nothing is there: the place of the nearest folder above that is
-// there, with the rest of the names, a link that leads to nothing followed
-// too. At most 40 links, as Linux follows.
+// The most links the walk of leadsTo() follows on one path, as Linux does.
+const MOST_LINKS = 40;
+
+// Where a path on this machine leads once each link on it is followed, name
+// by name from the root as the system goes: a .. after a link climbs from
+// where that link leads, and a link that leads to nothing is followed too,
+// so a place is told alike whether a file is there or not. No link is left
+// in what it gives, and that is the path the check judges and then reads.
+// The system's own realpath() names no place where nothing is there, nor
+// for a link that leads by a folder whose whole path is longer than the
+// system takes, though the system follows that one; realOf() (pick.js) asks
+// it for the letters the disk keeps alone.
 function leadsTo(file) {
-  let at = path.resolve(file);
-  let rest = "";
-  for (let links = 0; links < 40; ) {
-    try {
-      return path.join(fs.realpathSync.native(at), rest);
-    } catch {
-      // Nothing is there, or it may not be looked at.
+  const names = (text) => text.split(path.sep === "\\" ? /[\\/]/ : "/").filter((name) => name && name !== ".").reverse();
+  const whole = path.resolve(file);
+  let at = path.parse(whole).root;
+  // What is still to walk, the next name last.
+  const left = names(whole.slice(at.length));
+  for (let links = 0; left.length; ) {
+    const name = left.pop();
+    if (name === "..") {
+      at = path.dirname(at);
+      continue;
     }
-    let to = null;
+    at = path.join(at, name);
+    let to;
     try {
       to = fs.readlinkSync(at);
     } catch {
-      // No link.
-    }
-    if (to !== null) {
-      at = path.resolve(leadsTo(path.dirname(at)), to);
-      links++;
+      // No link, or nothing the system would go through either.
       continue;
     }
-    if (path.dirname(at) === at) break;
-    rest = path.join(path.basename(at), rest);
-    at = path.dirname(at);
+    if (++links > MOST_LINKS) throw Object.assign(new Error("ELOOP: too many links lead on from one another"), { code: "ELOOP" });
+    const { root } = path.parse(to);
+    at = path.isAbsolute(to) ? path.resolve(at, root) : path.dirname(at);
+    left.push(...names(to.slice(root.length)));
   }
-  return path.join(at, rest);
+  return realOf(at);
 }
 
 // Why the check does not read a screenshot's file that a manifest file
