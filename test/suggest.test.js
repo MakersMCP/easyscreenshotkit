@@ -54,6 +54,20 @@ test("a demo's run again, in demo.yaml and its summary, is the parameters with t
   assert.doesNotMatch(text, /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{202a}-\u{202e}`]/u);
 });
 
+// The summary goes to the terminal, and so into the log of a job. Until 0.2.0
+// it named no address there.
+test("a demo's run again names no address with a user name and a password or a query in it, which can hold a key: it says that the address is to be given", () => {
+  const recorded = { video: { width: 1920, height: 1080, fps: 30, duration: 4 }, gif: null, poster: { width: 1920, height: 1080 }, steps: [], notes: [] };
+  const again = (url) => demo.summary({ dir: "demo", manifest: { ...recorded, url }, tour: true }).split("\n").find((line) => line.startsWith("  demo.yaml"));
+  const steps = `./demo${path.sep}demo.yaml`;
+  for (const url of ["http://ada:pw1234@127.0.0.1:4813/", "https://ada@acme.com/", "http://127.0.0.1:8888/lab?token=abc", "https://acme.com/?a#/plants"]) {
+    assert.equal(again(url), `  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText({ command: "demo", steps, out: "./demo" })} and the address you gave this demo as "url"`, url);
+  }
+  for (const url of ["https://acme.com/", "http://127.0.0.1:4813/app/#/plants?x", "https://acme.com/@ada"]) {
+    assert.equal(again(url), `  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText({ command: "demo", url, steps, out: "./demo" })}`, url);
+  }
+});
+
 test("the words a run gives beside a #route link name no flag to type after it, as they said --page", () => {
   assert.equal(ROUTE_LINK, "a #route, which the tour does not follow: give it as a page");
   assert.deepEqual(demo.routesNote([{ url: "https://acme.com/app/#/plants", reason: ROUTE_LINK }, { url: "https://acme.com/app/#/x$(id)", reason: ROUTE_LINK }]), ["Left out /app/#/plants and /app/#/x$(id): #routes, which the tour does not follow: give one as a page."]);

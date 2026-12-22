@@ -152,6 +152,18 @@ test("a steps file's own url on this machine or its network stops the demo befor
     const long = `${origin}/${"a".repeat(300)}`;
     const cut = await run(["demo", "--steps", file(long)], { cwd: root, env });
     assert.deepEqual([cut.status, cut.stderr], [1, words("x").replace("open x:", `open ${long.slice(0, 200)}:`).replace('"url": "x".', '"url".')]);
+    // One with a user name and a password in it is named without them, as a
+    // log of the run would keep them.
+    const user = await run(["demo", "--steps", file(`http://ada:pw1234@127.0.0.1:${port}/pay?to=a`)], { cwd: root, env });
+    assert.deepEqual([user.status, user.stderr], [1, words("x").replace("open x:", `open ${origin}/pay?to=a:`).replace('"url": "x".', '"url", as the file has it.')]);
+    // Behind a proxy in fake-ip mode every name answers in one range, and
+    // what is behind the name cannot be told: the words said that it is on
+    // this machine or its network.
+    await withNames({ "proxied.example": "198.18.0.3" }, () =>
+      assert.rejects(makeDemo("", { steps: file("http://proxied.example/"), dir: path.join(root, "fake") }), {
+        message: 'Could not open http://proxied.example/: it comes from the steps file alone and its name answers at 198.18.0.3, in the range a proxy in fake-ip mode gives every name, 198.18.0.0/15, so it can be on this machine or its network, where a demo opens only the address you give it yourself. If this is the site you mean, give it beside the steps file, on the command line or in the parameters as "url": "http://proxied.example/".',
+      }),
+    );
     assert.deepEqual([seen, fs.existsSync(started), fs.readdirSync(root).sort()], [[], false, ["browser", "steps.yaml"]]);
     // Given beside the file, the address goes on to the browser, and so
     // does a file's own on the public internet.

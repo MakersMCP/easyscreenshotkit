@@ -144,13 +144,15 @@ it refuses nothing more; a value that does not parse stops every command
 before any work, with exit code 2.
 
 An address of another kind that a page goes to, such as mailto:, is no
-page to open, and its notes say so: on Linux the browser hands it to no
-program of the machine, and on macOS and Windows it can hand it to the
-mail program there. A redirect to one is not followed. A page that goes
-to one before anything of it is drawn, or an address that redirects to
-one, is refused, as one that goes to a file then is: a --page, a page of
-the tour and, above one page, the address given are left out, and with
-one page the address given stops the run.
+page to open, and its notes say so. On Linux the browser hands it to no
+program of the machine. On macOS and Windows the page's own move to one is
+cancelled, but one that a frame of another site makes can still open the
+mail program there. A redirect to one is not followed. A page that goes to
+one before anything of it is drawn is refused, as one that goes to a file
+then is, but on macOS and Windows, where it goes on loading and is taken;
+an address that redirects to one is refused everywhere. A --page, a page
+of the tour and, above one page, the address given are then left out, and
+with one page the address given stops the run.
 
 When the address given is another page than the home page, or a #route of
 it, a home page that answers an error or a bot check, or cannot be opened,

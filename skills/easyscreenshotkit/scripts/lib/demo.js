@@ -162,15 +162,18 @@ any work, with exit code 2.
 
 A click on a link to an address of another kind, such as mailto:, or to
 a page that redirects to one, or a page that goes to one, leaves the page
-where it is, with a note in steps.json: on Linux the browser hands it to
-no program of the machine, and on macOS and Windows it can hand it to the
-mail program there; a redirect to one is not followed. A visit to an
-address that redirects to one, or a visit or a click to a page that goes
-to one before anything of it is drawn, stops the demo, as one that goes
-to a file then does, and a tour leaves such a page out and says so. Some
-versions of Chrome take no more clicks or keys in the tab once a page of
-it has tried to open a tel: or news: address, and the demo then stops at
-the next step that clicks, types, presses a key or hovers, and says so.
+where it is, with a note in steps.json. On Linux the browser hands it to
+no program of the machine. On macOS and Windows the page's own move to one
+is cancelled, but a click that opens a new window at one, or a frame of
+another site, can still open the mail program there. A redirect to one is
+not followed. A visit to an address that redirects to one stops the demo,
+and so does a visit or a click to a page that goes to one before anything
+of it is drawn, as one that goes to a file then does, but on macOS and
+Windows, where that page goes on loading and is shown; a tour leaves such
+a page out and says so. Some versions of Chrome take no more clicks or
+keys in the tab once a page of it has tried to open a tel: or news:
+address, and the demo then stops at the next step that clicks, types,
+presses a key or hovers, and says so.
 
 When the address given is another page than the home page, or a #route of
 it, a tour whose home page answers an error or a bot check, or cannot be
@@ -255,9 +258,15 @@ function fileAddress(url, file) {
 // that one is, so whoever wrote the file chose which program of the
 // person's machine or network the demo opened, clicked in and typed into.
 // The address is given back, up to the length every line names one by, as
-// the parameters write it, which no shell reads.
-const fileAloneWords = (asked) =>
-  `Could not open ${shownAddress(asked)}: it comes from the steps file alone and is on this machine or its network, where a demo opens only the address you give it yourself. If this is the site you mean, give it beside the steps file, on the command line or in the parameters as ${asked.length > ADDRESS_SHOWN ? '"url"' : paramsText({ url: asked }).slice(1, -1)}.`;
+// the parameters write it, which no shell reads, and without a user name and
+// a password in it, which a log of the run would keep. fake: the address a
+// proxy in fake-ip mode gave for its name, behind which it can be anywhere.
+function fileAloneWords(asked, fake) {
+  const named = asked.replace(USER, "$1");
+  const where = fake ? `its name answers at ${fake}, in the range a proxy in fake-ip mode gives every name, 198.18.0.0/15, so it can be on this machine or its network` : "is on this machine or its network";
+  const give = named !== asked ? '"url", as the file has it' : asked.length > ADDRESS_SHOWN ? '"url"' : paramsText({ url: asked }).slice(1, -1);
+  return `Could not open ${shownAddress(named)}: it comes from the steps file alone and ${where}, where a demo opens only the address you give it yourself. If this is the site you mean, give it beside the steps file, on the command line or in the parameters as ${give}.`;
+}
 
 // The run's folder, for outdir.js: created when missing, used when it is
 // empty or an earlier demo made it, whose files the new run's replace once
@@ -728,7 +737,7 @@ async function makeDemo(rawUrl, options = {}) {
     const guard = await guardFor(asked);
     if (guard.unresolved) throw unresolvedError(asked, guard);
     if (guard.refused) throw refusedError(asked, guard);
-    if (guard.local && !rawUrl) throw new Error(fileAloneWords(asked));
+    if (guard.local && !rawUrl) throw new Error(fileAloneWords(asked, await guard.fakeAnswer()));
     fs.mkdirSync(frames);
     chrome = await launch({ args: [`--force-device-scale-factor=${density}`], guard });
     recorder = new Recorder(chrome, { dir: frames, out: target, base: asked, fps, viewport, hide: [...hide, ...(script ? script.hide : [])], clean: tidy, theme, lang, reducedMotion, log });
@@ -891,7 +900,7 @@ async function makeDemo(rawUrl, options = {}) {
     };
     run.write("steps.json", jsonText(manifest, 2) + "\n");
     if (tour) {
-      const header = [`The tour easyscreenshotkit ${version} took of ${new URL(asked).hostname.replace(/^www\./, "")}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${paramsText(againWith(target, asked))}.`];
+      const header = [`The tour easyscreenshotkit ${version} took of ${new URL(asked).hostname.replace(/^www\./, "")}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${againWords(target, asked)}.`];
       run.write(TOUR_FILE, toYaml({ url: asked, steps: records.map((record) => asWritten(record.step)) }, header));
     }
   } catch (err) {
@@ -924,6 +933,16 @@ const againWith = (dir, url) => {
   return { command: "demo", url, steps: `${out.replace(/[\\/]+$/, "")}${path.sep}${TOUR_FILE}`, out };
 };
 
+// Those parameters as the summary and demo.yaml's first lines give them. An
+// address with a user name and a password in it, or with a query, which can
+// hold a key, is not written out, as what is printed goes into the log of a
+// job: until 0.2.0 the summary named no address there. demo.yaml's own url
+// holds it.
+function againWords(dir, url) {
+  const { url: given, ...rest } = againWith(dir, url);
+  return USER.test(given) || new URL(given).search ? `${paramsText(rest)} and the address you gave this demo as "url"` : paramsText(againWith(dir, url));
+}
+
 // The files a run saved, and what it did. tour: whether it was a tour,
 // which writes demo.yaml; a run from a steps file leaves an earlier tour's
 // demo.yaml in the folder as it was, and it is not this run's.
@@ -941,7 +960,7 @@ function summary({ dir, manifest, tour = false }) {
   if (manifest.gif) lines.push(`  demo.gif    ${manifest.gif.width}x${manifest.gif.height}, ${manifest.gif.fps} fps, ${mb(manifest.gif.bytes)}`);
   lines.push(`  poster.png  ${manifest.poster.width}x${manifest.poster.height}`);
   lines.push(`  steps.json  ${manifest.steps.length} steps with their start and end, in seconds and frames`);
-  if (tour) lines.push(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${paramsText(againWith(dir, manifest.url))}`);
+  if (tour) lines.push(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${againWords(dir, manifest.url)}`);
   lines.push("");
   for (const step of manifest.steps) lines.push(`  ${clock(step.start).padStart(5)}  ${step.label}`);
   for (const note of manifest.notes) lines.push("", `  Note: ${note}`);

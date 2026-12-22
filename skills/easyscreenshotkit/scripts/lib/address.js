@@ -984,6 +984,15 @@ function insideWhy(hostname, list, local) {
   return local ? NOT_GIVEN : NOT_PUBLIC;
 }
 
+// The answer in fake-ip's range that has a name counted as on this machine or
+// its network, or "": where the name leads cannot be told behind such a proxy.
+async function fakeAnswer(hostname) {
+  const host = lookupKey(hostname);
+  if (localName(host) || net.isIP(bareIp(host))) return "";
+  const hit = ((await addressesFor(host)).list || []).find((answer) => insideIp(answer.address));
+  return hit && inFakeRange(hit.address) ? bareIp(hit.address) : "";
+}
+
 // Why a name whose answers mix (see standing()) is refused, as said after
 // "it is": its first answer on the public internet and its first that is
 // not, or is this machine's, named as insideWhy() names it. The same words
@@ -1496,6 +1505,7 @@ async function guardFor(start) {
   const firstRefused = web && !kept ? await refusedAt(from.hostname) : "";
   return {
     local,
+    fakeAnswer: async () => (local ? fakeAnswer(from.hostname) : ""),
     unresolved: at === "unknown" ? await lookupWhy(from.hostname) : "",
     refused: kept ? KEPT_OUT : firstRefused || mixed,
     async refuses(raw) {
