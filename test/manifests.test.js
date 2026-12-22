@@ -35,3 +35,10 @@ test("the README gives the installs from Claude Code's and Codex's terminals, ea
     "codex plugin marketplace add MakersMCP/easyscreenshotkit\ncodex plugin add easyscreenshotkit@easyscreenshotkit\n",
   ]) assert.ok(readme.includes(`\`\`\`bash\n${pair}\`\`\``), pair);
 });
+
+// With --test-force-exit a file's process ends itself before its last
+// result has left it at times, in 3 of 150 runs: the exit code told of a
+// failure and the report named the file alone, not the test that failed.
+test("npm test leaves no result out of its report: it lets each file's process end by itself", () => {
+  assert.equal(read("package.json").scripts.test, 'node --test "test/*.test.js"');
+});
