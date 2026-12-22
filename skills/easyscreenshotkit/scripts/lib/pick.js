@@ -455,6 +455,15 @@ function viewOf(raw) {
 // stops a program that prints what it read, as Python's print() does.
 const HIDDEN = /[\u200b\u2060\ufeff\ud800-\udfff\u{e0000}-\u{e007f}]/gu;
 
+// Those, and every other character that shows nothing where it stands (UNSEEN
+// in text.js), as a soft hyphen, a Hangul filler or a variation selector after
+// a letter, but those that set the direction of text (ACTING): what no line
+// the kit prints and no line of SCREENSHOTS.md has in it. Until 0.2.0 these
+// had the others in them wherever a value came in as it is, as a manifest's
+// sizes or a label in a steps file of someone else's, and a run of variation
+// selectors can spell out words as tag characters do.
+const NOTHING = new RegExp(`${HIDDEN.source}|(?![\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069])${UNSEEN.source}`, "gu");
+
 // Characters that act on a terminal, or turn the text after them around,
 // instead of showing: control characters (ESC, BEL, a line break), the
 // marks and overrides that set the direction of text, and the line and
@@ -487,11 +496,11 @@ function readable(text) {
 // Text for the terminal: a page's words or an address in a summary, a log
 // line or an error. Each character that would act on the terminal is
 // escaped as in an address, except the line breaks between the lines and
-// the marks right-to-left words carry, and one that shows nothing (HIDDEN)
+// the marks right-to-left words carry, and one that shows nothing (NOTHING)
 // is left out.
 function printable(text) {
   return String(text)
-    .replace(HIDDEN, "")
+    .replace(NOTHING, "")
     .replace(ACTING, (c) => (c === "\n" || MARKS.test(c) ? c : encodeURIComponent(c)));
 }
 
@@ -509,13 +518,13 @@ function oneLine(text) {
 // space (oneLine()); each character that would act on a terminal or turn
 // the text after it around, a control character but the tab, DEL, and the
 // embeddings, overrides and isolates that set the direction of text, is a
-// question mark; and one that shows nothing (HIDDEN) is left out. The marks
+// question mark; and one that shows nothing (NOTHING) is left out. The marks
 // right-to-left words carry, U+200E, U+200F and U+061C, stay. A page's
 // escape sequence that sets a terminal's title reached SCREENSHOTS.md whole,
 // the file an agent is told to read first, and cat prints it as it is.
 const SHOWN_NOT = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 function shown(text) {
-  return oneLine(text).replace(HIDDEN, "").replace(SHOWN_NOT, "?");
+  return oneLine(text).replace(NOTHING, "").replace(SHOWN_NOT, "?");
 }
 
 // What a site or an input gave, as a part of a line that goes to the
@@ -543,9 +552,12 @@ function linePart(text) {
 // brackets, as the browser writes it, where it holds one of those characters,
 // and as text where it holds a backslash or a backtick. An address ends at a
 // space, < or >, and the end of a sentence or a closing bracket that it opened
-// none for is not part of it, as in GitHub's Markdown. What shows nothing goes
-// first (HIDDEN), as shown() takes it out, so that it parts no & from the name
-// after it. A < is written as &lt; and never after a backslash: right after an
+// none for is not part of it, as in GitHub's Markdown. The line is read as
+// shown() writes it in the end: a character that shows nothing, taken out only
+// then, would have parted an & from the name after it, and a line break of
+// another kind, a space only then, would have left an address in angle
+// brackets with a space in it, which is none, and what stood after it read as
+// Markdown. A < is written as &lt; and never after a backslash: right after an
 // address GitHub takes the backslash for a part of the address, and the < then
 // starts HTML. So the only < in the file are those around an address.
 const MARKDOWN = /[*[\]<~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|&(?=#?[a-z0-9]+;)/giu;
@@ -570,7 +582,7 @@ function addressLength(address) {
   return end;
 }
 function mdLine(text) {
-  const line = String(text).replace(HIDDEN, "");
+  const line = shown(text);
   let out = "";
   let at = 0;
   for (const found of line.matchAll(ADDRESS_IN)) {
@@ -617,7 +629,7 @@ function quotedWords(text) {
 
 // The same in a line of SCREENSHOTS.md alone, with every character of
 // Markdown's in them escaped (see mdLine()), an address they hold among them.
-const mdQuoted = (text) => escaped(quotedWords(String(text).replace(HIDDEN, "")));
+const mdQuoted = (text) => escaped(quotedWords(shown(text)));
 
 // The folder the run was started in, from which the paths it is given are
 // read: build() judges whole paths alone, and the run judges every path it
@@ -769,13 +781,13 @@ const TOO_LONG = "its path, or a name in it, is longer than the system takes";
 const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 // A path of the user's, as a line the kit prints names it, a summary's
-// folder: each character in it that shows nothing (HIDDEN), which every
+// folder: each character in it that shows nothing (NOTHING), which every
 // printed line leaves out (see printed()), written as an address writes
 // it, as one that acts on the terminal is (see printable()), so the line
 // names that folder and no other (kit lessons 3.18: never clean the user's
 // own paths). A lone half of a pair, which a path can hold only as JSON's
 // escape gave it, is written as U+FFFD, the character the disk holds for it.
-const shownPath = (at) => String(at).replace(HIDDEN, (c) => encodeURIComponent(c.length === 1 && c >= "\ud800" && c <= "\udfff" ? "\ufffd" : c));
+const shownPath = (at) => String(at).replace(NOTHING, (c) => encodeURIComponent(c.length === 1 && c >= "\ud800" && c <= "\udfff" ? "\ufffd" : c));
 
 // Parameters a report gives a reader to run with, as the one JSON object
 // --params-once reads from a file the reader writes: on one line, as JSON
@@ -790,11 +802,12 @@ const shownPath = (at) => String(at).replace(HIDDEN, (c) => encodeURIComponent(c
 // or a tag character in it was named without them in the run again, which
 // then named another folder (lesson 3.18: never clean the user's own
 // paths), as the first build of 0.2.0 named "./zw" for "./z<U+200B>w".
-const PARAMS_ESCAPED = /[`\p{Cc}\u2028\u2029\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+const PARAMS_ESCAPED = new RegExp(`[\`\\p{Cc}\\u2028\\u2029\\u061c\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2069\\ufeff\\u{e0000}-\\u{e007f}]|${UNSEEN.source}`, "gu");
+const asEscapes = (c) => [...Array(c.length).keys()].map((k) => `\\u${c.charCodeAt(k).toString(16).padStart(4, "0")}`).join("");
 const paramsText = (object) =>
   `{${Object.entries(object)
     .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
-    .join(", ")}}`.replace(PARAMS_ESCAPED, (c) => [...Array(c.length).keys()].map((k) => `\\u${c.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""));
+    .join(", ")}}`.replace(PARAMS_ESCAPED, asEscapes);
 
 // One line the kit prints with a value from outside in it, as an error or
 // the last words of a run that was stopped: each character that would act
@@ -817,16 +830,14 @@ function printed(text) {
 // controls U+0000 to U+001F as escapes; this writes DEL, the C1 controls,
 // the line and paragraph separators and the embeddings, overrides and
 // isolates that set the direction of text as escapes too, where a terminal
-// or an editor would act on them, and leaves out of each string what shows
-// nothing (HIDDEN), before JSON.stringify() could write a half of a
-// character alone as an escape. JSON.parse() gives each string back as it
-// was, but for those left out.
-const JSON_ESCAPED = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+// or an editor would act on them, and every other character that shows
+// nothing where it stands (NOTHING), which a person who reads the file would
+// not see, and leaves out of each string those of HIDDEN, before
+// JSON.stringify() could write a half of a character alone as an escape.
+// JSON.parse() gives each string back as it was, but for those left out.
+const JSON_ESCAPED = new RegExp(`[\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]|${NOTHING.source}`, "gu");
 function jsonText(value, space) {
-  return JSON.stringify(value, (key, item) => (typeof item === "string" ? item.replace(HIDDEN, "") : item), space).replace(
-    JSON_ESCAPED,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+  return JSON.stringify(value, (key, item) => (typeof item === "string" ? item.replace(HIDDEN, "") : item), space).replace(JSON_ESCAPED, asEscapes);
 }
 
 // What an address shows after its host, as a person reads it: the path,

@@ -593,14 +593,14 @@ function heldInfo(value) {
   const info = value && typeof value === "object" ? value : {};
   const text = (v) => (typeof v === "string" ? v : "");
   const upTo = (v, most) => text(v).slice(0, most);
-  // Its title, its names, its description and its headings lose the
-  // characters no screen shows here, where every use of them starts (see
-  // text.js), once they are cut.
+  // Its title, its names, its description, its headings and its language
+  // lose the characters no screen shows here, where every use of them starts
+  // (see text.js), once they are cut.
   const within = (v, most) => (text(v).length <= most ? text(v) : "");
   const count = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const alternates = (Array.isArray(info.alternates) ? info.alternates.slice(0, MANY_ALTERNATES) : [])
     .filter((alt) => alt && typeof alt.href === "string" && alt.href.length <= LONG_LINK)
-    .map((alt) => ({ lang: within(alt.lang, 100), href: alt.href }));
+    .map((alt) => ({ lang: pageWords(within(alt.lang, 100)), href: alt.href }));
   return {
     title: pageWords(cutWords(info.title)),
     description: pageWords(cutWords(info.description)),
@@ -611,7 +611,7 @@ function heldInfo(value) {
     viewHeading: pageWords(upTo(info.viewHeading, 200)),
     canonical: within(info.canonical, LONG_LINK),
     manifest: within(info.manifest, LONG_LINK),
-    lang: within(info.lang, 100),
+    lang: pageWords(within(info.lang, 100)),
     text: upTo(info.text, 20_000),
     scripts: upTo(info.scripts, 20_000),
     height: count(info.height),
@@ -1677,9 +1677,9 @@ async function checkSite(href, home, added, guard) {
   }
   const site = { manifest: report.manifest, screenshots: report.screenshots.length, desktop: report.desktop, phone: report.phone, problems: report.problems, tips: report.tips, unchecked: report.unchecked };
   const folder = new URL(".", report.manifest);
-  const where = folder.origin === new URL(home).origin ? `${cutManifest(folder.pathname)} on the site` : cutManifest(folder.href);
+  const where = linePart(folder.origin === new URL(home).origin ? `${cutManifest(folder.pathname)} on the site` : cutManifest(folder.href));
   if (!site.screenshots) {
-    return { site, note: `The site's manifest, ${cutManifest(report.manifest)}, lists no screenshots yet.${added ? ` Put pwa/screenshots next to it, in ${where}, and add the entries of pwa/manifest-screenshots.json to it.` : ""}` };
+    return { site, note: `The site's manifest, ${linePart(cutManifest(report.manifest))}, lists no screenshots yet.${added ? ` Put pwa/screenshots next to it, in ${where}, and add the entries of pwa/manifest-screenshots.json to it.` : ""}` };
   }
   // Added after the ones there, the new ones could fall past the first 8.
   const room = added && site.screenshots + added > LOOKED_AT ? ` Chrome looks at the first ${LOOKED_AT} entries of the list only, so put the new ones before the old ones, or in their place.` : "";

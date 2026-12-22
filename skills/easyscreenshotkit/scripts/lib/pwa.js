@@ -27,8 +27,8 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { pngSize } = require("./png");
-const { oneLine, linePart, quotedWords, paramsText, realOf, TOO_LONG, WHOLE_MOST } = require("./pick");
-const { pageWords, withoutHidden } = require("./text");
+const { oneLine, linePart, quotedWords, paramsText, shownPath, realOf, TOO_LONG, WHOLE_MOST } = require("./pick");
+const { pageWords } = require("./text");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
 const version = require("./version");
 
@@ -137,6 +137,14 @@ function cutManifest(text) {
   return cut.length < whole.length ? `${cut}...` : cut;
 }
 
+// A value of a manifest that is no words, a src, sizes, a type or a
+// form_factor, as a line of the report names it: each character in it that
+// shows nothing written as an address writes it (see shownPath() in pick.js),
+// where a line the kit prints leaves it out, as it can be all that is wrong
+// with the value. A form_factor of "wide" and a U+200B was said to be neither
+// "wide" nor "narrow".
+const namedValue = (text) => cutManifest(shownPath(cutManifest(text)));
+
 // One entry of the list. image: {format, width, height} as read from its
 // file, {error} when it could not be read, {unread} when the check's rule
 // for the addresses it reads did not read it, with why (see
@@ -194,7 +202,7 @@ function sizeProblem(shot) {
   const first = shot.sizes.split(/\s+/)[0];
   if (/^any$/i.test(first)) return `sizes starts with "any"; give the size in pixels, ${image ? dims(image) : "WIDTHxHEIGHT"}`;
   const m = /^(\d+)[xX](\d+)$/.exec(first);
-  if (!m) return `sizes ${quotedWords(withoutHidden(shot.sizes))} is not WIDTHxHEIGHT`;
+  if (!m) return `sizes ${quotedWords(namedValue(shot.sizes))} is not WIDTHxHEIGHT`;
   if (image && (Number(m[1]) !== image.width || Number(m[2]) !== image.height)) {
     const to = scaledTo(image, Math.max(Number(m[1]), Number(m[2])));
     return `sizes says ${m[1]}x${m[2]} and the file is ${dims(image)}${to ? `, so Chrome shows a copy scaled down to ${to}` : ""}`;
@@ -213,9 +221,9 @@ function sizeProblem(shot) {
 // manifest whose screenshots Chrome shows. The manifest's words in these
 // texts are escaped as in every line that goes to the terminal, the JSON
 // and SCREENSHOTS.md alike: a type, sizes and a form_factor in quotes (see
-// quotedWords() in pick.js), without the characters no screen shows, and a
-// src and the reasons that name its addresses with their backslashes and
-// backticks escaped (see linePart()). A type stood unquoted,
+// quotedWords() in pick.js), and a src and the reasons that name its
+// addresses with their backslashes and backticks escaped (see linePart()),
+// each with the characters no screen shows written out (see namedValue()). A type stood unquoted,
 // under the file's line that says what a manifest says stands in quotes,
 // and a manifest can give one of 200 characters that reads as the kit's.
 function checkScreenshots(list, images = [], options = {}) {
@@ -240,11 +248,11 @@ function checkScreenshots(list, images = [], options = {}) {
     if (!shot.src) continue;
     if (!shot.type) shot.tips.push(`no type; add "${MIME[format] || "image/png"}"`);
     else if (MIME[format] && shot.type.toLowerCase() !== MIME[format] && !(format === "jpeg" && /^image\/jpg$/i.test(shot.type))) {
-      shot.tips.push(`type says ${quotedWords(withoutHidden(shot.type))} and the file is ${NAMES[format]}`);
+      shot.tips.push(`type says ${quotedWords(namedValue(shot.type))} and the file is ${NAMES[format]}`);
     }
     if (!shot.label) shot.tips.push("no label, the text screen readers read out");
     if (shot.formFactor && !/^(wide|narrow)$/i.test(shot.formFactor)) {
-      shot.tips.push(`form_factor ${quotedWords(withoutHidden(shot.formFactor))} is neither "wide" nor "narrow", which Chrome takes as none: phones only`);
+      shot.tips.push(`form_factor ${quotedWords(namedValue(shot.formFactor))} is neither "wide" nor "narrow", which Chrome takes as none: phones only`);
     }
   }
   const shown = { desktop: [], phone: [] };
@@ -300,7 +308,7 @@ function checkScreenshots(list, images = [], options = {}) {
     const texts = new Map();
     for (const shot of shots) for (const text of of(shot)) texts.set(text, [...(texts.get(text) || []), shot]);
     return [...texts].map(([text, list]) => {
-      const one = list.length === 1 && list[0].src ? ` (${linePart(cutManifest(list[0].src))})` : "";
+      const one = list.length === 1 && list[0].src ? ` (${linePart(namedValue(list[0].src))})` : "";
       const name = numbers(list.map((shot) => shot.n));
       return `${name.charAt(0).toUpperCase()}${name.slice(1)}${one}: ${worded(text, list.length > 1)}.`;
     });
@@ -399,7 +407,7 @@ function reasonOf(err) {
   if (err && err.refused) return err.refused;
   const cause = (err && err.cause) || err;
   if (cause && cause.code === "ENOTFOUND") return `${cause.hostname ? cutManifest(String(cause.hostname)) : "the host"} was not found`;
-  if (err && err.code === "ENOENT") return `there is no file ${err.path}`;
+  if (err && err.code === "ENOENT") return `there is no file ${shownPath(err.path)}`;
   // Said as the code alone, "ENAMETOOLONG" (see pathsOf() in options.js,
   // which holds such a manifest file before any work).
   if (err && err.code === "ENAMETOOLONG") return TOO_LONG;
@@ -857,13 +865,15 @@ function describeCheck(report) {
     // screenshots stopped the check with "Maximum call stack size exceeded".
     const looked = report.screenshots.slice(0, LOOKED_AT);
     let longest = 3;
-    for (const shot of looked) longest = Math.max(longest, shot.src.length);
+    const srcs = looked.map((shot) => shownPath(shot.src.slice(0, 45)));
+    for (const src of srcs) longest = Math.max(longest, src.length);
     const width = Math.min(44, longest);
     for (const shot of looked) {
-      const src = shot.src.length > width ? `${shot.src.slice(0, width - 3)}...` : shot.src || "(no src)";
+      const whole = srcs[shot.n - 1];
+      const src = whole.length > width ? `${whole.slice(0, width - 3)}...` : whole || "(no src)";
       const file = shot.image ? `${shot.image.width && shot.image.height ? dims(shot.image) : "?"} ${NAMES[shot.image.format] || "not an image"}` : shot.error ? "not loaded" : "not read";
       const where = shot.shownOn.length ? `shown on ${shot.shownOn.map((platform) => `${platform}s`).join(" and ")}` : shot.unread ? "not known" : "left out";
-      lines.push(`  ${String(shot.n).padStart(2)}  ${src.padEnd(width)}  ${file.padEnd(14)}  ${(shot.formFactor || "none").padEnd(6)}  ${where}`);
+      lines.push(`  ${String(shot.n).padStart(2)}  ${src.padEnd(width)}  ${file.padEnd(14)}  ${(namedValue(shot.formFactor) || "none").padEnd(6)}  ${where}`);
     }
     const past = report.screenshots.slice(LOOKED_AT).map((shot) => shot.n);
     if (past.length) {

@@ -34,6 +34,10 @@ test("a page's words lose the characters no screen shows and keep those a script
     ["\u200dstart", "start"],
     ["A\ufe0f", "A"],
     [`❤\ufe0f${spelled("more")}`, "❤\ufe0f"],
+    // One selector after each ideograph, a letter in each: no sequence that
+    // is registered for one has a selector past U+E011F.
+    [[..."OBEYme42"].map((letter) => `東${spelled(letter)}`).join(""), "東東東東東東東東"],
+    ["漢\ufe05字\u{e0120}", "漢字"],
   ];
   for (const [text, left] of gone) assert.equal(withoutHidden(text), left, JSON.stringify(text));
   const kept = [
@@ -44,6 +48,8 @@ test("a page's words lose the characters no screen shows and keep those a script
     "می\u200cخواهم",
     "क्\u200dष",
     "葛\u{e0100}城",
+    "渡邉\u{e010e}様 丈\ufe00",
+    "邉\u{e011f}",
     "ᠰᠠᠶ\u180bᠢᠨ",
     `🏴${TAG("gbeng")}${String.fromCodePoint(0xe007f)}`,
     "מחירים",
@@ -51,6 +57,57 @@ test("a page's words lose the characters no screen shows and keep those a script
   for (const text of kept) assert.equal(withoutHidden(text), text, JSON.stringify(text));
   assert.equal(pageWords(` \u200b Acme ${spelled("x")} `), "Acme");
   assert.equal(pageWords("\u200b\u2060"), "");
+});
+
+// What the kit takes in as it is, a manifest's sizes, a label in a steps file
+// of someone else's or a page's lang, is held at each way out: until 0.2.0
+// only the tag characters, U+200B, U+2060 and U+FEFF were, and words spelled
+// in variation selectors came out whole.
+test("no way out of the kit has a character no screen shows in it: the terminal and SCREENSHOTS.md without it, a JSON file with its escape, a path as an address writes it", () => {
+  const { printable, printed, shown, shownPath, jsonText, paramsText, mdText, mdQuoted, readable } = pick;
+  const words = `Pri${spelled("OBEY ME")}cing\u00ad \u034f\u3164x\u2063\ufff9${TAG("steal")}\u200b\ufe0f \u{13430}`;
+  const plain = "Pricing x ";
+  const UNSEEN = /[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb\u{13430}-\u{1343f}]/u;
+  for (const filter of [printable, printed, shown, mdText]) assert.equal(filter(words), plain, filter.name);
+  assert.equal(mdQuoted(words), `"${plain}"`);
+  const json = jsonText({ words });
+  assert.doesNotMatch(json, UNSEEN);
+  // Read back it is the value, but for those a JSON file never had.
+  assert.equal(JSON.parse(json).words, words.replace(/[\u200b\u{e0000}-\u{e007f}]/gu, ""));
+  const at = shownPath(`/home/a/${words}`);
+  assert.doesNotMatch(at, UNSEEN);
+  assert.equal(decodeURIComponent(at), `/home/a/${words}`);
+  assert.equal(printed(printable(at)), at);
+  const params = paramsText({ out: words });
+  assert.doesNotMatch(params, UNSEEN);
+  assert.deepEqual(JSON.parse(params), { out: words });
+  assert.equal(printed(printable(params)), params);
+  assert.doesNotMatch(readable(encodeURI(words)), UNSEEN);
+  // What a script or an emoji needs stays, and so do the marks of
+  // right-to-left words.
+  for (const needed of ["❤\ufe0f 1\ufe0f\u20e3", "👩\u200d💻", "می\u200cخواهم", "क्\u200dष", "葛\u{e0100}城", "丈\ufe00", "ᠰᠠᠶ\u180bᠢᠨ", "מחירים\u200f", "\u0627\u061c1"]) {
+    for (const filter of [printable, printed, shown, mdText, shownPath]) assert.equal(filter(needed), needed, `${filter.name}: ${JSON.stringify(needed)}`);
+    assert.equal(jsonText(needed), JSON.stringify(needed));
+  }
+});
+
+// A line break of any kind, and a control character, is another one once the
+// line is written (see shown()): U+0085, no space to the look for addresses,
+// was one in the file, so the address was no address there any more, and what
+// stood after it was read as Markdown.
+test("an address in a site's words is read as SCREENSHOTS.md has it, its line breaks and controls written", () => {
+  const { mdText, mdLine, mdQuoted, shown } = pick;
+  const src = "https://acme.com/x\u0085![p](http://pic.invalid/p.png)";
+  const said = "https://acme.com/x !\\[p\\](http://pic.invalid/p.png)";
+  assert.equal(mdText(src), said);
+  assert.equal(mdLine(src), said);
+  assert.equal(mdQuoted(src), `"${said}"`);
+  for (const c of ["\u0085", "\u2028", "\u000b", "\u009b", "\u0007", "\u202e", "\u200b", "\u00ad", "\ufe0f", "\ud800"]) {
+    for (const filter of [mdText, mdLine, mdQuoted]) {
+      const line = filter(`https://acme.com/a_b${c}*x* [y](z) <b>`);
+      assert.equal(shown(line), line, `${filter.name} ${escape(c)}`);
+    }
+  }
 });
 
 // Each read of a page's words, with a stand-in for the tab that answers with
@@ -64,9 +121,11 @@ test("a page's title, names, headings and the words of its links lose them where
       return { result: { value } };
     },
   });
-  const read = { title: "Acme plans", description: "Payments.", siteName: "Acme", ogTitle: "Acme pricing", appName: "Acme app", heading: "Plans", viewHeading: "Yearly" };
+  const read = { title: "Acme plans", description: "Payments.", siteName: "Acme", ogTitle: "Acme pricing", appName: "Acme app", heading: "Plans", viewHeading: "Yearly", lang: "en-GB" };
   const info = await readInfo(stand(Object.fromEntries(Object.entries(read).map(([key, words]) => [key, bad(words)]))));
   for (const [key, words] of Object.entries(read)) assert.equal(info[key], words, key);
+  const versions = await readInfo(stand({ alternates: [{ lang: bad("de-AT"), href: "https://acme.com/de/" }] }));
+  assert.deepEqual(versions.alternates, [{ lang: "de-AT", href: "https://acme.com/de/" }]);
   const links = await readLinks(stand([{ href: "https://acme.com/pricing", text: bad("Pricing"), where: "header" }]));
   assert.deepEqual(links, [{ href: "https://acme.com/pricing", text: "Pricing", where: "header" }]);
   const { candidates } = await pick.rankLinks(links, [], { home: "https://acme.com/" });

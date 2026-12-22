@@ -125,7 +125,7 @@ test("the run again and the summaries keep each character of the folder's name t
   assert.equal(text, `{"command": "demo", "url": "https://acme.com/", "steps": "${escaped}${path.sep === "/" ? "/" : "\\\\"}demo.yaml", "out": "${escaped}"}`);
   // Printed as the kit prints a summary, through printable() and printed().
   const shots = printed(printable(summary({ dir: name, manifest }))).split("\n");
-  const shown = "./z%E2%80%8Bw%E2%81%A0j%EF%BB%BFb%F3%A0%81%81t\u200dz\u200e\u061c";
+  const shown = "./z%E2%80%8Bw%E2%81%A0j%EF%BB%BFb%F3%A0%81%81t%E2%80%8Dz\u200e\u061c";
   assert.equal(shots[0], `Saved 1 page of acme.com to ${shown}`);
   const recorded = { url: "https://acme.com/", video: { width: 1920, height: 1080, fps: 30, duration: 4 }, gif: null, poster: { width: 1920, height: 1080 }, steps: [{ start: 0, label: "Open acme.com" }], notes: [] };
   const lines = printed(printable(demo.summary({ dir: name, manifest: recorded, tour: true }))).split("\n");

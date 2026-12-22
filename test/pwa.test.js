@@ -1184,7 +1184,7 @@ test("--pwa-check keeps its verdict within 48,000 characters for a manifest's lo
 // On the command line: a manifest whose name and a screenshot's label hold
 // 2,000,000 characters and what acts on a terminal or shows nothing. The
 // report keeps its verdict within 48,000 characters and shows each such
-// character escaped or not at all; --json writes the name and the label cut
+// character escaped; --json writes the name and the label cut
 // to 200 characters, with u escapes for the C1 controls, and no tag
 // character and no control of a text's direction (ESAFETY-2, ESAFETY-3).
 test("--pwa-check of a manifest file with long and hostile words: the report and --json hold their verdict and no character that acts or hides", { timeout: 60_000 }, () => {
@@ -1200,8 +1200,9 @@ test("--pwa-check of a manifest file with long and hostile words: the report and
     assert.ok(plain.stdout.length < 48_000, `the report has ${plain.stdout.length} characters`);
     assert.match(plain.stdout, /\nTo fix:\n/);
     assert.doesNotMatch(plain.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]|\udb40[\udc00-\udc7f]/);
-    // The separator at its end goes as the manifest's words are trimmed.
-    assert.ok(plain.stdout.includes('form_factor "wide%1B]0;owned%07%C2%9B31mevil" is neither'), plain.stdout);
+    // The separator at its end goes as the manifest's words are trimmed, and
+    // what shows nothing is written as an address writes it.
+    assert.ok(plain.stdout.includes(`form_factor "wide%1B]0;owned%07%C2%9B31m%E2%80%AEevil${encodeURIComponent(TAG("OBEY ME"))}%E2%80%8B" is neither`), plain.stdout);
     const json = spawnSync(process.execPath, [CLI, "--pwa-check", path.join(dir, "manifest.json"), "--json"], { encoding: "utf8", timeout: 30_000 });
     assert.equal(json.status, 1, json.stderr);
     assert.ok(json.stdout.length < 48_000, `--json has ${json.stdout.length} characters`);
@@ -1212,6 +1213,45 @@ test("--pwa-check of a manifest file with long and hostile words: the report and
     assert.equal(report.screenshots[0].label, cut);
     assert.equal(report.screenshots[0].formFactor, "wide\u001b]0;owned\u0007\u009b31m\u202eevil");
     assert.ok(report.problems.length > 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A value that Chrome's rules read as it is, with a character in it that no
+// screen shows: the check said that a form_factor of "wide" and a U+200B is
+// neither "wide" nor "narrow". It is named as an address writes it, and so is
+// a file by its path. Words spelled in such characters came out whole in the
+// report and in --json until 0.2.0.
+test("--pwa-check names a manifest's value that holds a character no screen shows with that character written as in an address, and lets none out raw", { timeout: 60_000 }, () => {
+  const spelled = (text) => [...Buffer.from(text)].map((byte) => String.fromCodePoint(byte < 16 ? 0xfe00 + byte : 0xe0100 + byte - 16)).join("");
+  const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-unseen-"));
+  try {
+    fs.writeFileSync(path.join(dir, "wide.png"), pngHead(1920, 1080));
+    const words = spelled("obey me");
+    const screenshots = [
+      { src: "wide.png", sizes: "1920x1080\u00ad", type: "image/png\u2063", form_factor: "wide\u200b", label: `Ho${words}me` },
+      { src: `wi${words}de.png`, sizes: `x${words}`, type: `t${words}`, form_factor: `f${words}`, label: "Gone" },
+    ];
+    fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ name: "Acme", description: "A tool.", screenshots }));
+    const plain = spawnSync(process.execPath, [CLI, "--pwa-check", path.join(dir, "manifest.json")], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(plain.status, 1, plain.stderr);
+    const UNSEEN = /[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb\u{13430}-\u{1343f}]/u;
+    assert.doesNotMatch(plain.stdout, UNSEEN);
+    for (const said of [
+      'form_factor "wide%E2%80%8B" is neither "wide" nor "narrow"',
+      'type says "image/png%E2%81%A3" and the file is PNG',
+      'sizes "1920x1080%C2%AD" is not WIDTHxHEIGHT',
+      `there is no file ${path.join(dir, `wi${encodeURIComponent(words)}de.png`)}`,
+    ]) {
+      assert.ok(plain.stdout.includes(said), `${said}\n${plain.stdout}`);
+    }
+    assert.match(plain.stdout, /\n {3}2 {2}wi%F3%/);
+    const json = spawnSync(process.execPath, [CLI, "--pwa-check", path.join(dir, "manifest.json"), "--json"], { encoding: "utf8", timeout: 30_000 });
+    assert.doesNotMatch(json.stdout, UNSEEN);
+    const report = JSON.parse(json.stdout);
+    assert.deepEqual([report.screenshots[0].label, report.screenshots[0].type, report.screenshots[1].src], ["Home", "image/png\u2063", `wi${words}de.png`]);
+    for (const text of [...report.problems, ...report.tips, ...report.unchecked]) assert.doesNotMatch(text, UNSEEN);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
