@@ -43,6 +43,14 @@ missingOnCi();
 const noTemp = tempProblem();
 const noBrowser = (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || noTemp;
 
+// A path as long as that of a browser's profile in the temp folder tmp: with one
+// folder more where others may write in tmp, as on Ubuntu they may, by its mode
+// alone, in any folder a user makes (see profileIn() in chrome.js).
+function profileIn(tmp) {
+  const { mode } = fs.statSync(tmp);
+  return path.join(tmp, "easyscreenshotkit-chrome-XXXXXX", ...(mode & 0o022 && !(mode & 0o1000) ? ["0123456789abcdef"] : []));
+}
+
 // Every file and folder under dir, with each file's bytes, hidden ones too.
 function snapshot(dir) {
   const out = {};
@@ -532,7 +540,7 @@ test("a browser that did not start with a nearly full temp folder says so", { sk
 test("a profile that cannot be removed after a browser that did not start leaves the reason as it was", { skip: (process.platform === "win32" && "the stand-in browser is a shell script") || noTemp, timeout: 60_000 }, async () => {
   const root = tempDir();
   const tmp = path.join(root, "tmp");
-  fs.mkdirSync(tmp);
+  fs.mkdirSync(tmp, { mode: 0o700 });
   const fake = path.join(root, "browser");
   fs.writeFileSync(fake, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
@@ -563,7 +571,7 @@ test("a profile that cannot be removed after a browser that did not start leaves
 test("a browser's profile that something still holds as the browser ends goes once it is let go, whether its removal fails with no code or says nothing", { skip: (process.platform === "win32" && "the stand-in browser is a shell script") || noTemp, timeout: 60_000 }, async () => {
   const root = tempDir();
   const tmp = path.join(root, "tmp");
-  fs.mkdirSync(tmp);
+  fs.mkdirSync(tmp, { mode: 0o700 });
   const fake = path.join(root, "browser");
   fs.writeFileSync(fake, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
@@ -5412,7 +5420,7 @@ test("a browser killed as its run stops leaves no lock folder, though it had rem
 // sets a temp folder of its own does.
 function deepTemp(root) {
   const tmp = path.join(root, "a-temp-folder-whose-path-is-too-long-for-a-socket".padEnd(Math.max(10, 90 - root.length), "x"));
-  fs.mkdirSync(tmp);
+  fs.mkdirSync(tmp, { mode: 0o700 });
   const env = { TMPDIR: tmp, TMP: tmp };
   if (process.platform !== "linux") return { tmp, env };
   const script = path.join(root, "browser");
@@ -5541,7 +5549,7 @@ test("a temp folder on an NTFS disk, which gives every folder the same mode, tak
 test("a browser whose profile did not keep its mode is given a temp folder of its own that did, which goes with the profile", { skip: (process.platform !== "linux" && "the browser is told its temp folder on Linux only") || noTemp, timeout: 60_000 }, async () => {
   const root = tempDir();
   const tmp = path.join(root, "tmp");
-  fs.mkdirSync(tmp);
+  fs.mkdirSync(tmp, { mode: 0o700 });
   const log = path.join(root, "temp-folder.txt");
   const fake = path.join(root, "browser");
   fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n%s\\n' "$TMPDIR" "$(stat -c %a "$TMPDIR")" >> ${sh(log)}\nmkdir "$TMPDIR/com.google.Chrome.Ab12Cd"\nexit 1\n`, { mode: 0o755 });
@@ -5601,6 +5609,115 @@ test("a browser whose profile did not keep its mode answers, and its own temp fo
     else process.env.TMPDIR = saved;
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// TMPDIR can name a folder of a team's, where others may write: any of them may
+// give a browser's profile there another name at any moment, and another folder
+// of this user's the one it had. Here a stand-in for the browser does so before
+// it ends. Until 0.2.1 the run took that other folder away with all it held.
+const TEAM = { skip: (process.platform === "win32" && "Windows keeps no modes") || noTemp, timeout: 60_000 };
+const inTeam = async (body, { script = "", made = null } = {}) => {
+  const root = tempDir();
+  const team = path.join(root, "team");
+  fs.mkdirSync(team);
+  fs.chmodSync(team, 0o777);
+  const log = path.join(root, "said.txt");
+  const fake = path.join(root, "browser");
+  fs.writeFileSync(fake, `#!/bin/sh\nfor arg; do case "$arg" in --user-data-dir=*) profile="\${arg#--user-data-dir=}";; esac; done\nprintf '%s\\n' "$profile" "$(ls -ld "$profile" | cut -c1-10)" "$TMPDIR" >> ${sh(log)}\n${script}\nexit 1\n`, { mode: 0o755 });
+  const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+  const make = fs.mkdtempSync;
+  Object.assign(process.env, { CHROME_PATH: fake, TMPDIR: team });
+  if (made) fs.mkdtempSync = (prefix, ...rest) => made(make(prefix, ...rest), team);
+  try {
+    await body({ root, team, start: async () => {
+      fs.rmSync(log, { force: true });
+      setTimeLimit(60_000);
+      await assert.rejects(launch(), { message: "browser did not start. Try again, or point CHROME_PATH at another browser." });
+      return fs.readFileSync(log, "utf8").split("\n");
+    } });
+  } finally {
+    fs.mkdtempSync = make;
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+};
+
+test("in a temp folder others may write to, a browser's profile is in a folder nobody else can look in, and another folder that comes at its name stays whole", TEAM, async () => {
+  await inTeam(async ({ team, start }) => {
+    const [profile, mode] = await start();
+    assert.match(path.relative(team, profile), /^easyscreenshotkit-chrome-\w{6}\/[0-9a-f]{16}$/);
+    assert.equal(mode, "drwx------");
+    assert.deepEqual(fs.readdirSync(team), []);
+  });
+  const script = 'cd "$(dirname "$0")" && for at in team/easyscreenshotkit-chrome-*; do mv "$at" away && mv mine "$at"; done';
+  await inTeam(async ({ root, team, start }) => {
+    const mine = path.join(root, "mine");
+    fs.mkdirSync(path.join(mine, "letters"), { recursive: true });
+    fs.writeFileSync(path.join(mine, "letters", "one.txt"), "mine");
+    await start();
+    const [name] = fs.readdirSync(team);
+    assert.match(String(name), /^easyscreenshotkit-chrome-/);
+    assert.deepEqual(snapshot(path.join(team, name)), { "letters/": "", "letters/one.txt": Buffer.from("mine").toString("base64") });
+  }, { script });
+});
+
+// The browser itself there, as it is closed and as a run that is stopped kills
+// it: the folder around its profile goes with it.
+test("a browser started in a temp folder others may write to answers, and nothing of it is left there as it is closed and as it is killed", { ...TEAM, skip: noBrowser || TEAM.skip, timeout: 120_000 }, async () => {
+  const team = tempDir();
+  fs.chmodSync(team, 0o777);
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = team;
+  try {
+    for (const end of [(chrome) => chrome.close(), () => removeProfiles(killBrowsers())]) {
+      const chrome = await launch();
+      assert.match(path.relative(fs.realpathSync(team), fs.realpathSync(chrome.profile)), /^easyscreenshotkit-chrome-\w{6}\/[0-9a-f]{16}$/);
+      await end(chrome);
+      assert.deepEqual(fs.readdirSync(team), []);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+    fs.rmSync(team, { recursive: true, force: true });
+  }
+});
+
+// What a browser leaves in the temp folder beside its profile is known by its
+// name alone, and there such a name can be of a folder of this user's.
+test("in a temp folder others may write to, a browser is told its profile as its temp folder, and no folder there goes for its name", { ...TEAM, skip: (process.platform !== "linux" && "the browser is told its temp folder on Linux only") || TEAM.skip }, async (t) => {
+  await inTeam(async ({ team, start }) => {
+    if (!roomIn(team)) return t.skip(`${team} leaves no room for a browser's lock`);
+    assert.ok(!roomIn(profileIn(team)), team);
+    const [, , temp] = await start();
+    assert.equal(temp, ".");
+    const names = ["com.google.Chrome.Aaaaaa", "com.google.Chrome.chrome_chrome_url_fetcher_.Bbbbbb"];
+    fs.mkdirSync(path.join(team, names[0]));
+    fs.mkdirSync(path.join(team, names[1], "letters"), { recursive: true });
+    assert.equal(removeStrayLocks(new Set(), { dir: team, max: 10 }), true);
+    removeProfiles([{ profile: "", lock: path.join(team, names[0]), fetching: null }]);
+    removeFetchFolders(new Set(), team);
+    assert.deepEqual(fs.readdirSync(team).sort(), names);
+    assert.deepEqual(fs.readdirSync(path.join(team, names[1])), ["letters"]);
+  });
+});
+
+// Nothing is this user's alone on a disk that gives every folder mode 0777, as
+// NTFS by ntfs-3g does.
+test("a browser's profile is made in /tmp or /var/tmp where the temp folder is on a disk that gives every folder a mode others may write with", TEAM, async () => {
+  const made = (at, team) => {
+    if (at.startsWith(team)) fs.chmodSync(at, 0o777);
+    return at;
+  };
+  await inTeam(async ({ team, start }) => {
+    const [profile, mode] = await start();
+    assert.match(profile, /^\/(var\/)?tmp\/easyscreenshotkit-temp-\w{6}(\/[0-9a-f]{16})?$/);
+    assert.equal(mode, "drwx------");
+    assert.equal(fs.existsSync(profile), false);
+    assert.deepEqual(fs.readdirSync(team), []);
+  }, { made });
 });
 
 // The browser starts in its profile, so a temp folder named from the folder
@@ -5729,7 +5846,7 @@ test("a run that ends in its first seconds leaves nothing in the temp folder", {
   const tmp = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "t-"));
   const env = { ...process.env, TMPDIR: tmp };
   try {
-    if (!roomIn(path.join(tmp, "easyscreenshotkit-chrome-XXXXXX"))) return t.skip(`${tmp} leaves no room for the browser's lock in its profile`);
+    if (!roomIn(profileIn(tmp))) return t.skip(`${tmp} leaves no room for the browser's lock in its profile`);
     const failed = await runCli([`${origin}/missing`, "--pages", "1", "--sizes", "desktop", "--out", path.join(root, "missing")], { env });
     assert.equal(failed.status, 1, failed.stderr);
     assert.match(failed.stderr, /answered 404/);
@@ -5790,7 +5907,7 @@ test("a run ends every process of its browser before its profile goes, as it end
   const env = { ...process.env, CHROME_PATH: wrapper, TMPDIR: tmp };
   const started = () => (fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").split("\n").filter(Boolean).map(Number) : []);
   try {
-    if (!roomIn(path.join(tmp, "easyscreenshotkit-chrome-XXXXXX"))) return t.skip(`${tmp} leaves no room for the browser's lock in its profile`);
+    if (!roomIn(profileIn(tmp))) return t.skip(`${tmp} leaves no room for the browser's lock in its profile`);
     const ended = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", path.join(root, "ended")], { env });
     assert.equal(ended.status, 0, ended.stderr);
     let opened = 0;
@@ -6032,10 +6149,10 @@ test("a run that ends in its first seconds leaves nothing in a temp folder with 
   const late = await serve((req, res) => setTimeout(() => res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="file.bin"' }).end("written by the site\n"), 1_000));
   const root = tempDir();
   const tmp = path.join(path.resolve(os.tmpdir()), `t-${"x".repeat(Math.max(1, 34 - path.resolve(os.tmpdir()).length))}`);
-  fs.mkdirSync(tmp, { recursive: true });
+  fs.mkdirSync(tmp, { recursive: true, mode: 0o700 });
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
   try {
-    if (process.platform === "linux" && roomIn(path.join(tmp, "easyscreenshotkit-chrome-XXXXXX"))) return t.skip(`${tmp} leaves room for the browser's lock in its profile`);
+    if (process.platform === "linux" && roomIn(profileIn(tmp))) return t.skip(`${tmp} leaves room for the browser's lock in its profile`);
     for (let i = 0; i < 2; i++) {
       const failed = await runCli([`${origin}/missing`, "--pages", "1", "--sizes", "desktop", "--out", path.join(root, "missing")], { env });
       assert.equal(failed.status, 1, failed.stderr);
@@ -6098,10 +6215,10 @@ test("the folders a browser left for its own downloads since it started go with 
 // goes with their profiles.
 test("a browser whose lock does not fit in its profile by its whole path starts again in a profile it is told as the folder it starts in", { skip: (process.platform !== "linux" && "the profile is the browser's temp folder on Linux only") || noTemp, timeout: 60_000 }, async (t) => {
   const tmp = os.tmpdir();
-  if (!roomIn(path.join(tmp, "easyscreenshotkit-chrome-XXXXXX"))) return t.skip(`${tmp} leaves no room for the browser's lock in a profile`);
+  if (!roomIn(profileIn(tmp))) return t.skip(`${tmp} leaves no room for the browser's lock in a profile`);
   const root = tempDir();
   // Too deep for a socket in a profile told by its whole path.
-  const lock = `com.example.${"x".repeat(75 - Buffer.byteLength(tmp) - 19)}.Ab12Cd`;
+  const lock = `com.example.${"x".repeat(107 - Buffer.byteLength(profileIn(tmp)) - 19)}.Ab12Cd`;
   const log = path.join(root, "temp-folders.txt");
   const fake = path.join(root, "browser");
   fs.writeFileSync(fake, `#!/bin/sh\nT="\${TMPDIR:-/tmp}"\nprintf '%s\\n%s\\n' "$T" "$(pwd)" >> ${sh(log)}\nmkdir "$T/${lock}"\nexit 1\n`, { mode: 0o755 });
@@ -6112,10 +6229,11 @@ test("a browser whose lock does not fit in its profile by its whole path starts 
     const tried = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(tried.length, 4, tried.join("\n"));
     const [temp, folder, again, second] = tried;
-    assert.match(path.basename(temp), /^easyscreenshotkit-chrome-/);
+    const PROFILE = /^easyscreenshotkit-chrome-\w{6}(\/[0-9a-f]{16})?$/;
+    assert.match(path.relative(tmp, temp), PROFILE);
     assert.equal(folder, fs.realpathSync(path.dirname(temp)) + path.sep + path.basename(temp));
     assert.equal(again, ".");
-    assert.match(path.basename(second), /^easyscreenshotkit-chrome-/);
+    assert.match(path.relative(fs.realpathSync(tmp), second), PROFILE);
     assert.notEqual(second, folder);
     for (const gone of [temp, second, path.join(tmp, lock)]) assert.equal(fs.existsSync(gone), false, gone);
   } finally {

@@ -1838,8 +1838,11 @@ test("the browser starts in its profile, never in the folder the run started in,
       const [started, profile] = fs.readFileSync(said, "utf8").split("\n");
       assert.equal(started, profile, tmp);
       assert.notEqual(started, fs.realpathSync(work), tmp);
-      assert.match(path.basename(profile), /^easyscreenshotkit-chrome-/, tmp);
-      assert.equal(path.dirname(profile), fs.realpathSync(path.resolve(work, tmp)), tmp);
+      // In a folder of its own there, where others may give names in the temp
+      // folder (see lib/temp.js).
+      const [name, inner = ""] = path.relative(fs.realpathSync(path.resolve(work, tmp)), profile).split(path.sep);
+      assert.match(name, /^easyscreenshotkit-chrome-\w{6}$/, tmp);
+      assert.match(inner, /^([0-9a-f]{16})?$/, tmp);
     }
   } finally {
     server.close();

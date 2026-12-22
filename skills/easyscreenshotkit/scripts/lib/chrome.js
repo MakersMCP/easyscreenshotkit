@@ -20,6 +20,7 @@ const { startProxy, authorityOfUrl, keyOfUrl, siteOf, wordsFor, RECORDS_MOST, HE
 const programs = require("./programs");
 const { wholePath } = require("./program");
 const { startedIn } = require("./pick");
+const { othersRename, makeTemp, isMade, forgetTemp } = require("./temp");
 
 const MAC = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -502,7 +503,7 @@ async function launch({ args = [], guard = null } = {}) {
     throw err;
   }
   if (tried.chrome) {
-    for (const profile of profiles) removeProfile(profile);
+    for (const profile of profiles) dropProfile(profile);
     chrome = tried.chrome;
     chrome.guard = guard;
     chrome.proxy = proxy;
@@ -521,7 +522,7 @@ async function launch({ args = [], guard = null } = {}) {
   // file descriptors, it held one of the few left, and Node.js 24's removal
   // left the profile in the temp folder with one free, and said nothing.
   proxy.close();
-  for (const profile of profiles) removeProfile(profile);
+  for (const profile of profiles) dropProfile(profile);
   // A program that could not be started, as one whose loader or a library
   // it needs is missing, or one for another system: what is wrong with it.
   if (tried.unstarted) throw new Error(`${name} did not start: ${tried.unstarted}`);
@@ -741,7 +742,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     // A whole path, even from a temp folder named from the folder the run
     // started in, as the browser starts in its profile (see below) and
     // reads each path it is handed from there.
-    profile = path.resolve(fs.mkdtempSync(path.join(os.tmpdir(), "easyscreenshotkit-chrome-")));
+    profile = profileIn(path.resolve(os.tmpdir()));
   } catch (err) {
     return { unstarted: `${unwritten(err)}.` };
   }
@@ -1041,7 +1042,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     );
   } catch (err) {
     removeProfile(profile);
-    removeProfile(aside);
+    dropProfile(aside);
     return { unstarted: whyUnstarted(binary, err), profile };
   }
   let exited = false;
@@ -1148,6 +1149,13 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
       if (fs.existsSync(profile) || (aside && fs.existsSync(aside))) remove(150);
     }
   };
+  // The same of a browser the run was handed, whose folders are no longer
+  // needed then. Those of a start that failed are removed once more (see
+  // launch()).
+  const end = async () => {
+    await close();
+    for (const folder of [profile, aside]) forgetTemp(folder);
+  };
   // Whether the browser still answers, asked once a call to it or to one of
   // its tabs has had no answer for a while (see pipeTo()): asked for its
   // version, a running browser answers at once, whatever its pages do. One
@@ -1242,7 +1250,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     // the run, the rule for the addresses its pages may open (see address.js
     // and guardBrowser()). owners: by its id, the tab each tab, frame of a
     // tab and window a page opened belongs to.
-    return { chrome: { pid: child.pid, browser, userAgent: String(version.userAgent || ""), close, watch, gone: () => lost, stalled: () => stalled, stored: () => stored, profile, guard: null, owners: new Map(), guarding: null } };
+    return { chrome: { pid: child.pid, browser, userAgent: String(version.userAgent || ""), close: end, watch, gone: () => lost, stalled: () => stalled, stored: () => stored, profile, guard: null, owners: new Map(), guarding: null } };
   } catch {
     // No answer in the wait, an answer that refused, or a browser that
     // ended before it answered: its pipe closes a moment before it is
@@ -1282,7 +1290,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
   await close();
   await sleep(300);
   removeProfile(profile);
-  removeProfile(aside);
+  dropProfile(aside);
   return { shorter: temp !== null && temp !== ".", tooDeep: removeStrayLocks(locksBefore) || deep, silent, refused, preloading, unproxied, late, unstarted, said: exited && !answered ? printed() : "", profile };
 }
 
@@ -1642,9 +1650,12 @@ function unwritten(err) {
 // a folder and say nothing, as it did with one file descriptor free. The
 // temp folder of the browser's own beside the profile goes the same way,
 // where it has one (see tempFor()); "" for none.
+// Where others may give a name in the temp folder to something else (see
+// temp.js), only the folder the run made goes by its name, or one that a helper
+// made again in the folder around it, which is this user's alone.
 function removeProfile(profile, ms = 2_000) {
   const until = Date.now() + ms;
-  for (let wait = 20; profile && fs.existsSync(profile); wait = Math.min(2 * wait, 200)) {
+  for (let wait = 20; profile && fs.existsSync(profile) && (isMade(profile) || !othersRename(path.dirname(profile))); wait = Math.min(2 * wait, 200)) {
     try {
       fs.rmSync(profile, { recursive: true, force: true });
     } catch {
@@ -1655,6 +1666,34 @@ function removeProfile(profile, ms = 2_000) {
     pause(wait);
   }
 }
+
+// The same for the last time: with the folder around it, where it has one.
+function dropProfile(profile) {
+  removeProfile(profile);
+  forgetTemp(profile);
+}
+
+// The folder for a browser's profile in the temp folder `temp`, this user's
+// alone. Where others may give it another name, as in a team's folder TMPDIR
+// can point at, it is one with a random name in one they cannot look in (see
+// temp.js), so none of them can have another folder ready at its path, and the
+// run removes it only while it is the one it made (see removeProfile()). Until
+// 0.2.1 whoever may write there could have the browser write its profile into
+// another folder of this user's, and the run take that one away at its end. The
+// name is no secret once the browser runs: its command line shows the path. A
+// disk that gives every folder the same mode, as NTFS by ntfs-3g gives 0777,
+// keeps no folder anyone's alone, so the profile goes to /tmp or /var/tmp from
+// there.
+function profileIn(temp) {
+  if (!othersRename(temp)) return makeTemp(temp, PROFILE);
+  const tried = fs.mkdtempSync(path.join(temp, PROFILE));
+  const kept = ownAlone(tried);
+  fs.rmdirSync(tried);
+  const made = kept ? makeTemp(temp, PROFILE) : tempAside();
+  if (!made) throw new Error("its disk gives every folder the same mode, so other users could change what the browser keeps there, and /tmp and /var/tmp take none");
+  return made;
+}
+const PROFILE = "easyscreenshotkit-chrome-";
 
 // What is wrong with a browser the system could not start, from the error
 // it gave, as a sentence that ends with how to get one that runs.
@@ -1696,9 +1735,10 @@ function tempWhole() {
 // there, and else ".", the folder the browser starts in, which is its profile
 // again and leaves room however long the path is (see switchesSaid()). A temp
 // folder of a longer path stopped a run until 0.2.0 but where TMPDIR named it
-// from the folder the run started in, where the browser started too. own:
-// false for a browser whose lock did not fit after all, which takes ".". null
-// elsewhere, where the system names the folder.
+// from the folder the run started in, where the browser started too. A temp
+// folder where others may give what is in it another name is none to hand the
+// browser either. own: false for a browser whose lock did not fit after all,
+// which takes ".". null elsewhere, where the system names the folder.
 //
 // The browser makes the folder of that socket with mode 0700, looks at the
 // mode it has, and ends where it is another, as on a disk that gives every
@@ -1716,7 +1756,7 @@ function tempFor(profile, own) {
   if (!own) return { temp: ".", aside: "" };
   if (roomIn(profile)) return { temp: profile, aside: "" };
   const temp = path.resolve(os.tmpdir());
-  return { temp: roomIn(temp) ? temp : ".", aside: "" };
+  return { temp: roomIn(temp) && !othersRename(temp) ? temp : ".", aside: "" };
 }
 
 // Whether the disk kept the mode of a folder made for this user alone.
@@ -1725,9 +1765,10 @@ const ownAlone = (folder) => (fs.statSync(folder).mode & 0o777) === 0o700;
 function tempAside() {
   for (const dir of ["/tmp", "/var/tmp"]) {
     try {
-      const made = fs.mkdtempSync(path.join(dir, "easyscreenshotkit-temp-"));
+      const made = makeTemp(dir, "easyscreenshotkit-temp-");
       if (ownAlone(made)) return made;
       fs.rmdirSync(made);
+      forgetTemp(made);
     } catch {
       // None to be had there.
     }
@@ -1956,8 +1997,10 @@ function fetchFolders(dir = os.tmpdir()) {
 // in its first seconds left a part of its download in them. One that another
 // browser made a moment ago costs that browser a download of its own, which
 // it does again. before: null when the browser had a temp folder of its own.
+// None goes where others may give a folder another name (see temp.js): one of
+// this user's own, by such a name, would.
 function removeFetchFolders(before, dir = os.tmpdir()) {
-  if (!before) return;
+  if (!before || othersRename(dir)) return;
   for (const name of fetchFolders(dir)) {
     if (before.has(name)) continue;
     try {
@@ -3624,9 +3667,10 @@ function lockFolders(dir = os.tmpdir()) {
   }
 }
 
-// Removes such a folder, when all it holds is the lock.
+// Removes such a folder, when all it holds is the lock, and where nobody else
+// can have given it its name (see temp.js).
 function removeLockFolder(folder) {
-  if (!folder) return;
+  if (!folder || othersRename(path.dirname(folder))) return;
   try {
     if (fs.readdirSync(folder).every((name) => /^Singleton(Socket|Cookie|Lock)$/.test(name))) fs.rmSync(folder, { recursive: true, force: true });
   } catch {
@@ -3643,7 +3687,10 @@ function removeLockFolder(folder) {
 function removeProfiles(browsers, until = Date.now() + 1_000) {
   for (const { profile, aside = "", lock, fetching, processes = [] } of browsers) {
     endAll(processes, profile, until);
-    for (const folder of [profile, aside]) removeProfile(folder, Math.max(150, until - Date.now()));
+    for (const folder of [profile, aside]) {
+      removeProfile(folder, Math.max(150, until - Date.now()));
+      forgetTemp(folder);
+    }
     removeLockFolder(lock);
     removeFetchFolders(fetching);
   }
