@@ -13,6 +13,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { getSystemErrorMap } = require("node:util");
+const { ofFile } = require("./given");
 const { findProgram, programPath, placesOf } = require("./program");
 
 const WINDOWS = process.platform === "win32";
@@ -262,34 +263,35 @@ function textual(bytes) {
 // { text } for text with no #! line, { binary } for anything else, and {}
 // when it cannot be read.
 function kindOf(file) {
-  let fd;
   try {
-    fd = fs.openSync(file, "r");
-    const head = readAt(fd, 0, 4096);
-    if (!head.length) return { empty: true };
-    if (head[0] === 0x23 && head[1] === 0x21) {
-      // The system takes the interpreter up to a space, a tab or the end of
-      // the line, and a carriage return as part of its name, and gives it
-      // the rest of the line as one word, `args`, a carriage return a file
-      // saved on Windows ends it with too. A path is UTF-8, as the one a
-      // folder of Japanese or Turkish letters gives.
-      const end = head.indexOf(0x0a);
-      const line = head.subarray(2, end < 0 ? head.length : end).toString("utf8");
-      const [, name, args] = /^[ \t]*([^ \t]*)[ \t]*(.*?)[ \t]*$/s.exec(line);
-      return { script: { interpreter: name.replace(/\r$/, ""), cr: name.endsWith("\r"), args } };
-    }
-    if (head.length >= 52 && head.readUInt32BE(0) === 0x7f454c46) return { elf: elfOf(fd, head) };
-    if (head[0] === 0x4d && head[1] === 0x5a) return { windows: true };
-    const magic = head.length >= 8 ? head.readUInt32BE(0) : 0;
-    // Mach-O, 32 and 64 bits in either byte order, and a universal file of
-    // a few of them, which a Java class file, of the same magic, is not.
-    if ([0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe].includes(magic) || ((magic === 0xcafebabe || magic === 0xcafebabf) && head.readUInt32BE(4) < 20)) return { macos: true };
-    return textual(head) ? { text: true } : { binary: true };
+    // Judged as it is open (see ofFile() in given.js): what has the name can
+    // be a named pipe by now, though a look at it found a file.
+    return ofFile(file, kindIn) || {};
   } catch {
     return {};
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
   }
+}
+function kindIn(fd) {
+  const head = readAt(fd, 0, 4096);
+  if (!head.length) return { empty: true };
+  if (head[0] === 0x23 && head[1] === 0x21) {
+    // The system takes the interpreter up to a space, a tab or the end of
+    // the line, and a carriage return as part of its name, and gives it
+    // the rest of the line as one word, `args`, a carriage return a file
+    // saved on Windows ends it with too. A path is UTF-8, as the one a
+    // folder of Japanese or Turkish letters gives.
+    const end = head.indexOf(0x0a);
+    const line = head.subarray(2, end < 0 ? head.length : end).toString("utf8");
+    const [, name, args] = /^[ \t]*([^ \t]*)[ \t]*(.*?)[ \t]*$/s.exec(line);
+    return { script: { interpreter: name.replace(/\r$/, ""), cr: name.endsWith("\r"), args } };
+  }
+  if (head.length >= 52 && head.readUInt32BE(0) === 0x7f454c46) return { elf: elfOf(fd, head) };
+  if (head[0] === 0x4d && head[1] === 0x5a) return { windows: true };
+  const magic = head.length >= 8 ? head.readUInt32BE(0) : 0;
+  // Mach-O, 32 and 64 bits in either byte order, and a universal file of
+  // a few of them, which a Java class file, of the same magic, is not.
+  if ([0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe].includes(magic) || ((magic === 0xcafebabe || magic === 0xcafebabf) && head.readUInt32BE(4) < 20)) return { macos: true };
+  return textual(head) ? { text: true } : { binary: true };
 }
 
 // What a file made for another system is, or "" for one of this one's: by

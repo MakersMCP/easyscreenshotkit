@@ -140,3 +140,16 @@ test("a bare name in CHROME_PATH or FFMPEG_PATH is looked up in PATH's absolute 
     assert.deepEqual(at.ran(), [ffmpeg], PATH);
   }
 });
+
+// What a program that did not start is, is read from the file itself, and by
+// then a named pipe can have the name a look found a file at: opened to be read
+// as a file is, one that nothing writes to holds the run for good, with no
+// signal's handler run. In a process of its own, as this one would be held too.
+test("a named pipe that comes at a program's name holds no run that asks what the program is", { skip, timeout: 30_000 }, () => {
+  const { dir } = place();
+  const pipe = path.join(dir, "ffmpeg");
+  assert.equal(spawnSync("mkfifo", [pipe]).status, 0);
+  const script = 'process.stdout.write(JSON.stringify(require(process.argv[1]).kindOf(process.argv[2])))';
+  const asked = spawnSync(process.execPath, ["-e", script, path.join(LIB, "programs.js"), pipe], { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
+  assert.deepEqual([asked.signal, asked.status, asked.stdout], [null, 0, "{}"], asked.stderr);
+});

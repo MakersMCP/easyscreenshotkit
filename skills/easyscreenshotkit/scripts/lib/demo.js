@@ -22,7 +22,8 @@ const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, sho
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
 const { pickPages, tourSteps } = require("./tour");
-const { layoutOf, LOOKS, backdropOf, checkBackdrop, renderVideo, renderStill } = require("./compose");
+const { layoutOf, LOOKS, backdropOf, samePicture, checkBackdrop, renderVideo, renderStill } = require("./compose");
+const givenFiles = require("./given");
 const { cameraAt } = require("./motion");
 const { ffmpegReady, pickEncoder, startVideo, makeGif } = require("./ffmpeg");
 const { tagPng, pngSize, pngFileIsWhole } = require("./png");
@@ -274,7 +275,8 @@ function fileAloneWords(asked, fake) {
 // mixes into someone's own files. The steps file the run follows may sit in
 // it, under any name the demo does not save: it is never moved, nor
 // replaced. It is told by what the disk says it is, not by its path.
-function demoSpec({ steps = "", background = "", tour = false } = {}) {
+// home: the look at the steps file's folder from when it was read (makeDemo()).
+function demoSpec({ steps = "", background = "", tour = false, home = null } = {}) {
   const keep = steps ? path.resolve(steps) : "";
   const keepId = keep ? fileId(keep) : "";
   const isKeep = (at) => Boolean(keep) && (path.resolve(at) === keep || (keepId !== "" && fileId(at) === keepId));
@@ -288,6 +290,7 @@ function demoSpec({ steps = "", background = "", tour = false } = {}) {
     ignore: (name, target) => FRAMES.test(name) || isKeep(path.join(target, name)),
     files: names,
     reads: filesRead({ command: "demo", steps, background }).map(([, file]) => file),
+    homeOf: (file) => (file === steps && home) || givenFiles.homeOf(file),
     claim: (dir, target) => {
       const name = names.find((name) => isKeep(path.join(target, name)));
       if (name) throw new Error(`${steps} is the steps file this demo follows, and the demo saves its own ${name} in its place. Give the steps file another name, or pick another folder with --out.`);
@@ -671,7 +674,20 @@ async function makeDemo(rawUrl, options = {}) {
   programs.forget();
   // Read without holding the process: a named pipe that nothing writes to
   // yet waits for as long as it takes, and a stop has to be heard meanwhile.
+  // It is read once, whole, before anything is recorded, so the run asks for
+  // the one file it is alone around that read: a person who edits it for the
+  // next take while this one records loses nothing.
+  givenFiles.forgetGiven();
+  const sameSteps = () => {
+    const why = stepsFile && givenFiles.keepGiven(stepsFile);
+    if (why) throw new Error(`Cannot read ${stepsFile}: ${why}.`);
+  };
+  sameSteps();
   const script = stepsFile ? await loadSteps(stepsFile) : null;
+  sameSteps();
+  const home = stepsFile ? givenFiles.homeOf(stepsFile) : null;
+  givenFiles.forgetGiven();
+  samePicture(background);
   const asked = rawUrl || !(script && script.url) ? normalizeUrl(rawUrl || "") : fileAddress(script.url, stepsFile);
   // The folder by default, named after the address, or after the steps
   // file's host, which only the work reads: a name a disk takes, and room
@@ -694,7 +710,7 @@ async function makeDemo(rawUrl, options = {}) {
   // place once the run has ended well (see outdir.js). A folder the demo may
   // not save in is refused before the browser and the name of the address's
   // host are looked at, as it was before.
-  const run = openDemo(target, { steps: stepsFile, background, tour: !script });
+  const run = openDemo(target, { steps: stepsFile, background, tour: !script, home });
   const frames = run.file("frames");
   const viewport = { width: 1600, height: 900 };
   // Drawn at least as sharp as the zoom goes deep, so a zoomed-in view is
@@ -850,7 +866,7 @@ async function makeDemo(rawUrl, options = {}) {
     try {
       const sink = startVideo(ffmpeg, video, { fps, encoder });
       try {
-        drawn = await renderVideo(composer, take, { layout, look, zoom, dir: frames, sink, log });
+        drawn = await renderVideo(composer, take, { layout, look, background, zoom, dir: frames, sink, log });
         log("Encoding demo.mp4");
         await sink.end();
       } catch (err) {
@@ -860,8 +876,12 @@ async function makeDemo(rawUrl, options = {}) {
       // The poster: the first page at rest, before anything moves on it.
       const still = Math.min(take.duration, ...take.scrolls.map((s) => s.t0), ...take.cuts.map((c) => c.t), take.shownAt === null ? Infinity : take.shownAt);
       const posterAt = Math.max(0, Math.min(1, still - 0.05, take.duration - 1 / fps));
-      poster = { at: round(posterAt), png: await renderStill(composer, take, { layout, look, zoom, dir: frames, t: posterAt }) };
+      poster = { at: round(posterAt), png: await renderStill(composer, take, { layout, look, background, zoom, dir: frames, t: posterAt }) };
       drawing = false;
+      // That was the last time the picture was opened: one saved over while a
+      // page read it is told now, and one saved over from here on harms nothing.
+      const other = givenFiles.changedGiven();
+      if (other) throw new Error(`Cannot read ${other.file}: ${other.why}.`);
     } finally {
       await composer.close();
     }

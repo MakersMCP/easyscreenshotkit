@@ -765,6 +765,119 @@ test("a demo is refused a --background the browser cannot draw, or one cut short
   }
 });
 
+// A picture is opened again by each page that draws the frames, and by the
+// poster's once the video is drawn: 0.2.1 ended well with a poster on another
+// backdrop than the video's where the file was saved over in between.
+test("a demo whose --background picture is saved over or replaced while the demo is made says so and saves nothing, and one saved over once it was drawn, or a steps file edited meanwhile, changes nothing", { skip: missing, timeout: 240_000 }, async () => {
+  const { server, origin } = await fixture();
+  const root = tempDir();
+  const steps = path.join(root, "steps.yaml");
+  const picture = path.join(root, "back.png");
+  const out = path.join(root, "out");
+  const colour = (rgb) => pngOf(8, 8, () => rgb);
+  const [first, second] = [colour([0, 170, 119]), colour([200, 0, 0])];
+  // A demo with the picture, and what is done as it logs a line that starts so.
+  const made = async (at, body, options = {}) => {
+    fs.writeFileSync(steps, "steps:\n  - visit: /\n  - wait: 0.3\n");
+    fs.writeFileSync(picture, first);
+    const said = [];
+    const log = (line) => {
+      said.push(line);
+      if (line.startsWith(at)) body();
+    };
+    try {
+      return { said, ...(await makeDemo(origin, { dir: out, steps, background: picture, gif: false, timeLimit: 150_000, log, ...options })) };
+    } catch (err) {
+      return { said, why: err.message };
+    }
+  };
+  const look = fs.statSync;
+  try {
+    const over = await made("Recording", () => fs.writeFileSync(picture, second));
+    assert.equal(over.why, `Cannot read ${picture}: it changed while the run worked. Run it again once nothing writes to it.`);
+    // No frame was drawn on it.
+    assert.ok(!over.said.includes("Encoding demo.mp4"), over.said.join("\n"));
+    assert.equal(fs.existsSync(out), false);
+
+    // Replaced right after the run asked for the last time before the poster's
+    // page opens it, as nothing else can tell between the two.
+    const other = await made("Encoding demo.mp4", () => {
+      fs.writeFileSync(path.join(root, "new.png"), second);
+      fs.statSync = (at, ...rest) => {
+        const seen = look(at, ...rest);
+        if (at === picture) {
+          fs.statSync = look;
+          fs.renameSync(path.join(root, "new.png"), picture);
+        }
+        return seen;
+      };
+    });
+    assert.equal(other.why, `Cannot read ${picture}: another file came in its place while the run worked.`);
+    assert.equal(fs.existsSync(out), false);
+
+    const whole = await made("Making demo.gif", () => fs.writeFileSync(picture, second), { gif: true });
+    assert.equal(whole.why, undefined);
+    const edited = await made("Recording", () => fs.writeFileSync(steps, "steps:\n  - visit: /pricing\n"));
+    assert.deepEqual(edited.manifest.steps.map((step) => step.action), ["visit", "wait"]);
+    const backdrop = readPng(path.join(out, "poster.png")).pixel(20, 20);
+    assert.ok(near(backdrop, [0, 170, 119], 30), `backdrop: ${backdrop}`);
+  } finally {
+    fs.statSync = look;
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A steps file is read once, before any browser starts: an editor that saves
+// it right then can have written half of it. And its folder is the project the
+// run knows from that read on: what comes at its name a moment later, as the
+// kit asks ffmpeg its version, is no way to the --out in it.
+test("a steps file that is saved as it is read, or whose folder is another by the time the demo makes its own, stops the demo", { skip: missing || (process.platform === "win32" && "Windows keeps a folder with an open file"), timeout: 60_000 }, async () => {
+  const root = fs.realpathSync.native(tempDir());
+  const project = path.join(root, "project");
+  const steps = path.join(project, "steps.yaml");
+  const out = path.join(project, "out");
+  const open = fs.promises.open;
+  // The change comes as the kit lets the file go, its bytes read.
+  const once = async (change) => {
+    fs.mkdirSync(project);
+    fs.writeFileSync(steps, "steps:\n  - visit: /\n");
+    fs.promises.open = async (file, ...rest) => {
+      const handle = await open(file, ...rest);
+      if (file !== steps) return handle;
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        change();
+      };
+      return handle;
+    };
+    try {
+      await makeDemo("http://127.0.0.1:9/", { dir: out, steps, gif: false, timeLimit: 60_000 });
+    } catch (err) {
+      return err.message;
+    } finally {
+      fs.promises.open = open;
+    }
+    return "";
+  };
+  try {
+    assert.equal(await once(() => fs.writeFileSync(steps, "steps:\n  - visit: /\n  - visit: /pricing\n")), `Cannot read ${steps}: it changed while the run worked. Run it again once nothing writes to it.`);
+    fs.rmSync(project, { recursive: true });
+    const elsewhere = path.join(root, "elsewhere");
+    fs.mkdirSync(elsewhere);
+    const said = await once(() => {
+      fs.renameSync(project, path.join(root, "away"));
+      fs.renameSync(elsewhere, project);
+    });
+    assert.equal(said, `Cannot write to ${out}: the folder ${steps} is in was moved or removed, or another came in its place, while the run worked.`);
+    assert.deepEqual(fs.readdirSync(project), []);
+  } finally {
+    fs.promises.open = open;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The least --timeout a demo takes, a minute, could record no step: each
 // step needed a minute of the run left, and the browser's start had taken
 // some of it before the first one.

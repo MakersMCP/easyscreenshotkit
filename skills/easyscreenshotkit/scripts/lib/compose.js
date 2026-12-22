@@ -12,6 +12,7 @@ const os = require("os");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const { openTab, closeTab, navigate, screenshot } = require("./chrome");
+const { ofFile, keepGiven } = require("./given");
 const { planCamera, cameraAt, cursorAt, ringsAt, keyAt, ease, clamp } = require("./motion");
 const { toRgb } = require("./png");
 const { routeOf, readable, TOO_LONG, ADDRESS } = require("./pick");
@@ -89,6 +90,19 @@ function backdropOf(value) {
   return colors.length === 1 ? colors[0] : `linear-gradient(135deg, ${colors.join(", ")})`;
 }
 
+// Asked before each time a --background picture is opened: by the page that
+// judges it, by the run, which reads it to its end, by each page that draws the
+// frames and by the poster's, minutes later. The run knows the file it was
+// given from its first look at it on (see given.js). Until 0.2.1 one that was
+// saved over meanwhile was drawn as each page found it, so the poster, or the
+// frames of one page, showed another picture than the rest of the video did,
+// with exit code 0.
+function samePicture(value) {
+  const file = String(value || "").trim();
+  const why = PICTURE_FILE.test(file) && keepGiven(file);
+  if (why) throw new Error(`Cannot read ${file}: ${why}.`);
+}
+
 // A --background is the browser's to judge, before anything is recorded. A
 // colour is one it reads as a colour, and the backdrop it makes of it one
 // it draws, as the frames' page sets it: any word passed the check above,
@@ -117,13 +131,17 @@ async function checkBackdrop(chrome, value, dir) {
   const tab = await openTab(chrome, { width: 64, height: 64, scale: 1, mobile: false, touch: false, agent: "desktop" }, { own: true });
   try {
     await navigate(tab, pathToFileURL(page).href);
+    samePicture(file);
     const expression = `new Promise((done) => { const img = new Image(); img.onload = () => done(img.naturalWidth); img.onerror = () => done(0); img.src = ${JSON.stringify(pathToFileURL(path.resolve(file)).href)}; })`;
     const { result } = await tab.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, 30_000);
     if (!(result && result.value > 0)) throw noPicture(file);
   } finally {
     await closeTab(chrome, tab);
   }
-  if (!pictureIsWhole(await fs.promises.readFile(file))) throw cutShort(file);
+  samePicture(file);
+  const whole = ofFile(file, (fd) => pictureIsWhole(fs.readFileSync(fd)));
+  if (whole === null) throw noPicture(file);
+  if (!whole) throw cutShort(file);
 }
 
 // Whether a picture holds all of itself, by its own format, told from its
@@ -414,8 +432,9 @@ function stateAt(take, regions, layout, t) {
 }
 
 // Draws every frame of the take and writes it to sink (startVideo), in
-// order. tabs: how many drawing pages work at once.
-async function renderVideo(chrome, take, { layout, look, zoom, dir, sink, log = () => {}, tabs: count = 0 }) {
+// order. background: the picture file look.backdrop draws, or a colour. tabs:
+// how many drawing pages work at once.
+async function renderVideo(chrome, take, { layout, look, background = "", zoom, dir, sink, log = () => {}, tabs: count = 0 }) {
   const regions = planCamera(take, { zoom });
   const total = Math.max(1, Math.round(take.duration * take.fps));
   const jobs = [];
@@ -447,6 +466,7 @@ async function renderVideo(chrome, take, { layout, look, zoom, dir, sink, log = 
     for (let i = 0; i < n; i++) {
       const tab = await openTab(chrome, { width: WIDTH, height: HEIGHT, scale: 1, mobile: false, touch: false, agent: "desktop" }, { own: true });
       opened.push(tab);
+      samePicture(background);
       await navigate(tab, pathToFileURL(page).href);
     }
     // Each page takes the next few frames in a row (they share pictures),
@@ -499,12 +519,13 @@ async function drawFrame(tab, state, format) {
 }
 
 // One frame as a PNG: the poster.
-async function renderStill(chrome, take, { layout, look, zoom, dir, t }) {
+async function renderStill(chrome, take, { layout, look, background = "", zoom, dir, t }) {
   const regions = planCamera(take, { zoom });
   const page = path.join(dir, "compose.html");
   if (!fs.existsSync(page)) fs.writeFileSync(page, composeHtml(layout, look, take.viewport));
   const tab = await openTab(chrome, { width: WIDTH, height: HEIGHT, scale: 1, mobile: false, touch: false, agent: "desktop" }, { own: true });
   try {
+    samePicture(background);
     await navigate(tab, pathToFileURL(page).href);
     return await drawFrame(tab, stateAt(take, regions, layout, t), "png");
   } finally {
@@ -512,4 +533,4 @@ async function renderStill(chrome, take, { layout, look, zoom, dir, t }) {
   }
 }
 
-module.exports = { pictureIsWhole, layoutOf, LOOKS, backdropOf, PICTURE_FILE, checkBackdrop, lightnessOf, composeHtml, addressOf, frameAt, stateAt, renderVideo, renderStill, WIDTH, HEIGHT };
+module.exports = { pictureIsWhole, layoutOf, LOOKS, backdropOf, PICTURE_FILE, samePicture, checkBackdrop, lightnessOf, composeHtml, addressOf, frameAt, stateAt, renderVideo, renderStill, WIDTH, HEIGHT };
