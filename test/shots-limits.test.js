@@ -311,7 +311,10 @@ test("a site's words that act on a terminal or show nothing reach no file the ru
     assert.doesNotMatch(md, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
     assert.doesNotMatch(md, HIDES);
     assert.match(md, /^# Screenshots of "Zeta\?\\\]0;OWNED\?evil/);
-    assert.match(md, /form_factor "wideZeta\?\\\]0;OWNED\?evil.*z{20}\.\.\." is neither/);
+    // A value that is wrong is named with such characters written as an
+    // address writes them, as one can be all that is wrong with it (see
+    // namedValue() in pwa.js), and cut to 200 characters so.
+    assert.match(md, /form_factor "wideZeta(?:%F3%A0%8[45]%[0-9A-F]{2}){6}\?\\\]0;OWNED\?\?evil(?:%F3%A0%8[01]%[0-9A-F]{2}){7}%E2%80%8Bzw%E2%81%A0w\.\.\." is neither/);
     assert.ok(md.length < 100_000, `SCREENSHOTS.md has ${md.length} characters`);
     // The pictures' own text: each screenshot's title and each capture's for
     // a web app manifest, through the filter of a line of SCREENSHOTS.md
