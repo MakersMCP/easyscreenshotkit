@@ -1139,8 +1139,9 @@ test("a move asked before a window that started past a hold's seconds is left to
 // after the next one started in this stand-in. Here the kit's own runStep(),
 // holdWhole() and follow(), with what needs a tab stubbed: in wait: 3 the
 // page moves on twice, each page coming at once, and the third move is
-// asked in fresh() of the second follow, its page coming 1.5 s later; a
-// wait: 0.5 follows.
+// asked in fresh() of the second follow, its page coming 1.5 s later, while
+// the tab still shows the page made ready, so that page's window starts (see
+// comeIn()); a wait: 0.5 follows.
 // On the test's own clock (see helpers.js onTestClock()), where each
 // hold's seconds take no time and no load can move them.
 test("a step whose holds left it a move asked before its window started ends where the video goes back to", { timeout: 30_000 }, async (t) => {
@@ -1168,7 +1169,8 @@ test("a step whose holds left it a move asked before its window started ends whe
     setTimeout(() => Object.assign(recorder, { committedAt: Date.now(), committedUrl: url }), commitIn);
   };
   recorder.pace = async () => {};
-  recorder.docMark = async () => null;
+  recorder.docMark = async () => recorder.madeDoc;
+  recorder.keep = () => {};
   recorder.waitForLoad = async () => {
     recorder.loadedAt = Date.now();
   };
@@ -1177,13 +1179,14 @@ test("a step whose holds left it a move asked before its window started ends whe
   recorder.ready = async () => {
     made++;
     if (made > HOLD_PAGES + 1) assert.fail(`ready() was asked for a page ${made} times`);
-    recorder.navAt = 0;
+    Object.assign(recorder, { navAt: 0, madeDoc: `p${made}`, madeAt: Date.now() });
     recorder.url = `https://acme.example/p${made}`;
     return { url: recorder.url, title: "" };
   };
   recorder.fresh = async () => {
     if (made === HOLD_PAGES) move("https://acme.example/slow", 1_500);
     await sleep(260);
+    recorder.pending = { ts: Date.now(), y: 0, data: "" };
   };
   const startLive = recorder.startLive.bind(recorder);
   recorder.startLive = async (options) => {

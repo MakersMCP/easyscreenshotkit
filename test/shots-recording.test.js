@@ -1360,8 +1360,10 @@ test("a page a link or a script opens while a demo turns the wheel or moves the 
 // hide names showing. A click on /plain's link opens /x, and once fresh()
 // took its frame of /x made ready the test sends the tab two pages back, to
 // /start, and waits for a frame of it; the recorder's own onDocument() for
-// it runs only once the recording went on. The frame it went on with shows
-// /start as it came, and goes.
+// it runs only once the recording went on, and that the move began is kept
+// from it, as by a browser that does not tell of one of the tab's history:
+// told of it, the recorder waits for the page it brings (see startLive()).
+// The frame it went on with shows /start as it came, and goes.
 test("a page the tab's history brings back just before the recording goes on, heard of only after it went on, shows in no frame as it came", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 180_000 }, async () => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const tall = '<div style="height:1400px"></div>';
@@ -1411,6 +1413,7 @@ test("a page the tab's history brings back just before the recording goes on, he
       await recorder.eval("history.go(-2)");
       // A frame drawn once the page came, which shows it as it came.
       for (const until = Date.now() + 5_000; Date.now() < until && !(held && recorder.pending && recorder.pending.ts > sequence.came); ) await sleep(20);
+      recorder.navAt = 0;
     };
     const startLive = recorder.startLive.bind(recorder);
     recorder.startLive = async (options) => {
@@ -1592,6 +1595,8 @@ test("a frame drawn while the tab showed another page is not kept as the page ma
         sequence.back = Date.now();
         await recorder.eval("history.back()");
         for (const until = Date.now() + 5_000; Date.now() < until && !held.some((p) => at(p.frame.url) === "/x"); ) await sleep(10);
+        // The recorder hears of neither move, as in the first of these tests.
+        recorder.navAt = 0;
       }
       return docMark();
     };
@@ -1847,6 +1852,80 @@ test("a page that sends itself on to another one while a demo measures its pace 
     assert.deepEqual(lost, { events: ["/lost", "measured", "/missing"], said: "/missing answered 404." });
     const twice = await recorded("twice", [{ action: "visit", url: "/twice" }]);
     assert.deepEqual(twice, { events: ["/twice", "measured", "/next", "measured"], gave: ["Next"], light: true, pages: [["/next", "Next"]] });
+  } finally {
+    await chrome.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// And a page that does so as the live view starts again once it is made
+// ready, which takes about 0.3 s: the next page came before the video took a
+// frame of it. steps.json then gave it 0.3 s of a video that showed the next
+// one, and the poster of the start was of the next one too. Here a page moves
+// on as fresh() begins (see record.js): /early to /next, opened by a visit
+// and by a click, /one to /two to /three to /next, /gone to a page answered
+// 404, and /again to itself, each time it comes.
+test("a page that sends itself on to another one as a demo's live view starts again gives way to it: no page is named that no frame shows, and one that goes on so without end stops the demo", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 300_000 }, async () => {
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const tall = '<div style="height:2400px"></div>';
+  const dark = { style: "body{background:rgb(10,10,10);color:#fff}" };
+  const ffmpeg = findFfmpeg();
+  // Whether a frame in JPEG, as ffmpeg reads it, has a dark ground or a light one.
+  const ground = (file) => {
+    const png = spawnSync(ffmpeg, ["-v", "error", "-i", file, "-f", "image2pipe", "-c:v", "png", "-"], { maxBuffer: 1 << 28 });
+    assert.equal(png.status, 0, String(png.stderr));
+    const picture = readPng(png.stdout);
+    return picture.pixel(Math.floor(picture.width / 2), Math.floor(picture.height / 2))[0] < 128 ? "dark" : "light";
+  };
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/start") return res.writeHead(200, html).end(page("Start", `<h1>Start</h1><a id="go" href="/early">Go</a>${tall}`, dark));
+    if (["/early", "/one", "/two", "/three", "/gone", "/again"].includes(req.url)) return res.writeHead(200, html).end(page(req.url.slice(1), `<h1>Not for long</h1>${tall}`, dark));
+    if (req.url === "/next") return res.writeHead(200, html).end(page("Next", `<h1>Next</h1>${tall}`));
+    res.writeHead(404, html).end(page("Not found", "<h1>Not found</h1>"));
+  });
+  const root = tempDir();
+  setTimeLimit(280_000);
+  const chrome = await launch();
+  try {
+    chrome.guard = await guardFor(`${origin}/`);
+    const at = (url) => String(url).replaceAll(origin, "");
+    const onward = { "/early": "/next", "/one": "/two", "/two": "/three", "/three": "/next", "/gone": "/missing", "/again": "/again" };
+    const recorded = async (name, steps) => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(dir);
+      const recorder = new Recorder(chrome, { dir, base: `${origin}/` });
+      await recorder.open();
+      const fresh = recorder.fresh.bind(recorder);
+      let went = 0;
+      recorder.fresh = async () => {
+        const to = onward[at(recorder.url)];
+        if (to && ++went) await recorder.tab.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(to)}` });
+        await fresh();
+      };
+      try {
+        const gave = [];
+        for (const step of steps) {
+          const done = await recorder.run(step);
+          gave.push(done.opened ? at(done.opened) : done.title);
+        }
+        await recorder.ending(0.5);
+        const take = await recorder.finish();
+        const pages = pageEntries(take, { fps: take.fps, frames: Math.round(take.duration * take.fps) });
+        // The ground of the frame the video shows as each page comes in.
+        const shows = pages.map((one) => ground((take.frames.filter((frame) => frame.v <= one.start + 1e-6).pop() || take.frames[0]).file));
+        return { went, gave, light: take.lightness > 0.8, pages: pages.map((one, i) => [at(one.url), one.title, shows[i]]) };
+      } catch (err) {
+        return { went, said: at(err.message) };
+      } finally {
+        await recorder.close();
+      }
+    };
+    assert.deepEqual(await recorded("visit", [{ action: "visit", url: "/early" }, { action: "wait", seconds: 0.5 }]), { went: 1, gave: ["Next", undefined], light: true, pages: [["/next", "Next", "light"]] });
+    assert.deepEqual(await recorded("click", [{ action: "visit", url: "/start" }, { action: "click", target: { css: "#go" }, zoom: false }]), { went: 1, gave: ["Start", "/next"], light: false, pages: [["/start", "Start", "dark"], ["/next", "Next", "light"]] });
+    assert.deepEqual(await recorded("chain", [{ action: "visit", url: "/one" }, { action: "wait", seconds: 0.5 }]), { went: 3, gave: ["Next", undefined], light: true, pages: [["/next", "Next", "light"]] });
+    assert.deepEqual(await recorded("gone", [{ action: "visit", url: "/gone" }]), { went: 1, said: "/missing answered 404." });
+    assert.deepEqual(await recorded("again", [{ action: "visit", url: "/again" }]), { went: 4, said: "/again moved on or reloaded as it was made ready for the video, each time it was made ready anew, so it cannot be recorded." });
   } finally {
     await chrome.close();
     server.close();

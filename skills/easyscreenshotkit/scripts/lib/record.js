@@ -104,9 +104,12 @@ const HOLD_PAGES = 2;
 // the browser refuses a read of that page at the last depth (see ready()),
 // or the restart of the stream (see replacedAtRestart()), as it does while
 // the page is being replaced, or a document nothing announced comes between
-// ready()'s end and that restart (see fresh()). The first time, the document
-// that came is made ready after it, by back() as one the tab's history
-// brings back is, or at the last depth again where a read was refused. At
+// ready()'s end and that restart (see fresh()), or a page the one made ready
+// sent itself on to comes before the video has a frame of it, for the third
+// time running or later (see comeIn()). The first time, the document that
+// came is made ready after it, by back() as one the tab's history brings
+// back is, or at the last depth again where a read was refused, or in the
+// place of the page that gave way. At
 // READY_TRIES the page moves on or reloads as soon as it has come, as one
 // that reloads itself at its load event does: no page of it stays to be
 // shown, as the video keeps no frame of a page that was not made ready (see
@@ -123,7 +126,8 @@ const HOLD_PAGES = 2;
 // not be opened, is not counted: the demo stops in the words for an address
 // that could not be opened, as that page made ready does (see
 // replacedAsReady() and readyAt()), and so does such a page come in any of
-// the other ways above (see lastDepth(), replacedAtRestart() and fresh()).
+// the other ways above (see lastDepth(), replacedAtRestart(), fresh() and
+// comeIn()).
 const READY_TRIES = 2;
 
 // The words the demo stops in at READY_TRIES, which name the page made
@@ -1266,13 +1270,20 @@ class Recorder {
   // then, however soon (see cutBack()), as a page the tab's history takes
   // away a moment after it came in. This does not lean on the order in which
   // the browser's word and the frames reach the recorder: a frame that came
-  // before the tab was asked was drawn before the tab answered.
-  async startLive({ fade = 0 } = {}) {
+  // before the tab was asked was drawn before the tab answered. comes: the
+  // page made ready comes in with this window. Where it asked for another
+  // one since it was made ready and no frame is shown to be of it, that
+  // request is waited for off camera, as one asked while it was made ready
+  // is (see sentOn()), and where it brings a page no window starts and true
+  // is given back (see comeIn()).
+  async startLive({ fade = 0, comes = false } = {}) {
     await this.pace(1 / this.factor);
-    if (this.unready) return;
+    if (this.unready) return false;
     const first = this.pending;
     const sure = Boolean(first) && first.ts >= this.madeAt && this.madeDoc !== null && (await this.docMark()) === this.madeDoc;
-    if (this.unready) return;
+    if (this.unready) return false;
+    if (comes && !sure && (await this.sentOn(this.readyEnd))) return true;
+    if (this.unready) return false;
     if (fade) this.take.cuts.push({ t: this.v, fade });
     const shown = sure ? first : this.pending;
     if (shown) {
@@ -1282,6 +1293,7 @@ class Recorder {
     const win = { startReal: Date.now(), endReal: Infinity, startV: this.v, factor: this.factor };
     this.windows.push(win);
     this.live = win;
+    return false;
   }
 
   // The recording stops at at, in the window live, or in win, one stopped
@@ -1758,11 +1770,34 @@ class Recorder {
     // waitForDocsSince()).
     if (!(this.loadedAt > began)) await this.waitForDocsSince(this.committedAt);
     await this.undrawnStop(url, began);
-    const page = await this.ready();
-    await this.fresh();
-    this.take.urls.push(viewAt(this.v, this.url));
-    await this.startLive({ fade: fade && !first ? FADE : 0 });
-    return page;
+    return this.comeIn(fade && !first ? FADE : 0);
+  }
+
+  // The page the tab shows is made ready off camera (see ready()) and comes
+  // in in the video, with a crossfade of fade seconds where that is not 0.
+  // One that sends itself on to another page after that, and before the
+  // video has a frame shown to be of it (see startLive()), gives way to that
+  // page, as one that does so while it is made ready does (see sentOn()):
+  // nothing of it is kept, and two such pages running pass, as two do there
+  // (see ready()). Each one after them counts toward READY_TRIES as one
+  // whose page was replaced as the stream restarted (see replacedAtRestart()),
+  // and Chrome's own error page stops the demo at once, in the words for the
+  // address it could not open. With 0.2.0 a page that set location in the
+  // 0.3 s in which the stream restarts stayed in steps.json for NAV_HOLD,
+  // while the video showed the next page there, and so did a poster taken
+  // then (Chrome 155).
+  async comeIn(fade) {
+    for (let round = 0; ; round++) {
+      const { lightness, slow } = this;
+      const page = await this.ready();
+      await this.fresh();
+      this.take.urls.push(viewAt(this.v, this.url));
+      if (!(await this.startLive({ fade, comes: true }))) return page;
+      if (this.unopenedUrl) throw new Error(unopenedWords(this.unopenedUrl));
+      if (round >= 2 && ++this.replaced >= READY_TRIES) throw new Error(replacedWords(this.url));
+      this.pages.pop();
+      Object.assign(this, { lightness, slow });
+    }
   }
 
   // A page that sent itself on before anything of it was drawn, as by a
@@ -1875,11 +1910,7 @@ class Recorder {
     this.tab.stopped = !(this.loadedAt > at) && left() ? { url: this.refusal.url, why: this.refusal.why } : null;
     // Free to note a redirect the new page makes while it is made ready.
     this.navAt = 0;
-    const page = await this.ready();
-    await this.fresh();
-    this.take.urls.push(viewAt(this.v, this.url));
-    await this.startLive({ fade: FADE });
-    return page;
+    return this.comeIn(FADE);
   }
 
   // A document that came with nothing announced (see onDocument()), taken
@@ -1892,18 +1923,16 @@ class Recorder {
     if (!this.unready) return null;
     await this.pace(1);
     this.tab.stopped = null;
-    let page;
+    const fade = this.windows.length ? FADE : 0;
     const url = await currentUrl(this.tab);
-    if (!/^about:/i.test(url)) page = await this.ready();
-    else {
-      this.unready = 0;
-      this.url = url;
-      page = { url, title: "", heading: "", site: "", description: "", loaded: true, hidden: 0, t: this.v };
-      this.pages.push(page);
-    }
+    if (!/^about:/i.test(url)) return this.comeIn(fade);
+    this.unready = 0;
+    this.url = url;
+    const page = { url, title: "", heading: "", site: "", description: "", loaded: true, hidden: 0, t: this.v };
+    this.pages.push(page);
     await this.fresh();
     this.take.urls.push(viewAt(this.v, this.url));
-    await this.startLive({ fade: this.windows.length ? FADE : 0 });
+    await this.startLive({ fade });
     return page;
   }
 
