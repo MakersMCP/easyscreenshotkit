@@ -148,12 +148,17 @@ function killChildren() {
 // leftover does not hold the run's own process either.
 const EXIT_GRACE_MS = 1_000;
 
+// The environment ffmpeg starts with: PATH's absolute folders alone, as every
+// program the kit starts gets them (program.js wholePath()), so a wrapper
+// script that starts a program by its name finds none in the folder it starts
+// in; and no colour in what it says, whatever the machine's own asks for: with
+// AV_LOG_FORCE_COLOR set, the last line of an ffmpeg that failed was the code
+// that ends a colour, and 0.2.1 gave that in place of its reason.
+const itsEnv = () => ({ ...wholePath(process.env), NO_COLOR: "1", AV_LOG_FORCE_NOCOLOR: "1" });
+
 function run(binary, args, { timeout = 600_000, cwd = undefined } = {}) {
   return new Promise((resolve, reject) => {
-    // PATH's absolute folders alone, as every program the kit starts gets
-    // them (program.js wholePath()): a wrapper script that starts a program
-    // by its name finds none in the folder it starts in.
-    const child = track(spawn(binary, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: wholePath(process.env) }));
+    const child = track(spawn(binary, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: itsEnv() }));
     let stdout = "";
     let stderr = "";
     let late = false;
@@ -352,7 +357,7 @@ function startVideo(binary, file, { fps, encoder }) {
       "-metadata", "comment=Recorded with easyscreenshotkit",
       nameFor(binary, file, dir),
     ],
-    { stdio: ["pipe", "ignore", "pipe"], env: wholePath(process.env), ...(byWhole(binary) ? {} : { cwd: dir }) },
+    { stdio: ["pipe", "ignore", "pipe"], env: itsEnv(), ...(byWhole(binary) ? {} : { cwd: dir }) },
   ));
   let stderr = "";
   let failed = null;

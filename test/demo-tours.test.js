@@ -609,6 +609,37 @@ test("what ffmpeg said of why it stopped is told, when its last line ends with n
   }
 });
 
+// A machine can ask ffmpeg for colours where it writes to no terminal too, and
+// 0.2.1 then gave the code that ends the last one in place of its reason.
+test("what ffmpeg said of why it stopped is told without its colours, on a machine that asks for them", { skip: !ffmpeg && "no ffmpeg installed", timeout: 30_000 }, async () => {
+  const root = tempDir();
+  const video = path.join(root, "in.mp4");
+  const names = ["AV_LOG_FORCE_COLOR", "AV_LOG_FORCE_256COLOR"];
+  const saved = names.map((name) => process.env[name]);
+  fs.writeFileSync(video, "no video\n".repeat(40));
+  const said = async () => {
+    const words = [];
+    await makeGif(ffmpeg, video, path.join(root, "out.gif"), { dir: root }).catch((err) => words.push(err.message));
+    const sink = startVideo(ffmpeg, path.join(root, "out.mp4"), { fps: 30, encoder: { args: ["-c:v", "no-such-encoder"] } });
+    await sink.end().catch((err) => words.push(err.message));
+    return words.map((text) => text.replace(/0x[0-9a-f]+/g, "0x"));
+  };
+  try {
+    const plain = await said();
+    for (const name of names) process.env[name] = "1";
+    assert.deepEqual(await said(), plain);
+    assert.match(plain[0], /^ffmpeg could not make the GIF's palette: .*Invalid data found when processing input$/);
+    assert.match(plain[1], /^ffmpeg could not write out\.mp4: \w/);
+    assert.doesNotMatch(plain.join(""), /\x1b/);
+  } finally {
+    for (const [i, name] of names.entries()) {
+      if (saved[i] === undefined) delete process.env[name];
+      else process.env[name] = saved[i];
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // Whether a --background file can be drawn is the browser's to say: it
 // draws nothing for one that is no picture, and the backdrop came out plain
 // grey with no word of why. A check of its first bytes passed what the
