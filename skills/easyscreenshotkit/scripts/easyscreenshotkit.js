@@ -7,7 +7,7 @@ const { pathOf, readable, printable, oneLine, printed, jsonText, lineOf, started
 const { stopOnSignals } = require("./lib/outdir");
 const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
-const { refusalsProblem, stopLookups, throughNoProxy } = require("./lib/address");
+const { refusalsProblem, stopLookups, endPastLookups, throughNoProxy } = require("./lib/address");
 const { readArgv, readObject, build, pathsOf, onDisk, fileByForm, VALUED, EXAMPLES } = require("./lib/options");
 const version = require("./lib/version");
 
@@ -431,8 +431,12 @@ if (require.main === module) {
   // starts; a number the caller set is kept.
   if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = "32";
   // The process ends once main's last words are written, or 10 s after the
-  // reader last took any of them (lib/params.js endInTime()).
-  main().finally(() => require("./lib/params").endInTime());
+  // reader last took any of them (lib/params.js endInTime()), and waits for
+  // no name the system still looks up (lib/address.js endPastLookups()).
+  main().finally(() => {
+    require("./lib/params").endInTime();
+    endPastLookups();
+  });
 }
 
 module.exports = { parse, readArgv, readObject, build, summary, manifestTarget, USAGE };

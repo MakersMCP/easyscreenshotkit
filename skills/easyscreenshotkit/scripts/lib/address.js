@@ -61,6 +61,7 @@
 // networks, one under .local or of one label, is not looked up at all (see
 // networkName()).
 
+const { spawnSync } = require("child_process");
 const crypto = require("crypto");
 const dns = require("dns");
 const fs = require("fs");
@@ -882,6 +883,34 @@ function stopLookups() {
   for (const { host, resolve } of waiting.splice(0)) resolve(noAnswer(host));
 }
 
+// For the command, once its run is over and its last words are written: a
+// name the system still looks up then, as one whose DNS gives no answer,
+// held the process until the system had given up on it, 10 s with glibc's
+// own settings and one name server, more with several. No exit of Node.js's
+// own helps, as process.exit() waits for libuv's threads too. So once all
+// the process wrote is taken, it hands its place to a shell that ends with
+// its exit code: execve() waits for no thread. Where execve() fails Node.js
+// ends the process by SIGABRT, so the same shell is run once before, and
+// where that gives not the code asked for, as on Windows and with a Node.js
+// before 22.15, which have no execve(), the process waits as it did. The
+// pipe it wrote to is set back to blocking, as Node.js does when it ends by
+// itself: another program of the shell that started the run may write on
+// into it.
+const SHELL = "/bin/sh";
+function endPastLookups(streams = [process.stdout, process.stderr]) {
+  if (!looking || process.platform === "win32" || typeof process.execve !== "function") return;
+  process.once("exit", (code) => {
+    if (!looking || spawnSync(SHELL, ["-c", "exit 7"], { env: {}, stdio: "ignore", timeout: 2_000 }).status !== 7) return;
+    for (const { _handle: handle } of streams) if (handle && handle.setBlocking) handle.setBlocking(true);
+    process.execve(SHELL, ["sh", "-c", `exit ${code}`], {});
+  });
+  const timer = setInterval(() => {
+    if (!looking) clearInterval(timer);
+    else if (streams.every((stream) => !stream.writableLength)) process.exit();
+  }, 50);
+  timer.unref();
+}
+
 // Where a host, as a URL gives it, stands: "inside" when it is not on the
 // public internet or is this machine's own (an address of that kind, a
 // name for this machine, or a name every address of which is), "mixed" for
@@ -1697,4 +1726,4 @@ function throughNoProxy(message, given = "") {
   return `${text}${/[.!?]$/.test(text) ? "" : "."} easyscreenshotkit does not use the proxy ${name} names: its browser and its own requests connect to each site themselves, so on a network that reaches the web only through that proxy, it reaches no site.`;
 }
 
-module.exports = { guardFor, getChecked, shownAddress, ownCopy, digestOf, RECORDS_MOST, ADDRESS_SHOWN, hostOf, hostFits, plainHost, unescaped, noEnd, sharedAddresses, notPublicIp, ownIp, kernel, interfacesUnread, hostRefusals, refusalsProblem, unresolvedError, refusedError, otherPort, refusedHere, stopLookups, throughNoProxy, keptOut, NOT_WEB, NOT_PUBLIC, NOT_GIVEN, UNRESOLVED, UPDATER_HOST, KEPT_OUT, REFUSE_SETTING };
+module.exports = { guardFor, getChecked, shownAddress, ownCopy, digestOf, RECORDS_MOST, ADDRESS_SHOWN, hostOf, hostFits, plainHost, unescaped, noEnd, sharedAddresses, notPublicIp, ownIp, kernel, interfacesUnread, hostRefusals, refusalsProblem, unresolvedError, refusedError, otherPort, refusedHere, stopLookups, endPastLookups, throughNoProxy, keptOut, NOT_WEB, NOT_PUBLIC, NOT_GIVEN, UNRESOLVED, UPDATER_HOST, KEPT_OUT, REFUSE_SETTING };

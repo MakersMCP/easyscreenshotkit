@@ -8,10 +8,13 @@
 // host. No browser here.
 
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const dns = require("node:dns");
+const fs = require("node:fs");
 const http = require("node:http");
 const https = require("node:https");
+const os = require("node:os");
+const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const test = require("node:test");
 const { domainToASCII } = require("node:url");
@@ -2624,6 +2627,80 @@ address.guardFor("https://after-the-stop.example/").then((guard) => process.stdo
   }
   assert.deepEqual({ unresolved: told.unresolved, asked: told.asked }, { unresolved: "no answer in 10 s", asked: [] });
   assert.equal(told.ms, 0, `${told.ms} ms of the test's clock`);
+});
+
+// A name whose DNS gives no answer is let go after 10 s, while the system
+// still looks it up on one of libuv's threads, and Node.js ends no process
+// before those are done, not by process.exit() either: a run that had said
+// its last words went on until the system gave up. The thread is held here
+// by a named pipe opened for reading that nobody writes to, for good.
+const HELD = `const fs = require("fs");
+const dns = require("dns");
+const { lookup } = dns;
+dns.lookup = (host, options, done) => host === "dead.example" ? void fs.open(process.env.HELD_PIPE, "r", () => done(new Error("the pipe was opened"))) : lookup(host, options, done);
+const timer = globalThis.setTimeout;
+globalThis.setTimeout = (run, ms, ...rest) => timer(run, ms === 10_000 ? 100 : ms, ...rest);
+`;
+const holds = { skip: process.platform === "win32" ? "Windows has no execve()" : typeof process.execve !== "function" && "Node.js before 22.15 has no execve()" };
+
+function heldFolder() {
+  const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-held-"));
+  const preload = path.join(root, "held.js");
+  fs.writeFileSync(preload, HELD);
+  const pipe = path.join(root, "pipe");
+  assert.equal(spawnSync("mkfifo", [pipe]).status, 0);
+  return { root, preload, env: { ...process.env, HELD_PIPE: pipe } };
+}
+
+test("a run that could not look up the name of the address given ends once it has said so, by its own exit code, while the system still looks for the name", holds, () => {
+  const { root, preload, env } = heldFolder();
+  try {
+    const cli = require.resolve("../skills/easyscreenshotkit/scripts/easyscreenshotkit.js");
+    for (const command of [[], ["demo"]]) {
+      const run = spawnSync(process.execPath, ["--require", preload, cli, ...command, "https://dead.example/", "--out", path.join(root, "kit"), "--json"], { env, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
+      assert.deepEqual([run.status, run.signal], [1, null], run.stderr);
+      assert.match(run.stderr, /dead\.example/);
+      assert.equal(JSON.parse(run.stdout).ok, false);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a run that is over ends while the system still looks up a name, once all it wrote is taken, by a slow reader as well, and leaves the pipe it wrote to as it found it", holds, async () => {
+  const { root, preload, env } = heldFolder();
+  try {
+    const script = path.join(root, "run.js");
+    fs.writeFileSync(script, `const { guardFor, stopLookups, endPastLookups } = require(${JSON.stringify(require.resolve("../skills/easyscreenshotkit/scripts/lib/address"))});
+process.on("exit", () => fs.writeSync(2, "the run's own end\\n"));
+const fs = require("fs");
+guardFor("https://dead.example/").then(({ unresolved }) => {
+  stopLookups();
+  process.stdout.write("x".repeat(1_000_000) + "\\n" + unresolved + "\\n");
+  process.exitCode = Number(process.argv[2]);
+  endPastLookups();
+});
+`);
+    for (const code of [0, 1]) {
+      const child = spawn(process.execPath, ["--require", preload, script, String(code)], { env, stdio: ["ignore", "pipe", "pipe"] });
+      const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+      let [stdout, stderr] = ["", ""];
+      child.stderr.on("data", (data) => (stderr += data));
+      // Nothing is read for a second, which more than fills the pipe.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      child.stdout.on("data", (data) => (stdout += data));
+      const ended = await new Promise((resolve) => child.on("close", (...how) => resolve(how)));
+      clearTimeout(timer);
+      assert.deepEqual([ended, stdout.length, stdout.slice(-19), stderr], [[code, null], 1_000_019, "x\nno answer in 10 s\n".slice(-19), "the run's own end\n"]);
+    }
+    if (process.platform !== "linux") return;
+    const shell = spawnSync("sh", ["-c", '("$0" --require "$1" "$2" 0 >&3; cat /proc/self/fdinfo/3 >&2) 3>&1 | cat | wc -c', process.execPath, preload, script], { env, encoding: "utf8", timeout: 60_000 });
+    assert.equal(shell.stdout.trim(), "1000019", shell.stderr);
+    const [, flags] = /flags:\s*(\d+)/.exec(shell.stderr);
+    assert.equal(parseInt(flags, 8) & fs.constants.O_NONBLOCK, 0, shell.stderr);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a run that cannot reach the address given says that the kit does not use the proxy a setting names", () => {
