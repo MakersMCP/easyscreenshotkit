@@ -711,6 +711,25 @@ test("a run whose out folder another folder, a link or nothing comes in the plac
   for (const kind of ["folder", "link", "gone"]) {
     for (let at = 1; at <= calls; at++) if (once({ at, kind }).first) assert.ok(at <= 3, `${kind}: another folder was the run's own after ${at - 1} looks at the first`);
   }
+  // One that comes right before the run makes its folder for its files gets
+  // none of them: that is looked at before the first is written.
+  const [dir, mine] = ["shots", "mine"].map((name) => path.join(root, name));
+  putAll(dir, EARLIER);
+  putAll(mine, OTHERS);
+  const mkdir = fs.mkdirSync;
+  fs.mkdirSync = (at, ...rest) => {
+    if (/^\.easyscreenshotkit-part-/.test(path.basename(at)) && fs.existsSync(mine)) {
+      fs.renameSync(dir, path.join(root, "away"));
+      fs.renameSync(mine, dir);
+    }
+    return mkdir(at, ...rest);
+  };
+  try {
+    assert.throws(() => openShots(dir, { pwa: true }), { message: `Cannot write to ${dir}: another folder came in its place while the run worked.` });
+  } finally {
+    fs.mkdirSync = mkdir;
+  }
+  assert.deepEqual([filesIn(dir), parts(dir)], [OTHERS, []]);
 });
 
 // The folder a run was started in, and that of a file it was given, are what a
@@ -792,6 +811,26 @@ test("a run that fails, or is stopped, removes the folders it made and none that
       for (const one of [made, path.join(root, "away")]) fs.rmSync(one, { recursive: true });
     }
   }
+  // The folder it makes them in is another one, with one of the same name in it,
+  // as soon as the first is made: that is not the run's to save in.
+  const mine = path.join(root, "mine");
+  const mkdir = fs.mkdirSync;
+  mkdir(made);
+  mkdir(path.join(mine, "shots"), { recursive: true });
+  fs.mkdirSync = (at, ...rest) => {
+    const said = mkdir(at, ...rest);
+    if (at === path.join(made, "shots") && fs.existsSync(mine)) {
+      fs.renameSync(made, path.join(root, "away"));
+      fs.renameSync(mine, made);
+    }
+    return said;
+  };
+  try {
+    assert.throws(() => openShots(path.join(made, "shots")), { message: `Cannot write to ${path.join(made, "shots")}: another folder came in the place of ${made} while the run worked.` });
+  } finally {
+    fs.mkdirSync = mkdir;
+  }
+  assert.deepEqual(fs.readdirSync(path.join(made, "shots")), []);
 });
 
 // What is left to do in the out folder once a run's files are in place: the

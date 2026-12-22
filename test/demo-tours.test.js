@@ -23,7 +23,8 @@ const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/e
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { makeGif, startVideo, gifIsWhole, mp4Frames } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { kindOf } = require("../skills/easyscreenshotkit/scripts/lib/programs");
-const { checkBackdrop } = require("../skills/easyscreenshotkit/scripts/lib/compose");
+const { checkBackdrop, samePicture } = require("../skills/easyscreenshotkit/scripts/lib/compose");
+const { forgetGiven } = require("../skills/easyscreenshotkit/scripts/lib/given");
 const { readPng, pngOf, serve, near, runUntilOver, tempProblem, missingOnCi, sh, reachAt, mostParsed } = require("./helpers");
 const { CLI, ffmpeg, GREEN, PURPLE, RED, ORANGE, BLUE, TEAL, page, fixture, frameOf, tempDir, unzoomed, snapshot, withNames } = require("./demo-helpers");
 
@@ -737,6 +738,50 @@ test("a --background file is judged by the browser: what it draws is taken, what
     if (ffmpeg) for (const name of ["cut.jpg", "cut.gif"]) assert.ok(name in cut, name);
     for (const [name, data] of Object.entries(cut)) await assert.rejects(checkBackdrop(chrome, file(name, data), root), new RegExp(`^Error: --background: .*${name} is cut short, so the browser would draw only part of it\\.$`), name);
   } finally {
+    await chrome.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The browser and the run open the picture in turn, before anything is
+// recorded, and the run knows it from its first look at it. Here another one is
+// saved over it as the page that judges it opens, and as that page is closed,
+// before the run reads it whole. A named pipe that has its name as the run opens
+// it waits for no writer.
+test("a --background picture that changes while it is judged is told so before anything is recorded, and a named pipe that comes at its name holds nothing up", { skip: missing, timeout: 60_000 }, async () => {
+  const root = tempDir();
+  const picture = path.join(root, "bg.png");
+  const whole = pngOf(40, 30, (x, y) => [x * 6, y * 8, 90]);
+  setTimeLimit(60_000);
+  const chrome = await launch();
+  const { send } = chrome.browser;
+  const open = fs.openSync;
+  try {
+    for (const [step, saved] of [["Target.createTarget", "no picture yet"], ["Target.closeTarget", whole.subarray(0, whole.length >> 1)]]) {
+      fs.writeFileSync(picture, whole);
+      forgetGiven();
+      samePicture(picture);
+      chrome.browser.send = function (method, ...rest) {
+        if (method === step) fs.writeFileSync(picture, saved);
+        return send.call(this, method, ...rest);
+      };
+      await assert.rejects(checkBackdrop(chrome, picture, root), { message: `Cannot read ${picture}: it changed while the run worked. Run it again once nothing writes to it.` }, step);
+    }
+    chrome.browser.send = send;
+    if (process.platform === "win32") return;
+    fs.writeFileSync(picture, whole);
+    forgetGiven();
+    fs.openSync = (at, ...rest) => {
+      if (at === picture) {
+        fs.rmSync(picture);
+        assert.equal(spawnSync("mkfifo", [picture]).status, 0);
+      }
+      return open(at, ...rest);
+    };
+    await assert.rejects(checkBackdrop(chrome, picture, root), { message: `--background: ${picture} is no picture the browser can draw: PNG, JPEG, WebP, GIF, AVIF or SVG.` });
+  } finally {
+    fs.openSync = open;
+    forgetGiven();
     await chrome.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
