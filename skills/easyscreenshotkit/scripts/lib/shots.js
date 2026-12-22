@@ -22,7 +22,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { launch, browserProblem, openTab, closeTab, navigate, currentUrl, failedWords, evaluateOwn, storedWords, CRASHED, TAB_ENDED, BARRED, UNREACHED, CLOSED_UNDER, keepUnreached, keptOnce } = require("./chrome");
+const { launch, browserProblem, openTab, closeTab, tellHeld, navigate, currentUrl, failedWords, evaluateOwn, storedWords, CRASHED, TAB_ENDED, BARRED, UNREACHED, CLOSED_UNDER, keepUnreached, keptOnce } = require("./chrome");
 const { AROUND, metrics, scrollTo, walk, showsContent, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, showsLoadingSign, looksEmpty, waitForFonts, clearHover, resetPictureWait, capture, captureScreen, capturePage } = require("./page");
 const { clean } = require("./clean");
 const { keyOfUrl } = require("./proxy");
@@ -1265,6 +1265,8 @@ async function visit(chrome, page, group, theme, ctx, { check = null, links = fa
         }
         const filesLost = lostFiles(tab, lost);
         const picturesLost = got.shots && got.shots.length ? files.pictures() : [];
+        // The moves the page's own guard cancelled (see HOLDS in chrome.js).
+        if (await tellHeld(tab)) barred.over = true;
         return { ...got, barred, unreached, downloads, filesLost, picturesLost, ...(movedFrom && movedOn(movedFrom, got.nav.url) ? { movedFrom } : {}) };
       }
       movedFrom = movedFrom || seen.urls.get(taken) || nav.url;

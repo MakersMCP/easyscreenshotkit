@@ -15,7 +15,7 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { takeShots, DEVICES, MANY_LINKS } = require("../skills/easyscreenshotkit/scripts/lib/shots");
-const { findChrome, launch, openTab, closeTab, navigate, currentUrl, BARRED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { findChrome, launch, openTab, closeTab, navigate, currentUrl, BARRED, HOLDS } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { waitForContent } = require("../skills/easyscreenshotkit/scripts/lib/page");
@@ -1460,6 +1460,58 @@ test("no page makes the browser start a program of this machine, by moving to ma
     if (portal) assert.deepEqual(portal.opened, []);
   } finally {
     await closeBus();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// On macOS and Windows, where the kit can put nothing in the way of the mail
+// program, a page could open it with what the site wrote in the address:
+// there each document gets a guard that cancels its move to such an address
+// before the browser acts on it (see HOLDS in chrome.js), tried here on
+// Linux. A page that made one as it loaded goes on loading and is taken, a
+// form's move and one a page's script makes past its own navigate listener
+// are cancelled too, and the notes name each address, once and as not
+// opened. What the guard does not see, a frame's first address, is still
+// told as one the browser may have handed on.
+test("where the browser's programs cannot be kept from it, a page's move to mailto: is cancelled in the page, which goes on, and its notes name it", { skip: noBrowser, timeout: 240_000 }, async () => {
+  assert.equal(HOLDS.moves, process.platform !== "linux");
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const tall = '<div style="height:1400px;background:rgb(0,160,0)"></div>';
+  const later = (code) => `<script>addEventListener("load", () => setTimeout(() => { ${code} }, 50));</script>`;
+  const { server, origin } = await serve((req, res) => {
+    const pages = {
+      "/": page("Acme | Tools", `<h1>Acme</h1>${tall}`, { head: '<script>location.href = "mailto:head@example.com?subject=Hi";</script>' }),
+      "/form": page("Form | Acme", `<h1>Form</h1><form action="mailto:form@example.com" method="post"></form>${tall}${later("document.forms[0].submit()")}`),
+      "/listens": page("Listens | Acme", `<h1>Listens</h1>${tall}<script>navigation.addEventListener("navigate", (event) => event.stopImmediatePropagation(), true);</script>${later('location.href = "mailto:listens@example.com"; top.location.replace("news:comp.lang.c");')}`),
+      "/frames": page("Frames | Acme", `<h1>Frames</h1><iframe src="mailto:first@example.com"></iframe><iframe src="/inner"></iframe>${tall}`),
+      "/inner": page("Inner", later('location.href = "mailto:inner@example.com"')),
+      "/many": page("Many | Acme", `<h1>Many</h1>${tall}${later('for (let i = 0; i < 60; i++) location.href = "acme:" + i;')}`),
+    };
+    if (!pages[req.url]) return res.writeHead(404).end("not found");
+    res.writeHead(200, html).end(pages[req.url]);
+  });
+  const root = tempDir();
+  const held = HOLDS.moves;
+  HOLDS.moves = true;
+  try {
+    const { manifest } = await takeShots(`${origin}/`, { dir: path.join(root, "shots"), pages: 5, extra: ["/form", "/listens", "/frames", "/many"], sizes: "desktop,full", timeLimit: 200_000 });
+    const notes = Object.fromEntries(manifest.pages.map((one) => [one.url.slice(origin.length), one.notes]));
+    const tried = (url) => `it tried to open ${url}, which is not a web address: it was not opened`;
+    assert.deepEqual(notes["/"], [tried("mailto:head@example.com?subject=Hi")]);
+    assert.deepEqual(notes["/form"].map((note) => note.replace("?body=", "")), [tried("mailto:form@example.com")]);
+    assert.deepEqual(notes["/listens"], [tried("mailto:listens@example.com"), tried("news:comp.lang.c")]);
+    assert.deepEqual(notes["/frames"], [
+      "a frame of it tried to open mailto:first@example.com, which is not a web address: the browser may have handed it to a program of this machine",
+      `a frame of ${tried("mailto:inner@example.com")}`,
+    ]);
+    assert.deepEqual(notes["/many"], [tried("acme:0"), tried("acme:1"), tried("acme:2"), "it, its frames or its windows tried to open at least 48 more addresses, which were not opened"]);
+    // The page whose head made the move is drawn to its end.
+    const whole = manifest.pages[0].shots.find((shot) => /full/.test(shot.size));
+    const { height } = readPng(fs.readFileSync(path.join(root, "shots", whole.file)));
+    assert.ok(height > 1400, `${height} px high`);
+  } finally {
+    HOLDS.moves = held;
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
   }

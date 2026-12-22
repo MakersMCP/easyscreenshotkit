@@ -15,7 +15,7 @@ const { spawn } = require("node:child_process");
 const test = require("node:test");
 const { makeDemo } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
-const { findChrome, launch } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { findChrome, launch, HOLDS } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { serve, near, relayBrowser, tempProblem, missingOnCi, sh } = require("./helpers");
 const { portalBus } = require("./bus");
@@ -182,6 +182,42 @@ test("no click of a demo makes the browser start a program of this machine", { s
     assert.deepEqual(cut.opened, []);
   } finally {
     await cut.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// On macOS and Windows the page's own guard cancels such a click's move (see
+// HOLDS in chrome.js), tried here on Linux: the browser is not asked to open
+// the address, so the tab takes the next click, one on a tel: link before
+// it too, and steps.json names each address as not opened, also of a page
+// a later step left. A window a click opens at mailto: is no move of the
+// page's, and its note says the browser may have handed the address on.
+test("where the browser's programs cannot be kept from it, a demo's click on a mailto: or a tel: link is cancelled in the page, and the next click lands", { skip: missing, timeout: 200_000 }, async () => {
+  const html = { "Content-Type": "text/html; charset=utf-8" };
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/") return res.writeHead(200, html).end(page("Contact | Acme", '<h1>Contact</h1><p style="font-size:32px;padding:0 40px"><a href="mailto:sales@example.com?subject=Hello">Write to us</a> <a href="tel:+15551234567">Call us</a> <a href="/pricing">Pricing</a></p><div style="height:1400px;background:rgb(0,160,0)"></div>'));
+    if (req.url === "/pricing") return res.writeHead(200, html).end(page("Pricing | Acme", `<h1>Pricing</h1><p style="font-size:32px;padding:0 40px"><a href="acme-app:open">Open the app</a> <button onclick="window.open('mailto:open@example.com')">Open a window</button></p><div style="height:1400px;background:rgb(0,0,220)"></div>`));
+    res.writeHead(404).end("not found");
+  });
+  const root = tempDir();
+  const steps = path.join(root, "steps.yaml");
+  fs.writeFileSync(steps, 'steps:\n  - visit: /\n  - click: "text=Write to us"\n    zoom: false\n  - click: "text=Call us"\n    zoom: false\n  - click: "text=Pricing"\n    zoom: false\n  - click: "text=Open the app"\n    zoom: false\n  - click: "text=Open a window"\n    zoom: false\n  - wait: 1\n');
+  const held = HOLDS.moves;
+  HOLDS.moves = true;
+  try {
+    const { manifest } = await makeDemo(origin, { dir: path.join(root, "demo"), steps, gif: false, timeLimit: 180_000 });
+    assert.equal(manifest.steps[3].opened, `${origin}/pricing`);
+    assert.deepEqual(manifest.pages.map((one) => one.url), [`${origin}/`, `${origin}/pricing`]);
+    const tried = (url) => `The page tried to open ${url}, which is not a web address: it was not opened, and the page stayed where it was.`;
+    assert.deepEqual(manifest.notes.filter((note) => /tried to open/.test(note)), [
+      tried("mailto:sales@example.com?subject=Hello"),
+      tried("tel:+15551234567"),
+      tried("acme-app:open"),
+      "The page tried to open a window at mailto:open@example.com, which is not a web address: the browser may have handed it to a program of this machine.",
+    ]);
+  } finally {
+    HOLDS.moves = held;
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
   }

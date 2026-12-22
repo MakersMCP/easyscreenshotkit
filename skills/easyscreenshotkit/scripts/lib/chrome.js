@@ -1918,8 +1918,95 @@ function userAgentFor(device, chromeAgent) {
 
 // Whether an address is of a kind the browser does not open as a page but
 // hands to a program of the machine: anything with a scheme of its own that
-// is no web address and none of the browser's own.
-const outside = (url) => /^[a-z][a-z0-9+.-]*:/i.test(String(url || "")) && !/^(https?|about|data|blob|javascript|file|filesystem|chrome|chrome-error|devtools):/i.test(String(url));
+// is no web address and none of the browser's own. The guard below judges by
+// the same two tests, written into it from these.
+const SCHEMED = /^[a-z][a-z0-9+.-]*:/i;
+const BROWSERS_OWN = /^(https?|about|data|blob|javascript|file|filesystem|chrome|chrome-error|devtools):/i;
+const outside = (url) => SCHEMED.test(String(url || "")) && !BROWSERS_OWN.test(String(url));
+
+// Where the kit can put nothing in the way of the programs the browser hands
+// such an address to, as it does on Linux (see standIns()): on macOS and
+// Windows the browser asks the system, which opens the person's mail program
+// with what the site wrote in a mailto: address. There each document of a
+// tab for a site gets a guard before its own scripts run, in a world of the
+// kit's own the page's scripts cannot reach, which cancels a move to such an
+// address before the browser acts on it, as easyfontkit's does: one that a
+// document makes of itself, by a script, a refresh, a form or a link, or
+// that a page makes of a frame of its own site. The document goes on as if
+// it had not made the move, one still loading too, and Chrome 155 told the
+// tab nothing of it, so the guard keeps the address for the notes (see
+// tellHeld()). The guard sees neither a frame's first address, nor a frame
+// of another site, whose documents this session does not hold, nor one with
+// no origin of its own, as a sandboxed one or one at a data: address, in
+// which the browser fires no navigate event, nor one at about:blank as it is
+// made, nor a window: those reach the browser as before. moves: whether the
+// tabs get it, for the tests, which run on Linux.
+const HOLDS = { moves: process.platform !== "linux" };
+const HOLD_WORLD = "easyscreenshotkit-guard";
+// What a document's guard keeps: the first HELD_MOST different addresses it
+// cancelled, each as far as its first 300 characters, more than the notes
+// name one by, and whether there were more.
+const HELD_MOST = 50;
+const HOLD_MOVES = `(() => {
+  "use strict";
+  if (typeof navigation === "undefined") return;
+  const held = { urls: [], over: false };
+  Object.defineProperty(globalThis, "easyscreenshotkitHeld", { value: held });
+  const schemed = new RegExp(${JSON.stringify(SCHEMED.source)}, "i");
+  const own = new RegExp(${JSON.stringify(BROWSERS_OWN.source)}, "i");
+  navigation.addEventListener("navigate", (event) => {
+    const to = String(event.destination.url);
+    if (!event.cancelable || !schemed.test(to) || own.test(to)) return;
+    event.preventDefault();
+    const url = to.slice(0, 300);
+    if (held.urls.includes(url)) return;
+    if (held.urls.length < ${HELD_MOST}) held.urls.push(url);
+    else held.over = true;
+  });
+})();`;
+
+// Tells a tab whose documents have the guard (see HOLDS) of each move it
+// cancelled in the page the tab shows and in its frames, as BARRED, with
+// held: the page is where it was, and nothing of it was stopped. Read from
+// their worlds, 20 frames at most, in ms at most and ending at a call that is
+// not answered, as a page whose own script keeps it busy answers none. A
+// document the tab has moved on from took its own with it. Gives whether one
+// cancelled more than it keeps.
+async function tellHeld(cdp, ms = 1_000) {
+  if (!cdp.holdsMoves || cdp.crashed) return false;
+  const until = Date.now() + ms;
+  const left = () => Math.max(1, until - Date.now());
+  let over = false;
+  try {
+    const frames = [];
+    const { frameTree } = await cdp.send("Page.getFrameTree", {}, left());
+    for (const next = [frameTree]; next.length && frames.length < 20; ) {
+      const node = next.shift();
+      frames.push(node.frame.id);
+      next.push(...(node.childFrames || []));
+    }
+    for (const frameId of frames) {
+      if (Date.now() >= until) break;
+      let held;
+      try {
+        const { executionContextId } = await cdp.send("Page.createIsolatedWorld", { frameId, worldName: HOLD_WORLD }, left());
+        const { result } = await cdp.send("Runtime.evaluate", { expression: "globalThis.easyscreenshotkitHeld", contextId: executionContextId, returnByValue: true }, left());
+        held = result && result.value;
+      } catch (err) {
+        if (err.timedOut || err.closed) break;
+        // A frame between two documents, one that went, or one of another
+        // site, which this session does not hold.
+        continue;
+      }
+      if (!held || !Array.isArray(held.urls)) continue;
+      over = over || Boolean(held.over);
+      for (const url of held.urls.slice(0, HELD_MOST)) if (outside(url)) cdp.emit(BARRED, { url: String(url).slice(0, 300), why: NOT_WEB, main: frameId === cdp.targetId, window: false, stays: true, held: true });
+    }
+  } catch {
+    // A tab that does not answer, or has closed.
+  }
+  return over;
+}
 
 // Where a document's answer, paused before the browser read it, redirects
 // to: the address its Location names, read against the request's, or ""
@@ -2277,12 +2364,17 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     // system where no program could be put in the way, it may have gone to
     // one. asked: the browser itself was asked to open it, as it is not for
     // a redirect to one, which the guard does not follow (see
-    // guardBrowser()).
+    // guardBrowser()), nor for a move the documents' own guard cancelled
+    // (see HOLDS). With that guard a move is heard as it starts: Chrome 155
+    // told a form's as asked for though it was cancelled, and of none that
+    // was cancelled that it started.
     if (!own) {
-      const handed = process.platform !== "linux";
-      cdp.on("Page.frameRequestedNavigation", (p) => {
+      cdp.holdsMoves = HOLDS.moves;
+      const handed = cdp.holdsMoves;
+      const asks = (p) => {
         if (outside(p.url) && (!p.disposition || p.disposition === "currentTab")) cdp.emit(BARRED, { url: p.url, why: NOT_WEB, main: p.frameId === targetId, window: false, stays: true, handed, asked: true });
-      });
+      };
+      cdp.on(cdp.holdsMoves ? "Page.frameStartedNavigating" : "Page.frameRequestedNavigation", asks);
       cdp.on("Page.windowOpen", (p) => {
         if (outside(p.url)) cdp.emit(BARRED, { url: p.url, why: NOT_WEB, main: false, window: true, stays: true, handed, asked: true });
       });
@@ -2294,6 +2386,7 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     // and the count of the times the back/forward cache took the document
     // in (see OWN_CACHED).
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: ownSource(cdp), worldName: OWN_WORLD, runImmediately: true }, left());
+    if (cdp.holdsMoves) await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: HOLD_MOVES, worldName: HOLD_WORLD }, left());
     // What the proxy does not pass on of the tab's requests is heard before
     // its first page opens (see watchProxy()), with no answer kept.
     if (cdp.guard) {
@@ -3449,4 +3542,4 @@ function removeProfiles(browsers, until = Date.now() + 1_000) {
   }
 }
 
-module.exports = { CLOSED_UNDER, PAGE_SILENT, URL_KEPT, watchProxy, keepUnreached, keptOnce, pipeTo, findChrome, browserProblem, onPath, launch, startWait, folderSize, storedWords, STORED_MOST, STORED_FILES, STORED_EVERY_MS, openTab, closeTab, sendInput, guardBrowser, navigate, screenshot, failedWords, drawnSoFar, currentUrl, evaluateOwn, callOwn, ownWorld, forgetWorld, resolveOwn, markOwnWorld, OWN_WORLD, OWN_VALUE, OWN_CACHED, OWN_MOST, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, lockFolderOf, userAgentFor, proxySaid, busy, CRASHED, TAB_ENDED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE };
+module.exports = { HOLDS, tellHeld, CLOSED_UNDER, PAGE_SILENT, URL_KEPT, watchProxy, keepUnreached, keptOnce, pipeTo, findChrome, browserProblem, onPath, launch, startWait, folderSize, storedWords, STORED_MOST, STORED_FILES, STORED_EVERY_MS, openTab, closeTab, sendInput, guardBrowser, navigate, screenshot, failedWords, drawnSoFar, currentUrl, evaluateOwn, callOwn, ownWorld, forgetWorld, resolveOwn, markOwnWorld, OWN_WORLD, OWN_VALUE, OWN_CACHED, OWN_MOST, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, lockFolderOf, userAgentFor, proxySaid, busy, CRASHED, TAB_ENDED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE };

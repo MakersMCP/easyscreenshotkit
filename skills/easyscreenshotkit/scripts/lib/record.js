@@ -23,7 +23,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { openTab, closeTab, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce } = require("./chrome");
+const { openTab, closeTab, tellHeld, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce } = require("./chrome");
 const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForFonts, resetPictureWait, waitForPictures, hidden } = require("./page");
 const { shownAddress, digestOf } = require("./address");
 const { clean } = require("./clean");
@@ -645,9 +645,11 @@ class Recorder {
   // (a link, a script) at an address the run does not open (see openTab):
   // it is not loaded, and the page stays where it is, as for a download.
   // One a visit's own page went to before it had loaded fails the visit
-  // (see navigate()), and one after that is noted as any other.
+  // (see navigate()), and one after that is noted as any other. So is a move
+  // the page's own guard cancelled (held, see HOLDS in chrome.js), heard of
+  // once the step is done: the page never left for it.
   onBarred(b) {
-    if (b.main) {
+    if (b.main && !b.held) {
       this.refusedAt = Date.now();
       this.refusal = { url: b.url, why: b.why, left: true, stays: Boolean(b.stays) };
     }
@@ -2244,10 +2246,19 @@ class Recorder {
   // words for that (see unansweredMove()).
   async run(step) {
     try {
-      return await this.runStep(step);
+      const record = await this.runStep(step);
+      await this.readHeld();
+      return record;
     } catch (err) {
       throw (await this.unansweredMove(err)) || err;
     }
+  }
+
+  // The moves the guard in the page's documents cancelled since they came,
+  // for the notes (see tellHeld() in chrome.js), read after each step, as a
+  // page the next one leaves takes its own with it, and at the end.
+  async readHeld() {
+    if (await tellHeld(this.tab)) this.take.barred.over = true;
   }
 
   // A step's failure as a page that did not answer (silent, see call() in
@@ -2474,6 +2485,7 @@ class Recorder {
     this.stopLive();
     this.dropDocs();
     await this.tab.send("Page.stopScreencast", {}, 3_000).catch(() => {});
+    await this.readHeld();
     // The frames still held back are kept now, and none after.
     this.release(true);
     this.ended = true;
