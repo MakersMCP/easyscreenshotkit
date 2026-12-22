@@ -893,7 +893,7 @@ test("a steps file's hide refuses a selector that could reach past its rule befo
   const steps = path.join(root, "steps.yaml");
   try {
     fs.writeFileSync(steps, `hide:\n  - "x-none /*"\n  - ${JSON.stringify(`[a="*/x-none{} *{background-image:url(${other.origin}/x.png)} [b="]`)}\nsteps:\n  - visit: /\n  - wait: 1\n`);
-    await assert.rejects(makeDemo(origin, { dir: path.join(root, "refused"), steps, gif: false, timeLimit: 100_000 }), { message: 'steps.yaml: hide takes CSS selectors, and "x-none /*" is not one: it holds a comment' });
+    await assert.rejects(makeDemo(origin, { dir: path.join(root, "refused"), steps, gif: false, timeLimit: 100_000 }), { message: "steps.yaml: hide takes CSS selectors, and number 1 of its list is not one: it holds a comment" });
     assert.equal(fs.existsSync(path.join(root, "refused")), false);
     // A call's own hide, as a program that calls makeDemo gives it, the same.
     await assert.rejects(makeDemo(origin, { dir: path.join(root, "called"), hide: [".promo", "x-none /*"], pages: 1, gif: false, timeLimit: 100_000 }), { message: 'hide takes CSS selectors, and "x-none /*" is not one: it holds a comment' });

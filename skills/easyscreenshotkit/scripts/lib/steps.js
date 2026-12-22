@@ -3,7 +3,9 @@
 // A demo's steps: visit, scroll, click, type, wait, hover and key. They come
 // from a file the user writes (YAML or JSON) or from the tour easyscreenshotkit
 // plans by itself, and are checked before the browser opens, so a typo fails
-// at once with the step's number instead of halfway through a recording.
+// at once with the step's number instead of halfway through a recording. The
+// refusal says which step it is and what is wanted there, and quotes nothing
+// the file holds (see yaml.js).
 //
 //   url: https://acme.com
 //   steps:
@@ -18,6 +20,7 @@
 const fs = require("fs");
 const path = require("path");
 const { parseYaml } = require("./yaml");
+const { whereItBreaks } = require("./json");
 const { jsonText, TOO_LONG, ADDRESS } = require("./pick");
 const { hostFits, plainHost } = require("./address");
 
@@ -46,6 +49,9 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 const NUMERIC = /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
 const num = (value) => (typeof value === "string" && NUMERIC.test(value.trim()) ? Number(value) : value);
 
+// What a value that is not the one wanted is, in the kit's own words.
+const kindOf = (value) => (value === null || value === undefined ? "empty" : Array.isArray(value) ? "a list" : typeof value === "object" ? "a set of keys" : typeof value === "number" ? "a number" : typeof value === "boolean" ? "true or false" : "text");
+
 // What a step points at on the page: a CSS selector, or the words shown on
 // it ("text=Pricing", or {text: Pricing}).
 function targetOf(value, where) {
@@ -64,7 +70,7 @@ function targetOf(value, where) {
     if (keys.length === 1 && typeof value.text === "string" && value.text.trim()) return { text: value.text.trim() };
     if (keys.length === 1 && typeof (value.css || value.selector) === "string" && (value.css || value.selector).trim()) return { css: (value.css || value.selector).trim() };
   }
-  fail(where, `a target is a CSS selector or text=<words>, not ${JSON.stringify(value)}`);
+  fail(where, `a target is a CSS selector or text=<words>, and this is ${kindOf(value)}`);
 }
 
 function seconds(raw, where, name, { min = 0, max = 120 } = {}) {
@@ -91,12 +97,12 @@ function keyOf(value, where) {
   const mods = new Set();
   for (const part of parts) {
     const mod = MODIFIERS[part.toLowerCase()];
-    if (!mod) fail(where, `${part} is not a modifier; use Control, Alt, Shift or Meta`);
+    if (!mod) fail(where, "what stands before a + is not a modifier; use Control, Alt, Shift or Meta");
     mods.add(mod);
   }
   let key = KEYS[last.toLowerCase()] || (/^f([1-9]|1[0-2])$/i.test(last) ? last.toUpperCase() : "");
   if (!key && [...last].length === 1) key = last;
-  if (!key) fail(where, `unknown key ${last}; use a single character or one of Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp, PageDown, F1 to F12`);
+  if (!key) fail(where, `unknown key; use a single character or one of Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp, PageDown, F1 to F12`);
   return [...["Control", "Alt", "Shift", "Meta"].filter((mod) => mods.has(mod)), key === " " ? "Space" : key].join("+");
 }
 
@@ -104,7 +110,7 @@ function normalizeStep(raw, index) {
   const where = `step ${index + 1}`;
   if (typeof raw === "string") {
     // A bare word: "- wait" is not enough, but a lone "visit /x" is a likely slip.
-    fail(where, `expected an action such as "- click: <target>", got "${raw}"`);
+    fail(where, 'expected an action such as "- click: <target>", and this is text alone');
   }
   if (!isObject(raw)) fail(where, "expected an action such as - visit: /, - click: <target> or - wait: 1");
   const actions = Object.keys(raw).filter((key) => ACTIONS.includes(key));
@@ -112,7 +118,7 @@ function normalizeStep(raw, index) {
   const action = actions[0];
   const here = `${where} (${action})`;
   for (const key of Object.keys(raw)) {
-    if (key !== action && !COMMON.includes(key) && !OWN[action].includes(key)) fail(here, `unknown key ${key}; ${action} takes ${[...OWN[action], ...COMMON].join(", ")}`);
+    if (key !== action && !COMMON.includes(key) && !OWN[action].includes(key)) fail(here, `it holds a key ${action} does not take; it takes ${[...OWN[action], ...COMMON].join(", ")}`);
   }
   const value = raw[action];
   const step = { action };
@@ -146,7 +152,7 @@ function normalizeStep(raw, index) {
     const spec = isObject(value) ? { ...value, by: num(value.by), to: num(value.to) } : typeof num(value) === "number" ? { by: num(value) } : { to: value };
     if (spec.by === undefined) delete spec.by;
     if (spec.to === undefined) delete spec.to;
-    for (const key of Object.keys(spec)) if (!["by", "to", "duration"].includes(key)) fail(here, `unknown key ${key}; scroll takes by, to and duration`);
+    for (const key of Object.keys(spec)) if (!["by", "to", "duration"].includes(key)) fail(here, "it holds a key scroll does not take; it takes by, to and duration");
     if (spec.by !== undefined && spec.to !== undefined) fail(here, "give by or to, not both");
     if (spec.by !== undefined) {
       if (typeof spec.by !== "number" || !Number.isFinite(spec.by) || spec.by === 0) fail(here, "by takes a number of pixels, negative to go up");
@@ -167,7 +173,7 @@ function normalizeStep(raw, index) {
     if (zoom !== undefined) step.zoom = zoom;
   } else if (action === "type") {
     const spec = isObject(value) ? value : { text: value, into: raw.into };
-    if (isObject(value)) for (const key of Object.keys(value)) if (!["text", "into"].includes(key)) fail(here, `unknown key ${key}; type takes text and into`);
+    if (isObject(value)) for (const key of Object.keys(value)) if (!["text", "into"].includes(key)) fail(here, "it holds a key type does not take; it takes text and into");
     if (typeof spec.text === "number") spec.text = String(spec.text);
     if (typeof spec.text !== "string" || !spec.text) fail(here, "type needs the text to type");
     if (spec.text.length > 500) fail(here, "type takes at most 500 characters");
@@ -182,7 +188,7 @@ function normalizeStep(raw, index) {
     else if (isObject(value) && value.seconds !== undefined) fail(here, "give seconds, or for with a timeout, not both");
     else {
       const spec = isObject(value) ? value : { for: value };
-      for (const key of Object.keys(spec)) if (!["for", "timeout"].includes(key)) fail(here, `unknown key ${key}; wait takes seconds, or for and timeout`);
+      for (const key of Object.keys(spec)) if (!["for", "timeout"].includes(key)) fail(here, "it holds a key wait does not take; it takes seconds, or for and timeout");
       if (spec.for === undefined || spec.for === null) fail(here, "wait needs seconds or a target to wait for");
       step.for = targetOf(spec.for, here);
       const timeout = spec.timeout !== undefined ? spec.timeout : raw.timeout;
@@ -270,17 +276,17 @@ function hideRefusal(selector, what) {
 function normalizeSteps(doc) {
   const top = Array.isArray(doc) ? { steps: doc } : doc;
   if (!isObject(top)) throw new StepError("a steps file holds a list of steps, or url: and steps:");
-  for (const key of Object.keys(top)) if (!TOP.includes(key)) throw new StepError(`unknown key ${key} at the top; a steps file takes ${TOP.join(", ")}`);
+  if (Object.keys(top).some((key) => !TOP.includes(key))) throw new StepError(`it holds a key at the top that a steps file does not take; it takes ${TOP.join(", ")}`);
   if (!Array.isArray(top.steps) || !top.steps.length) throw new StepError("steps: needs at least one step");
   if (top.steps.length > 200) throw new StepError("a demo takes at most 200 steps");
   if (top.url !== undefined && (typeof top.url !== "string" || !top.url.trim())) throw new StepError("url takes a web address");
   if (top.url !== undefined && !hostFits(top.url.trim()) && !plainHost(top.url.trim())) throw new StepError("url: its host is longer than any name DNS can resolve, 253 characters or a label of 63");
   const hide = top.hide === undefined || top.hide === null ? [] : Array.isArray(top.hide) ? top.hide : [top.hide];
   if (hide.some((selector) => typeof selector !== "string" || !selector.trim())) throw new StepError("hide takes CSS selectors");
-  for (const selector of hide) {
-    const refused = hideRefusal(selector.trim(), "hide takes CSS selectors");
-    if (refused) throw new StepError(refused);
-  }
+  hide.forEach((selector, i) => {
+    const why = hideProblem(selector.trim());
+    if (why) throw new StepError(`hide takes CSS selectors, and ${hide.length > 1 ? `number ${i + 1} of its list` : "this"} is not one: ${why}`);
+  });
   return { url: top.url ? top.url.trim() : "", hide: hide.map((selector) => selector.trim()), steps: top.steps.map(normalizeStep) };
 }
 
@@ -290,36 +296,74 @@ function normalizeSteps(doc) {
 // however long a part of it.
 const notRead = (file, err) => new StepError(`could not read ${file}: ${err.code === "ENOENT" || (err.code === "ENAMETOOLONG" && ADDRESS.test(file)) ? "no such file" : err.code === "ENAMETOOLONG" ? TOO_LONG : err.message}`);
 
+// The most a steps file may hold, 16 MB: a file of 200 steps, the most a
+// demo takes, is a few dozen KB, and a tour's demo.yaml a few KB. Read on
+// without a bound, a device or a file of gigabytes given as --steps held the
+// run and its memory until it was killed. A link is followed and a named
+// pipe read, as --steps <(a generator) gives the first to the second.
+const FILE_MOST = 16 * 1024 * 1024;
+const tooMuch = (file) => new StepError(`could not read ${file}: it holds more than ${FILE_MOST / (1024 * 1024)} MB, the most a steps file may hold`);
+// How much the next read may take: one byte past the bound at the most,
+// which tells a file that is past it from one that fills it. What a read
+// gave is copied out of the one buffer, as a pipe can give a byte at a time.
+const PIECE = 65536;
+const nextOf = (got) => Math.min(PIECE, FILE_MOST + 1 - got);
+
 function readSteps(file) {
-  let text;
+  const buf = Buffer.alloc(PIECE);
+  const chunks = [];
+  let got = 0;
   try {
-    text = fs.readFileSync(file, "utf8");
+    const fd = fs.openSync(file, "r");
+    try {
+      for (let read = 1; read && got <= FILE_MOST; got += read) {
+        read = fs.readSync(fd, buf, 0, nextOf(got), null);
+        chunks.push(Buffer.from(buf.subarray(0, read)));
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch (err) {
     throw notRead(file, err);
   }
-  return parseSteps(text, file);
+  if (got > FILE_MOST) throw tooMuch(file);
+  return parseSteps(Buffer.concat(chunks).toString("utf8"), file);
 }
 
 // readSteps() for a process that handles signals: a named pipe, as --steps
 // <(a generator) gives, holds a read until something writes to it, and a
 // synchronous one would hold the signal's handler with it.
 async function loadSteps(file) {
-  let text;
+  const buf = Buffer.alloc(PIECE);
+  const chunks = [];
+  let got = 0;
   try {
-    text = await fs.promises.readFile(file, "utf8");
+    const handle = await fs.promises.open(file, "r");
+    try {
+      for (let read = 1; read && got <= FILE_MOST; got += read) {
+        read = (await handle.read(buf, 0, nextOf(got), null)).bytesRead;
+        chunks.push(Buffer.from(buf.subarray(0, read)));
+      }
+    } finally {
+      await handle.close();
+    }
   } catch (err) {
     throw notRead(file, err);
   }
-  return parseSteps(text, file);
+  if (got > FILE_MOST) throw tooMuch(file);
+  return parseSteps(Buffer.concat(chunks).toString("utf8"), file);
 }
 
-// The steps in a file's text, read as its name says.
+// The steps in a file's text, read as its name says. What JSON.parse says
+// of a text it refuses quotes it, so the place where it breaks is said
+// instead (see json.js).
 function parseSteps(text, file) {
+  const json = /\.json$/i.test(file);
   let doc;
   try {
-    doc = /\.json$/i.test(file) ? JSON.parse(text) : parseYaml(text);
+    doc = json ? JSON.parse(text) : parseYaml(text);
   } catch (err) {
-    throw new StepError(`${path.basename(file)}: ${err.message}`);
+    throw new StepError(`${path.basename(file)}: ${json ? `it is not JSON (${whereItBreaks(text)})` : err.message}`);
   }
   try {
     return normalizeSteps(doc);

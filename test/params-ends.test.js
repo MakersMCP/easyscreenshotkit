@@ -59,10 +59,10 @@ test("a refusal or a run whose reader went away ends with the kit's own exit cod
 // endWith() until 0.2.0); it ends by its exit code now, and endInTime()
 // ends it 10 s after a reader that takes none of its words last took any.
 test("a run that ends by its exit code with words still held for a reader that takes none of them ends anyway once the reader has taken nothing for 10 s, as writeAll gives up, with its own exit code", async () => {
-  // A steps file whose line the reader of steps quotes, 500,000
-  // characters, which the failure asked for as JSON holds.
-  const steps = write("held-steps.yaml", `url: [a] ${"x".repeat(500000)}\nsteps:\n  - visit: /\n`);
-  const job = write("held-words.json", { command: "demo", steps, out: path.join(dir, "held-words"), json: true });
+  // A manifest file of 3,000 screenshots that are not there: the check
+  // fails, and its report asked for as JSON holds 1 MB.
+  const manifest = write("held-words.webmanifest", { name: "Acme", screenshots: Array.from({ length: 3000 }, (_, i) => ({ src: `none-${i}.png`, sizes: "1920x1080", type: "image/png", form_factor: "wide" })) });
+  const job = write("held-words.json", { "pwa-check": manifest, json: true });
   const child = spawn(process.execPath, [CLI, "--params", job], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.pause();
   child.stderr.on("data", () => {});

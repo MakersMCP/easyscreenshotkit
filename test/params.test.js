@@ -852,16 +852,19 @@ function readSlowly(argv, more = {}) {
 }
 
 test("a failure of 300 KB asked for as JSON reaches a reader that reads stdout slowly whole, where an exit right after the write cut it at 64 KiB, and says the --params-once file was removed", async () => {
-  // A steps file whose line the reader of steps quotes, 300,000 characters.
+  // The demo stands in as one that fails with 300,000 characters: every
+  // value a refusal shows is cut, and since 0.2.1 the steps file's own line,
+  // which this test had quoted, is in none.
   const rest = "x".repeat(300000);
-  const steps = write("long-steps.yaml", `url: [a] ${rest}\nsteps:\n  - visit: /\n`);
-  const file = write("long-failure.json", { command: "demo", steps, out: path.join(dir, "long-failure"), json: true });
-  const r = await readSlowly(["--params-once", file]);
+  const stand = path.join(dir, "long-failure.js");
+  fs.writeFileSync(stand, `require(${JSON.stringify(path.join(path.dirname(PARAMS), "demo.js"))}).makeDemo = async () => { throw new Error("x".repeat(300000)); };\n`);
+  const file = write("long-failure.json", { command: "demo", url: "acme.com", out: path.join(dir, "long-failure"), json: true });
+  const r = await readSlowly(["--params-once", file], { NODE_OPTIONS: `--require ${JSON.stringify(stand)}` });
   assert.equal(r.status, 1, r.stderr.slice(0, 600));
   const { ok, error } = JSON.parse(r.stdout);
   assert.equal(ok, false);
   assert.ok(Buffer.byteLength(r.stdout) > 300000, `${Buffer.byteLength(r.stdout)} bytes`);
-  assert.equal(error, `long-steps.yaml: line 1: unexpected text after the closing bracket: ${rest}, and ${asNamed(file)} was removed`);
+  assert.equal(error, `${rest}, and ${asNamed(file)} was removed`);
   assert.equal(r.stderr, `easyscreenshotkit demo: ${error}\n`);
   assert.ok(!fs.existsSync(file));
 });

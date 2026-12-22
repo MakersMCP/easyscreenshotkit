@@ -4,7 +4,10 @@
 // mappings and lists, inline {…} and […], quoted and plain strings, numbers,
 // true, false, null and comments. Anchors, tags and multi-line strings are
 // not read; a file that uses them gets an error naming the line instead of a
-// guess.
+// guess. No error quotes the file: it says the line and what is wanted there,
+// as the kit can be steered to a file that holds no steps, and until 0.2.0 a
+// line of it that was no "key: value" stood whole in the error, on the
+// terminal and in the --json line.
 
 class YamlError extends Error {
   constructor(line, message) {
@@ -62,9 +65,9 @@ function scalar(text, n) {
   if (/^true$/i.test(t)) return true;
   if (/^false$/i.test(t)) return false;
   if (NUMBER.test(t) && String(Number(t)) === t) return Number(t);
-  if (/^[&*!]/.test(t)) throw new YamlError(n, `anchors, aliases and tags are not supported (${t.split(/\s/)[0]})`);
+  if (/^[&*!]/.test(t)) throw new YamlError(n, "anchors, aliases and tags are not supported; put a value that starts with &, * or ! in quotes");
   if (/^[|>][-+0-9]*$/.test(t)) throw new YamlError(n, "multi-line strings are not supported; write the text in quotes, with \\n for a new line");
-  if (/^[@`]/.test(t)) throw new YamlError(n, `${t[0]} cannot start a plain value; put it in quotes`);
+  if (/^[@`]/.test(t)) throw new YamlError(n, "a plain value cannot start with @ or a backtick; put it in quotes");
   return t;
 }
 
@@ -73,7 +76,7 @@ function unescape(body, n) {
   return body.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)/g, (_, code) => {
     if (code.length > 1) return String.fromCharCode(parseInt(code.slice(1), 16));
     if (code in map) return map[code];
-    throw new YamlError(n, `unknown escape \\${code} in a double-quoted string`);
+    throw new YamlError(n, "unknown escape in a double-quoted string; write \\\\ for a backslash");
   });
 }
 
@@ -143,15 +146,15 @@ function flow(text, n) {
           key = k;
           i = next;
           space();
-          if (text[i] !== ":") throw new YamlError(n, `expected : after "${key}"`);
+          if (text[i] !== ":") throw new YamlError(n, "expected : after a key in quotes inside { }");
         } else {
           const start = i;
           while (i < text.length && text[i] !== ":" && text[i] !== "," && text[i] !== "}") i++;
           key = text.slice(start, i).trim();
-          if (text[i] !== ":") throw new YamlError(n, `expected key: value inside { }, got "${key}"`);
+          if (text[i] !== ":") throw new YamlError(n, "expected key: value inside { }");
         }
         i++;
-        if (Object.prototype.hasOwnProperty.call(out, key)) throw new YamlError(n, `${key} is given twice`);
+        if (Object.prototype.hasOwnProperty.call(out, key)) throw new YamlError(n, "a key is given twice inside { }");
         out[key] = value([",", "}"]);
       } else {
         out.push(value([",", "]"]));
@@ -175,7 +178,7 @@ function flow(text, n) {
   };
   const result = collection();
   space();
-  if (i < text.length) throw new YamlError(n, `unexpected text after the closing bracket: ${text.slice(i)}`);
+  if (i < text.length) throw new YamlError(n, "unexpected text after the closing bracket");
   return result;
 }
 
@@ -184,7 +187,7 @@ function inline(text, n) {
   const t = text.trim();
   if (t[0] === '"' || t[0] === "'") {
     const [v, next] = quoted(t, 0, n);
-    if (t.slice(next).trim()) throw new YamlError(n, `unexpected text after the closing quote: ${t.slice(next).trim()}`);
+    if (t.slice(next).trim()) throw new YamlError(n, "unexpected text after the closing quote");
     return v;
   }
   if (t[0] === "{" || t[0] === "[") return flow(t, n);
@@ -215,13 +218,13 @@ const isItem = (text) => text === "-" || text.startsWith("- ");
 // "click: #cta" leaves click empty, and "click: .hero #cta" leaves it
 // ".hero": YAML reads " #cta" as a comment. Said plainly, since a CSS
 // selector is the usual value in a steps file. A comment has a space after
-// its #.
-function commentedOut(line, lead, value = "") {
-  const word = /^#\S+/.exec(line.cut);
-  if (!word) return;
-  if (!value) throw new YamlError(line.n, `${word[0]} is read as a comment; put a selector that starts with # in quotes: ${lead}"${word[0]}"`);
-  if (/^["'[{]/.test(value)) throw new YamlError(line.n, `${word[0]} is read as a comment; a comment needs a space after the #`);
-  throw new YamlError(line.n, `${word[0]} is read as a comment; put the whole value in quotes: ${lead}"${value} ${word[0]}"`);
+// its #. The selectors in the errors are examples of the kit's own.
+function commentedOut(line, value = "") {
+  if (!/^#\S/.test(line.cut)) return;
+  const read = "the # and what follows it are read as a comment";
+  if (!value) throw new YamlError(line.n, `${read}; put a selector that starts with # in quotes, as in click: "#cta"`);
+  if (/^["'[{]/.test(value)) throw new YamlError(line.n, `${read}; a comment needs a space after the #`);
+  throw new YamlError(line.n, `${read}; put the whole value in quotes, as in click: ".hero #cta"`);
 }
 
 class Parser {
@@ -290,18 +293,21 @@ class Parser {
         const next = this.peek();
         if (next && next.indent > indent) out.push(this.block(next.indent));
         else {
-          commentedOut(line, "- ");
+          commentedOut(line);
           out.push(null);
         }
         continue;
       }
-      // "- key: value" opens a mapping whose keys line up after the dash.
+      // "- key: value" opens a mapping whose keys line up after the dash. Its
+      // line is read again as the mapping's first, in its own place: put in
+      // before the lines left, it moved each of them for every item, and a
+      // file of 1 MB of short items held the run for 20 s.
       if (isItem(rest.trimStart()) || keySplit(rest.trimStart()) >= 0) {
-        this.lines.splice(this.at, 0, { n: line.n, indent: indent + lead, text: rest.trimStart(), cut: line.cut });
+        this.lines[--this.at] = { n: line.n, indent: indent + lead, text: rest.trimStart(), cut: line.cut };
         out.push(this.block(indent + lead));
         continue;
       }
-      commentedOut(line, "- ", rest.trim());
+      commentedOut(line, rest.trim());
       out.push(this.value(line, rest));
       const next = this.peek();
       if (next && next.indent > indent) throw new YamlError(next.n, "unexpected indent after a list item that has a value");
@@ -316,25 +322,25 @@ class Parser {
       if (!line || line.indent !== indent) break;
       if (isItem(line.text)) throw new YamlError(line.n, "a list item where a key was expected");
       const split = keySplit(line.text);
-      if (split < 0) throw new YamlError(line.n, `expected key: value, got "${line.text}"`);
+      if (split < 0) throw new YamlError(line.n, "expected key: value");
       this.at++;
       let key = line.text.slice(0, split).trim();
       if (key[0] === '"' || key[0] === "'") key = inline(key, line.n);
       if (!key) throw new YamlError(line.n, "a key is missing before the colon");
-      if (Object.prototype.hasOwnProperty.call(out, key)) throw new YamlError(line.n, `${key} is given twice`);
+      if (Object.prototype.hasOwnProperty.call(out, key)) throw new YamlError(line.n, "its key is given twice");
       const rest = line.text.slice(split + 1);
       if (rest.trim()) {
-        commentedOut(line, `${key}: `, rest.trim());
+        commentedOut(line, rest.trim());
         out[key] = this.value(line, rest);
         const next = this.peek();
-        if (next && next.indent > indent) throw new YamlError(next.n, `unexpected indent: ${key} already has a value`);
+        if (next && next.indent > indent) throw new YamlError(next.n, "unexpected indent: the key before it already has a value");
         continue;
       }
       const next = this.peek();
       if (next && next.indent > indent) out[key] = this.block(next.indent);
       else if (next && next.indent === indent && isItem(next.text)) out[key] = this.sequence(indent);
       else {
-        commentedOut(line, `${key}: `);
+        commentedOut(line);
         out[key] = null;
       }
     }

@@ -237,6 +237,17 @@ function fileId(at) {
   }
 }
 
+// The address a steps file gives, as normalizeUrl() reads it: where it is no
+// web address, the refusal names the file and quotes nothing of it (see
+// yaml.js).
+function fileAddress(url, file) {
+  try {
+    return normalizeUrl(url);
+  } catch {
+    throw new Error(`${path.basename(file)}: url takes a web address`);
+  }
+}
+
 // What stops a demo whose address is a steps file's own url, `asked`, on
 // this machine or its network, before the browser starts. An address there
 // is opened only as the person who runs the demo gives it, on the command
@@ -652,7 +663,7 @@ async function makeDemo(rawUrl, options = {}) {
   // Read without holding the process: a named pipe that nothing writes to
   // yet waits for as long as it takes, and a stop has to be heard meanwhile.
   const script = stepsFile ? await loadSteps(stepsFile) : null;
-  const asked = normalizeUrl(rawUrl || (script && script.url) || "");
+  const asked = rawUrl || !(script && script.url) ? normalizeUrl(rawUrl || "") : fileAddress(script.url, stepsFile);
   // The folder by default, named after the address, or after the steps
   // file's host, which only the work reads: a name a disk takes, and room
   // for what a demo writes in it, as the run holds one named after the
