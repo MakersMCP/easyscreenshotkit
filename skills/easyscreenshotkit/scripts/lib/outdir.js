@@ -29,6 +29,7 @@ const { killChildren } = require("./ffmpeg");
 const { ofFile } = require("./given");
 const { holdWay } = require("./links");
 const { printed, jsonText, lineOf, startedIn } = require("./pick");
+const { SHORT } = require("./programs");
 
 // A run's part folder, named by the process that made it.
 const PART = /^\.easyscreenshotkit-part-(\d+)-[0-9a-f]{8}$/;
@@ -118,7 +119,7 @@ function begin(dir, spec) {
     run.own = makePart(run);
   } catch (err) {
     removeMade(run);
-    throw err;
+    throw worded(dir, err);
   }
   run.work = path.join(part, run.own.work);
   run.file = (rel) => {
@@ -394,6 +395,14 @@ const REFUSED = {
 };
 const refused = (err) => REFUSED[err.errno === -122 ? "EDQUOT" : err.code];
 
+// A process, or a system, with as many files open as it may cannot look into
+// the folder a run saves in, or make its part folder there, and the way to that
+// folder is held open too (links.js). It is said as the start of a program says
+// it (see programs.SHORT), where it was Node.js's bare "EMFILE: too many open
+// files, scandir '...'", or an earlier run's folder taken for anyone's.
+const OUT_OF_FILES = new Set(["EMFILE", "ENFILE"]);
+const worded = (dir, err) => (OUT_OF_FILES.has(err.code) ? new Error(`${dir} cannot be used: ${SHORT[err.code]}.`) : err);
+
 // Makes the folder a run saves in, with the folders above it. The first of
 // them that is not there is made by itself: where the system answers ENOENT
 // for a folder in one that is there, as it does in /proc, Node.js's
@@ -507,7 +516,8 @@ function check(dir, target, spec) {
     // and hold the process so that a stop cannot be heard. Until 0.2.1 one
     // that came to the name between a look and the read did.
     earlier = ofFile(marker, (fd, { size }) => (size <= MARKER_MOST ? JSON.parse(fs.readFileSync(fd, "utf8")) : null));
-  } catch {
+  } catch (err) {
+    if (OUT_OF_FILES.has(err.code)) throw err;
     // Not a run of ours.
   }
   if (!earlier || !spec.accepts(earlier)) throw new Error(spec.refusal(dir));
@@ -556,8 +566,12 @@ function checkDir(dir, spec) {
   if (file) throw new Error(notAFolder(dir, target, file));
   overNoLink(dir, target, wayTo(dir, spec));
   if (!fs.existsSync(target)) return;
-  check(dir, target, spec);
-  claim(dir, target, spec);
+  try {
+    check(dir, target, spec);
+    claim(dir, target, spec);
+  } catch (err) {
+    throw worded(dir, err);
+  }
 }
 
 // Makes the folders of rel inside root one at a time, never root itself: a

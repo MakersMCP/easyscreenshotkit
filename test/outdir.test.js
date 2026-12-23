@@ -900,6 +900,47 @@ test("a manifest of more than 64 MiB is not read, and the folder it is in is ref
   assert.deepEqual(parts(dir), []);
 });
 
+// With as many files open as the process, or the system, may have, the manifest
+// that tells an earlier run's folder cannot be read, and the folder was refused
+// as one of something else's, with the advice to pick another; one that cannot
+// be listed ended the run in Node.js's bare "EMFILE: too many open files,
+// scandir '...'". Both are said as the limit they are, and the folder stays as
+// it was. A run keeps the way to its folder open too (lib/links.js).
+test("an earlier run's folder that a process short of file descriptors cannot look into is said to be that, and not taken for one of something else's", (t) => {
+  const words = {
+    EMFILE: "this process has as many files open as it may (too many open files). Raise that limit, as ulimit -n does, and run again.",
+    ENFILE: "the system has as many files open as it may (file table overflow). Run fewer jobs at once.",
+  };
+  const steps = JSON.stringify({ kind: "demo", tool: "easyscreenshotkit 0.2.2" });
+  for (const [marker, kept, ...looks] of [["manifest.json", MANIFEST, prepareDir, openShots], ["steps.json", steps, prepareDemoDir, openDemo]]) {
+    const dir = path.join(inRoot(t), "out");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, marker), kept);
+    looks[0](dir);
+    for (const [code, said] of Object.entries(words)) {
+      for (const [call, at] of [["openSync", path.join(dir, marker)], ["readdirSync", dir]]) {
+        for (const look of looks) {
+          const real = fs[call];
+          let failed = 0;
+          fs[call] = function short(file, ...rest) {
+            if (path.resolve(String(file)) !== at) return real.call(this, file, ...rest);
+            failed += 1;
+            throw Object.assign(new Error(`${code}: x, ${call} '${file}'`), { code, syscall: call });
+          };
+          try {
+            assert.throws(() => look(dir), { message: `${dir} cannot be used: ${said}` }, `${marker}, ${call}, ${code}`);
+          } finally {
+            fs[call] = real;
+          }
+          assert.ok(failed > 0, `${marker}, ${call}: not asked for`);
+        }
+      }
+    }
+    assert.deepEqual(fs.readdirSync(dir), [marker]);
+    assert.equal(fs.readFileSync(path.join(dir, marker), "utf8"), kept);
+  }
+});
+
 // A file in the out folder is looked at by its name and then read, and where
 // others may write a named pipe can come to the name in between. Read by the
 // name it waits for a writer for good, in the system, where neither Ctrl-C nor a

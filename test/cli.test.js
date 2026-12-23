@@ -1837,7 +1837,8 @@ test("a browser or an ffmpeg that cannot be started stops a run before any work 
     FFMPEG_PATH: "Point FFMPEG_PATH at an ffmpeg that runs, or unset it to use the one on PATH.",
   };
   // A run in a folder of its own, with a temp folder of its own: it ends with
-  // code 1 and the message, and leaves no out folder and nothing in TMPDIR.
+  // code 1 and the message, which can be made of its out folder's path, and
+  // leaves no out folder and nothing in TMPDIR.
   let n = 0;
   const refused = (env, args, message, { spawn: start = (a, options) => spawnSync(process.execPath, [CLI, ...a], options) } = {}) => {
     const folder = at("runs", String(n++));
@@ -1845,7 +1846,7 @@ test("a browser or an ffmpeg that cannot be started stops a run before any work 
     fs.mkdirSync(tmp, { recursive: true });
     const r = start([...args, "--out", path.join(folder, "out")], { env: { ...base, ...env, TMPDIR: tmp }, encoding: "utf8", timeout: 120_000 });
     const what = `${JSON.stringify(env)} ${args.join(" ")}`;
-    assert.equal(r.stderr, `${message}\n`, what);
+    assert.equal(r.stderr, `${typeof message === "function" ? message(path.join(folder, "out")) : message}\n`, what);
     assert.equal(r.status, 1, what);
     assert.deepEqual(fs.readdirSync(folder), ["tmp"], what);
     assert.deepEqual(fs.readdirSync(tmp), [], what);
@@ -1953,23 +1954,25 @@ test("a browser or an ffmpeg that cannot be started stops a run before any work 
     // With no file descriptor left for the pipes of the program it starts:
     // a node that has loaded the kit's code, listened for errors on stdout
     // and stderr as main does first thing (lib/params.js (f)), where Node
-    // opens one more descriptor for a pipe, and then holds all it may but
-    // one, two or three. The sockets of the browser's proxy are the first
-    // files the start opens, and each is said as the limit it is, where the
-    // run said a firewall kept this user from 127.0.0.1, or gave Node.js's
-    // bare "listen EMFILE", by how many were left and what else of the
-    // process held one at that moment, as a thread that reads the system's
-    // certificates can.
+    // opens one more descriptor for a pipe, and then holds all it may but one
+    // to five. A run of the shots holds two folders open, the one its out
+    // folder goes in and that folder (lib/links.js), and with none left it
+    // cannot look into it, which it says of the folder; the sockets of the
+    // browser's proxy are the next files it opens. Each is said as the limit
+    // it is, where the run said a firewall kept this user from 127.0.0.1, or
+    // gave Node.js's bare "listen EMFILE", by how many were left and what else
+    // of the process held one at that moment, as a thread that reads the
+    // system's certificates can. A demo looks at its ffmpeg first.
     const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
     const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
     await t.test("no file descriptor left to start a program with", { skip: !(findChrome() && findFfmpeg()) && "needs a browser and ffmpeg on this machine" }, () => {
       const short = "this process has as many files open as it may (too many open files). Raise that limit, as ulimit -n does, and run again.";
       const lib = path.join(__dirname, "..", "skills", "easyscreenshotkit", "scripts", "lib");
-      for (const left of [1, 2, 3]) {
+      for (const left of [1, 2, 3, 4, 5]) {
         const hold = at(`hold-fds-${left}.js`);
         fs.writeFileSync(hold, `const fs = require("node:fs");\nconst path = require("node:path");\nconst lib = ${JSON.stringify(lib)};\nfor (const name of fs.readdirSync(lib)) require(path.join(lib, name));\nfor (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});\nconst held = [];\ntry {\n  for (;;) held.push(fs.openSync(__filename, "r"));\n} catch {}\nfor (let i = 0; i < ${left}; i++) fs.closeSync(held.pop());\n`);
         const limited = (args, options) => spawnSync("sh", ["-c", 'ulimit -n 256 && exec "$@"', "sh", process.execPath, "-r", hold, CLI, ...args], options);
-        refused({ CHROME_PATH: findChrome() }, SHOTS, `easyscreenshotkit: ${path.basename(findChrome())} did not start: ${short}`, { spawn: limited });
+        refused({ CHROME_PATH: findChrome() }, SHOTS, (out) => `easyscreenshotkit: ${left < 3 ? `${out} cannot be used` : `${path.basename(findChrome())} did not start`}: ${short}`, { spawn: limited });
         refused({ FFMPEG_PATH: findFfmpeg() }, DEMO, `easyscreenshotkit demo: The demo needs ffmpeg, and ${findFfmpeg()} could not be started: ${short}`, { spawn: limited });
       }
     });
