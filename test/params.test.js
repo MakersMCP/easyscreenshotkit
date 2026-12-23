@@ -965,7 +965,7 @@ test("writeAll, which the last words before a signal ends the run go through, wr
   let took = "";
   child.stdout.on("data", (d) => (took += d));
   const ended = new Promise((resolve) => child.on("close", resolve));
-  const text = "w".repeat(200000);
+  const text = "w".repeat(400000);
   const began = Date.now();
   let wrote;
   let spent;
