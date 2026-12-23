@@ -404,6 +404,7 @@ It tells you which screenshots a desktop and a phone would show and what to fix.
 
 - [easybrandkit](https://github.com/MakersMCP/easybrandkit) saves a site's real logo files, colors and fonts as a brand kit.
 - [launch-film](https://github.com/MakersMCP/launch-film) turns a site into a short launch film, rendered on your machine.
+- [easysfxkit](https://github.com/MakersMCP/easysfxkit) lays the sounds of clicks and keys on a finished demo video, at the moments its steps.json gives.
 
 ## License
 
