@@ -771,8 +771,12 @@ test("a demo's tour names a page that a redirect sent to a long address by its f
     const json = JSON.parse(fs.readFileSync(path.join(out, "steps.json"), "utf8"));
     const visit = json.steps.filter((step) => step.action === "visit").at(-1);
     assert.equal(visit.label, label, JSON.stringify(json.steps.map((step) => [step.action, String(step.label).slice(0, 60)])));
+    // The summary also names the run's own folder, whose path is as long as the
+    // folder the tests run in.
+    const own = [root, path.relative(process.cwd(), root)].sort((a, b) => b.length - a.length);
+    const said = own.reduce((text, folder) => text.split(folder).join("<root>"), run.stdout);
     const longest = (text) => Math.max(...text.split("\n").map((line) => line.length));
-    assert.ok(longest(run.stdout) < 300, `the summary has a line of ${longest(run.stdout)} characters`);
+    assert.ok(longest(said) < 300, `the summary has a line of ${longest(said)} characters`);
     assert.ok(run.stdout.includes(`  ${label}\n`), run.stdout.slice(0, 1200));
     const yaml = fs.readFileSync(path.join(out, "demo.yaml"), "utf8");
     assert.ok(yaml.includes(`    label: "${label}"\n`), yaml.slice(0, 1200));
