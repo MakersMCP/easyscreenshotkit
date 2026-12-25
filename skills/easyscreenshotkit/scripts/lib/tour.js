@@ -19,7 +19,7 @@ const { TOP_COVER } = require("./record");
 const { pageWords } = require("./text");
 const { timeLeft } = require("./time");
 const { NOT_WEB, hostOf, shownAddress } = require("./address");
-const { saidBy } = require("./signed");
+const { saidBy } = require("./signedin");
 
 const PROBE = { width: 1600, height: 900, scale: 1, mobile: false, touch: false, agent: "desktop" };
 

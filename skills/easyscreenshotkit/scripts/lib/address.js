@@ -1691,10 +1691,11 @@ const UNREACHED_GIVEN = /^Could not (?:open|read) (\S+): (?:net::ERR_(?:NAME_NOT
 // part either has; else named itself (see throughNoProxy()). An address of
 // the web has a slash after its host and port, so named was cut before it
 // where it has none after its scheme's //, and a user part there is passed
-// over. A run of more than one page and a tour open the home page first
-// (see homeOf() in pick.js), which has no user part: for an address given
-// with one, the words were no start of it, and a name under localhost of
-// 243 characters read from them got the word (Chrome 155). Where the words
+// over. A run's words name every address without its user name and password
+// (see signed.js), the home page's too, which is opened with those of the
+// address given (see homeOf() in pick.js): for an address given with them,
+// the words are no start of it, and a name under localhost of 243 characters
+// read from them alone got the word (Chrome 155). Where the words
 // name an address whole, it can be the start of the given one only on the
 // same host and port, as an address writes its path after them.
 function wholeOf(named, given) {

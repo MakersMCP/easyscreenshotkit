@@ -26,7 +26,7 @@ const path = require("path");
 const { openTab, closeTab, tellHeld, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce, outside } = require("./chrome");
 const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForFonts, resetPictureWait, waitForPictures, hidden } = require("./page");
 const { shownAddress, digestOf, NOT_WEB } = require("./address");
-const { saidBy, withUserOf } = require("./signed");
+const { saidBy, withUserOf, readAsPath, asNamed } = require("./signedin");
 const { clean } = require("./clean");
 const { readInfo, siteName, lostFiles, cutWords, LOSS, CUT_WORDS } = require("./shots");
 const { routeOf, viewOf, viewKey, quotedWords, LONG_LINK } = require("./pick");
@@ -442,7 +442,8 @@ const WATCH_FLOATING = `(function (keepMs) {
   // The boxes that show as the watch starts are the page's own, as the
   // clean-up left them (see overlaysOf() in clean.js): a button beside the
   // menu that changes its class as the page scrolls stays. Not a bar at an
-  // edge, which can open over the page. A component's boxes are in a shadow
+  // edge, which can open over the page, nor a box kept hidden until its time
+  // comes, as a newsletter offer can be. A component's boxes are in a shadow
   // root of its own, which neither a search of the document nor a watch of it
   // sees into, so each open one is searched and watched too.
   const own = new WeakSet();
@@ -483,7 +484,8 @@ const WATCH_FLOATING = `(function (keepMs) {
   });
   watch(document.documentElement);
   visit(document, (el) => {
-    if (getComputedStyle(el).position !== "fixed") return;
+    const s = getComputedStyle(el);
+    if (s.position !== "fixed" || s.visibility !== "visible") return;
     const r = boxOf(el);
     if (r && !chromeOf(r)) own.add(el);
   }, Infinity);
@@ -2411,16 +2413,20 @@ class Recorder {
       // https://a[/b]/, is told as the address given is (see parseAddress()
       // in shots.js), by its first 200 characters (see shownAddress() in
       // address.js): let out, Node's own words, "Invalid URL", named neither
-      // the address nor what is wrong with it, with 0.1.4 too. A whole
-      // address of the site with no user name and password of its own is
-      // opened as a path is, with those of the page shown, or of the address
-      // given where the page shown is of another site.
+      // the address nor what is wrong with it, with 0.1.4 too. So is one
+      // typed with a slash short and read as a path (see readAsPath() in
+      // signedin.js). A whole address of the site with no user name and
+      // password of its own is opened as a path is, with those of the page
+      // shown, or of the address given where the page shown is of another
+      // site.
       let url;
       try {
-        url = withUserOf(new URL(step.url, /^https?:/i.test(this.url) ? this.url : this.base), this.url, this.base).href;
+        const read = new URL(step.url, /^https?:/i.test(this.url) ? this.url : this.base);
+        url = readAsPath(step.url, read) ? "" : withUserOf(read, this.url, this.base).href;
       } catch {
-        throw new Error(`Not a web address: ${shownAddress(step.url)}`);
+        url = "";
       }
+      if (!url) throw new Error(`Not a web address: ${shownAddress(asNamed(step.url))}`);
       const page = await this.visit(url);
       Object.assign(record, { start: this.v, title: page.title });
     } else if (step.action === "scroll") {

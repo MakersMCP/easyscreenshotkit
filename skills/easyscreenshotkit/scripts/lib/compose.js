@@ -434,12 +434,18 @@ function stateAt(take, regions, layout, t) {
   return state;
 }
 
+// How many frames a video of so many seconds has, counted from the seconds
+// steps.json writes, as a step's frames are (see frameAt() in demo.js), so that
+// the video holds the frame its last step ends on. Counted from the length
+// itself it was one frame short of that for 7 lengths in 1,000.
+const framesOf = (seconds, fps) => Math.max(1, Math.round((Math.round(seconds * 1000) / 1000) * fps));
+
 // Draws every frame of the take and writes it to sink (startVideo), in
 // order. background: the picture file look.backdrop draws, or a colour. tabs:
 // how many drawing pages work at once.
 async function renderVideo(chrome, take, { layout, look, background = "", zoom, dir, sink, log = () => {}, tabs: count = 0 }) {
   const regions = planCamera(take, { zoom });
-  const total = Math.max(1, Math.round(take.duration * take.fps));
+  const total = framesOf(take.duration, take.fps);
   const jobs = [];
   const jobOf = new Array(total);
   let last = "";
@@ -536,4 +542,4 @@ async function renderStill(chrome, take, { layout, look, background = "", zoom, 
   }
 }
 
-module.exports = { pictureIsWhole, layoutOf, LOOKS, backdropOf, PICTURE_FILE, samePicture, checkBackdrop, lightnessOf, composeHtml, addressOf, frameAt, stateAt, renderVideo, renderStill, WIDTH, HEIGHT };
+module.exports = { pictureIsWhole, layoutOf, LOOKS, backdropOf, PICTURE_FILE, samePicture, checkBackdrop, lightnessOf, composeHtml, addressOf, frameAt, framesOf, stateAt, renderVideo, renderStill, WIDTH, HEIGHT };

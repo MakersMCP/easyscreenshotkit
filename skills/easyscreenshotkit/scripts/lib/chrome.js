@@ -2484,7 +2484,7 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     cdp.own = own;
     // The addresses the run was given and the one the page landed on, whose
     // user names and passwords what the page says is told without (see
-    // signed.js saidBy()).
+    // signedin.js saidBy()).
     cdp.given = chrome.given || [];
     cdp.guard = own ? null : chrome.guard || null;
     if (crashes.has(targetId)) crashed({ targetId });

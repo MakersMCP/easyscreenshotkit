@@ -39,7 +39,8 @@ const programs = require("./programs");
 // A value a refusal of its form names, cut after 100 characters, as each
 // refusal of an option's value cuts it (lib/params.js cut()).
 const { cut: cutText } = require("./params");
-const { withoutUser, line, unsigned, told, saidBy, unsignedError } = require("./signed");
+const { withoutUser, line, unsigned, mistyped, told, runWith } = require("./signed");
+const { saidBy, readAsPath, asNamed } = require("./signedin");
 const version = require("./version");
 
 // The devices a size names. Desktop at 1600x900 shows a site's full menu
@@ -129,13 +130,14 @@ function addPwaShots(groups) {
 }
 
 // "acme.com", "www.acme.com/pricing" and "https://acme.com" all mean a web
-// address; anything that is not http(s) is refused.
+// address; anything that is not http(s) is refused, and so is one typed with
+// a slash or its colon short (see mistyped() in signed.js).
 function parseAddress(raw) {
   const text = String(raw || "").trim();
   if (!text) throw new Error("Give a website address, for example: easyscreenshotkit acme.com");
   let url;
   try {
-    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : mistyped(text) ? "" : `https://${text}`);
   } catch {
     throw new Error(`Not a web address: ${cutText(unsigned(text))}`);
   }
@@ -378,7 +380,7 @@ function identity(asked, landed, canonical = "") {
 function pagesAsked(extra, asked, home) {
   return extra.map((raw) => {
     const url = onHomeHost(pageUrl(raw, String(raw).trim().startsWith("#") ? asked : home), new URL(home));
-    if (!url || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${cutText(withoutUser(raw))} is not a page of ${codeSpan(cutText(siteOf(home)))}`);
+    if (!url || readAsPath(raw, url) || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${cutText(withoutUser(asNamed(raw)))} is not a page of ${codeSpan(cutText(siteOf(home)))}`);
     return url.href;
   });
 }
@@ -1845,13 +1847,9 @@ const PAGE_SILENT_RUN = "The page the run started at did not answer (its own scr
 // Takes the screenshots of a site. An address with a user name and a password
 // in it is read with both and told without them in every line, every error
 // and every file (see signed.js).
-async function takeShots(rawUrl, options = {}) {
+function takeShots(rawUrl, options = {}) {
   const { log } = options;
-  try {
-    return await takeSite(rawUrl, { ...options, ...(log ? { log: (said) => log(line(said)) } : {}) });
-  } catch (err) {
-    throw unsignedError(err);
-  }
+  return runWith([rawUrl, ...(options.extra || [])], () => takeSite(rawUrl, { ...options, ...(log ? { log: (said) => log(line(said)) } : {}) }));
 }
 
 async function takeSite(rawUrl, options) {

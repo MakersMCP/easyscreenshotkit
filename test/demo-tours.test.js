@@ -23,7 +23,7 @@ const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/e
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { makeGif, startVideo, gifIsWhole, mp4Frames } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { kindOf } = require("../skills/easyscreenshotkit/scripts/lib/programs");
-const { checkBackdrop, samePicture } = require("../skills/easyscreenshotkit/scripts/lib/compose");
+const { checkBackdrop, framesOf, samePicture } = require("../skills/easyscreenshotkit/scripts/lib/compose");
 const { forgetGiven } = require("../skills/easyscreenshotkit/scripts/lib/given");
 const { readPng, pngOf, serve, near, runUntilOver, tempProblem, missingOnCi, sh, reachAt, mostParsed } = require("./helpers");
 const { CLI, ffmpeg, GREEN, PURPLE, RED, ORANGE, BLUE, TEAL, page, fixture, frameOf, tempDir, unzoomed, snapshot, withNames } = require("./demo-helpers");
@@ -205,6 +205,17 @@ test("a visit's label reads its address as a person does, the visit a steps file
   assert.equal(what({ action: "visit", url: "/uygulama çalışma/#/ayarlar" }), "Open /uygulama çalışma/#/ayarlar");
   assert.equal(what({ action: "visit", url: "/100%-cotton" }), "Open /100%-cotton");
   assert.equal(what({ action: "visit", url: "/pricing", label: "Prices" }), "Prices");
+});
+
+test("a video has the frame its last step ends on, also where its length is half a frame from the next", () => {
+  // 9.5497 s is frame 286.491 at 30 frames a second, written as 9.55 s,
+  // which is frame 286.5: the video had 286 frames, and its last step ended
+  // on frame 287.
+  assert.equal(framesOf(9.5497, 30), 287);
+  assert.equal(framesOf(0, 30), 1);
+  for (const fps of [24, 25, 30, 60]) {
+    for (let t = 0.0204; t < 60; t += 0.0137) assert.equal(framesOf(t, fps), Math.max(1, frameAt(t, fps)), `${t} s at ${fps} frames a second`);
+  }
 });
 
 test("a step's frame is the one its seconds in steps.json say, also half a frame from the next", () => {

@@ -30,7 +30,7 @@ const { pngSize } = require("./png");
 const { oneLine, linePart, quotedWords, paramsText, shownPath, realOf, TOO_LONG, WHOLE_MOST } = require("./pick");
 const { pageWords } = require("./text");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
-const { withoutUser, line, told, unsignedError } = require("./signed");
+const { withoutUser, line, told, runWith } = require("./signed");
 const version = require("./version");
 
 const MIN_SIDE = 320;
@@ -801,14 +801,12 @@ async function unreadAs(err, guard, target) {
 // An address with a user name and a password in it, the one given, one a
 // site gave or one inside another, is read with both and told without them
 // in the report and in an error (see signed.js).
-async function checkManifest(target, options = {}) {
-  try {
+function checkManifest(target, options = {}) {
+  return runWith([target.url], async () => {
     const report = await readAndCheck(target, options);
     const lines = (list) => (Array.isArray(list) ? list.map(line) : list);
     return told({ ...report, problems: lines(report.problems), tips: lines(report.tips), unchecked: lines(report.unchecked) }, target.url || "", report.page, report.manifest);
-  } catch (err) {
-    throw unsignedError(err);
-  }
+  });
 }
 
 async function readAndCheck(target, { guard: given = null, timeLimit = 300_000 } = {}) {

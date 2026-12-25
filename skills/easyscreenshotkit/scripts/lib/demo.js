@@ -28,7 +28,8 @@ const { cameraAt } = require("./motion");
 const { ffmpegReady, pickEncoder, startVideo, makeGif } = require("./ffmpeg");
 const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
-const { line, withoutUser, told, unsignedError } = require("./signed");
+const { line, withoutUser, told, runWith } = require("./signed");
+const { asNamed } = require("./signedin");
 const { guardFor, hostRefusals, unresolvedError, refusedError, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
 const { begin, checkDir } = require("./outdir");
 const { readArgv, build, namesOf, pathsOf, onDisk, filesRead, DEMO_DEFAULTS } = require("./options");
@@ -494,11 +495,12 @@ function pageEntries(take, { fps, tour = null, frames = Infinity }) {
 // A step's label, as the progress, the summary and steps.json give it: its
 // own, else one made from what it does. A visit is named by the first 200
 // characters of its address read back to its letters (see shownAddress() in
-// address.js), as steps.json names the page it opens beside it, and as a
+// address.js), as steps.json names the page it opens beside it, one that
+// cannot be read as its refusal does (see asNamed() in signedin.js), and as a
 // tour's labels name theirs (see tourSteps() in tour.js).
 function what(step) {
   if (step.label) return step.label;
-  if (step.action === "visit") return `Open ${shownAddress(readable(step.url))}`;
+  if (step.action === "visit") return `Open ${shownAddress(readable(asNamed(step.url)))}`;
   if (step.action === "scroll") return step.by !== undefined ? `Scroll ${step.by > 0 ? "down" : "up"} ${Math.abs(step.by)} px` : typeof step.to === "object" ? `Scroll to ${targetText(step.to)}` : `Scroll to ${step.to}`;
   if (step.action === "click") return `Click ${targetText(step.target)}`;
   if (step.action === "hover") return `Point at ${targetText(step.target)}`;
@@ -650,15 +652,13 @@ function tourNotes(tour) {
 // Records a demo of a site. An address with a user name and a password in it
 // is read with both and told without them in every error and every file, and
 // in every line but what a step types (see signed.js).
-async function makeDemo(rawUrl, options = {}) {
-  try {
-    return await recordDemo(rawUrl, options);
-  } catch (err) {
-    throw unsignedError(err);
-  }
+function makeDemo(rawUrl, options = {}) {
+  return runWith([rawUrl, ...(options.extra || [])], (know) => recordDemo(rawUrl, options, know));
 }
 
-async function recordDemo(rawUrl, options) {
+// know: adds an address the steps file gives to those the run was given (see
+// runWith() in signed.js).
+async function recordDemo(rawUrl, options, know) {
   const {
     dir,
     steps: stepsFile = "",
@@ -740,6 +740,7 @@ async function recordDemo(rawUrl, options) {
   // The addresses the demo was given, whose user names and passwords no
   // file tells, and those the demo went to.
   const given = [asked, ...extra, ...(script ? script.steps.map((step) => step.url || "") : [])];
+  if (script) know(script.url, ...given);
   const records = [];
   let take;
   let tour = null;

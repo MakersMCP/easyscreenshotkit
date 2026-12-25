@@ -9,6 +9,7 @@ const { checkManifest, describeCheck } = require("./lib/pwa");
 const { makeDemo, summary: demoSummary, USAGE: DEMO_USAGE } = require("./lib/demo");
 const { refusalsProblem, stopLookups, endPastLookups, throughNoProxy } = require("./lib/address");
 const { readArgv, readObject, build, pathsOf, onDisk, fileByForm, VALUED, EXAMPLES } = require("./lib/options");
+const { mistyped, refusalTold } = require("./lib/signed");
 const version = require("./lib/version");
 
 const USAGE = `Usage: easyscreenshotkit <url> [options]
@@ -217,7 +218,11 @@ function manifestTarget(value) {
   // place.
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return { url: normalizeUrl(value) };
   if (fs.existsSync(value) && (fs.statSync(value).isFile() || fs.statSync(value).isFIFO())) return { file: value };
-  return fileByForm(text) ? { file: value } : { url: normalizeUrl(value) };
+  // An address typed with a slash or its colon short reads as a path, whose
+  // refusal names it whole: one with a user name in it is refused as an
+  // address, without it (see mistyped() in lib/signed.js).
+  const file = fileByForm(text) && !(mistyped(text) && text.includes("@"));
+  return file ? { file: value } : { url: normalizeUrl(value) };
 }
 
 // The refusal of a --pwa-check of nothing but white space, which names no
@@ -229,8 +234,9 @@ const blankCheck = (value, example) => (String(value).trim() ? null : new Error(
 
 // --pwa-check: a manifest file on this machine, else a web address. form:
 // the parameters' spelling the run was made with, as the words of a
-// failure say what became of a --params-once file.
-async function pwaCheck(options, form) {
+// failure say what became of a --params-once file. refusal: tells them
+// without the user name and the password of an address (see main()).
+async function pwaCheck(options, form, refusal) {
   let report;
   let target = null;
   const blank = blankCheck(options.pwaCheck, EXAMPLES.check[form ? 1 : 0]);
@@ -240,7 +246,7 @@ async function pwaCheck(options, form) {
     report = await checkManifest(target, { timeLimit: options.timeout * 1000 });
   } catch (caught) {
     const err = target && target.url ? schemeHint(caught, options.pwaCheck, target.url) : caught;
-    return failed("easyscreenshotkit", removedWords(throughNoProxy(err.message), form), options);
+    return failed("easyscreenshotkit", removedWords(refusal(throughNoProxy(err.message)), form), options);
   }
   process.stdout.write(options.json ? jsonText(report, 2) + "\n" : printed(printable(describeCheck(report))) + "\n");
   process.exitCode = report.ok ? 0 : 1;
@@ -346,6 +352,12 @@ async function main() {
   // the flags. demo: the command whose words and usage a refusal has.
   const params = spellingAt(argv, VALUED) >= 0;
   let demo = !params && argv[0] === "demo";
+  // Every refusal of the call is told by this, without the user name and the
+  // password of an address in it, whichever value it stands in: the texts of
+  // the call, its parameters' among them, say what to leave out (see
+  // refusalTold() in lib/signed.js).
+  let texts = argv;
+  const refusal = (message) => refusalTold(message, texts);
   try {
     // The parameters as one JSON object, read and taken before any other
     // work: a --params-once file goes once they are taken, before any
@@ -359,6 +371,7 @@ async function main() {
       options = await takeParams(form, (object) => {
         json = object.json === true;
         demo = object.command === "demo";
+        texts = argv.concat(Object.values(object).flat());
         return pathsOf(build(readObject(object)), startedIn());
       });
     } else options = pathsOf(build(readArgv(argv)), startedIn());
@@ -371,8 +384,9 @@ async function main() {
     // run made with the parameters before its file went, ends with the
     // work's exit code, 1.
     const name = demo ? "easyscreenshotkit demo" : "easyscreenshotkit";
-    if (json) process.stdout.write(jsonText({ ok: false, error: err.message }) + "\n");
-    const line = err.exitCode === 1 ? `${name}: ${lineOf(err.message)}` : oneLine(`${name}: ${err.message}`);
+    const message = refusal(err.message);
+    if (json) process.stdout.write(jsonText({ ok: false, error: message }) + "\n");
+    const line = err.exitCode === 1 ? `${name}: ${lineOf(message)}` : oneLine(`${name}: ${message}`);
     process.stderr.write(`${printed(line)}\n${params || err.exitCode === 1 ? "" : `\n${demo ? DEMO_USAGE : USAGE}\n`}`);
     process.exitCode = err.exitCode === 1 ? 1 : 2;
     return;
@@ -385,7 +399,7 @@ async function main() {
   // argument is, before any work.
   const unread = refusalsProblem();
   if (unread) {
-    const message = removedWords(unread, form);
+    const message = removedWords(refusal(unread), form);
     if (options.json) process.stdout.write(jsonText({ ok: false, error: message }) + "\n");
     process.stderr.write(printed(`${name}: ${lineOf(message)}\n`));
     process.exitCode = 2;
@@ -396,9 +410,9 @@ async function main() {
   try {
     onDisk(options);
   } catch (err) {
-    return failed(name, removedWords(err.message, form), options);
+    return failed(name, removedWords(refusal(err.message), form), options);
   }
-  if (options.command === "check") return pwaCheck(options, form);
+  if (options.command === "check") return pwaCheck(options, form, refusal);
   stopOnSignals({ name, json: options.json });
   // A line of the progress is one line, whatever a page or a steps file
   // wrote in it.
@@ -416,7 +430,7 @@ async function main() {
     // their first 200 characters (see throughNoProxy() in address.js); a
     // --params-once file was removed once its parameters were taken, and
     // the words say so.
-    failed(name, removedWords(throughNoProxy(err.message, options.url), form), options);
+    failed(name, removedWords(refusal(throughNoProxy(err.message, options.url)), form), options);
   }
 }
 

@@ -11,12 +11,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { withoutUser, unsigned, unsignedIn, line, told, withUserOf } = require("../skills/easyscreenshotkit/scripts/lib/signed");
+const { withoutUser, unsigned, unsignedIn, line, told } = require("../skills/easyscreenshotkit/scripts/lib/signed");
+const { readUrl } = require("../skills/easyscreenshotkit/scripts/lib/readurl");
+const { withUserOf, asNamed, readAsPath } = require("../skills/easyscreenshotkit/scripts/lib/signedin");
 const { shownAddress } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { homeOf, pathOf } = require("../skills/easyscreenshotkit/scripts/lib/pick");
 const { takeShots, normalizeUrl, pagesAsked, slugOf } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { checkManifest, describeCheck } = require("../skills/easyscreenshotkit/scripts/lib/pwa");
-const { makeDemo, summary } = require("../skills/easyscreenshotkit/scripts/lib/demo");
+const { makeDemo, summary, what } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { readArgv, readObject, build } = require("../skills/easyscreenshotkit/scripts/lib/options");
 const { pngText } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
@@ -158,6 +160,11 @@ test("an address is told without the user name and the password in it: as an add
   assert.equal(at.url, "https://acme.example/");
   assert.equal(page.url, "https://ann:s3%20cr@acme.example/");
   assert.throws(() => normalizeUrl("https://ann:s3/cret@acme.example/"), { message: "Not a web address: https://...@acme.example/" });
+  // One typed with a slash or its colon short is no page of a host named http.
+  for (const [typed, quoted] of [["http:/ann:s3cret@acme.example/", "http:/...@acme.example/"], ["https:\\\\ann:s3cret@acme.example", "https:\\\\...@acme.example"], ["http//ann:s3cret@acme.example", "...@acme.example"], ["https/ann:s3cret@acme.example", "...@acme.example"], ["https:/acme.example", "https:/acme.example"]]) {
+    assert.throws(() => normalizeUrl(typed), { message: `Not a web address: ${quoted}` });
+  }
+  for (const [typed, read] of [["http.example/a", "https://http.example/a"], ["https.example", "https://https.example/"], ["http://http/a", "http://http/a"]]) assert.equal(normalizeUrl(typed), read);
 });
 
 test("words a page's reader cut to a length ahead of an address's @ are told without the part of the user name and the password left at their end", () => {
@@ -210,6 +217,79 @@ test("a refusal names an address, an option or a value that holds one without th
     () => normalizeUrl(`https://${secret}@acme.example:99999/?to=${encodeURIComponent(`https://${secret}@acme.example`)}`),
     () => pagesAsked([`https://${secret}@acme.example/a`], "https://other.example/", "https://other.example/"),
   ]) assert.throws(refused, (err) => !/ann|s3cret/.test(err.message) && /acme\.example/.test(err.message), String(refused));
+});
+
+// A call the command refuses, by its words on stderr.
+async function refusedBy(args) {
+  const run = await runCli(args);
+  assert.ok([1, 2].includes(run.status), run.stderr);
+  assert.doesNotMatch(run.stdout + run.stderr, /\bann\b|s3cret/, args.join(" "));
+  return run.stderr.split("\n")[0];
+}
+
+test("every refusal of a call is told without the user name and the password of an address in it: where a file's name or a selector is due, by the flags and by the parameters, whole or cut, and one typed with a slash or its colon short", { timeout: 120_000 }, async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let count = 0;
+  const params = (object) => {
+    const file = path.join(dir, `params-${++count}.json`);
+    fs.writeFileSync(file, JSON.stringify(object));
+    return ["--params", file];
+  };
+  const at = "http://ann:s3cret@127.0.0.1:9";
+  const slash = "http://ann:s3/s3cret@127.0.0.1:9";
+  for (const [args, said] of [
+    [["--params", `${at}/`], "Cannot read http://127.0.0.1:9/: no such file"],
+    [["--params-once", `${at}/`], "Cannot read http://127.0.0.1:9/: no such file"],
+    [[`--params-once=${slash}`], "Cannot read http://...@127.0.0.1:9: no such file"],
+    [["--params", "http//ann:s3cret@127.0.0.1:9"], "Cannot read ...@127.0.0.1:9: no such file"],
+    [["--params", "http://ann:a,s3cret x@127.0.0.1:9/"], "Cannot read http://127.0.0.1:9/: no such file"],
+    [["--params-once", "ann:s3cret@127.0.0.1:9/"], "Cannot read ...@127.0.0.1:9/: no such file"],
+    [["demo", "acme.com", "--steps", "http://ann:a,s3cret x@127.0.0.1:9/x"], "could not read http://127.0.0.1:9/x: no such file"],
+    [["acme.com", "--hide", `a[href='${at}/'`], "--hide takes a CSS selector, and \"a[href='http://...@127.0.0.1:9/'\" is not one: it opens a [ and does not close it"],
+    [params({ url: "acme.com", hide: [`a[href='${at}/'`] }), "--hide takes a CSS selector, and \"a[href='http://...@127.0.0.1:9/'\" is not one: it opens a [ and does not close it"],
+    [["acme.com", "--hide", `a[href='http://ann:${"s3cret".repeat(20)}@acme.example/'`], "--hide takes a CSS selector, and \"a[href='http://...\" is not one: it opens a [ and does not close it"],
+    [params({ url: "acme.com", pwa: `http://ann:${"s3cret".repeat(90)}@acme.example/` }), '--pwa takes true or false, not "http://...'],
+    [["acme.com", "--out", `${at}/${"x".repeat(300)}`], "--out holds a name of 300 characters, longer than the 255 a disk takes in one name: http://..."],
+    [["http:/ann:s3cret@127.0.0.1:9/"], "Not a web address: http:/...@127.0.0.1:9/"],
+    [["--pwa-check", "http:/ann:s3cret@127.0.0.1:9/"], "Not a web address: http:/...@127.0.0.1:9/"],
+    [["--pwa-check", "http:\\\\ann:s3cret@127.0.0.1:9/"], "Not a web address: http:\\\\...@127.0.0.1:9/"],
+    [["--pwa-check", "http//ann:s3cret@127.0.0.1:9/"], "Not a web address: ...@127.0.0.1:9/"],
+    [["demo", "http//ann:s3cret@127.0.0.1:9/"], "Not a web address: ...@127.0.0.1:9/"],
+    [["demo", "acme.com", "--steps", "http:/ann:s3cret@127.0.0.1:9/x"], "could not read http:/...@127.0.0.1:9/x: no such file"],
+  ]) assert.equal(await refusedBy(args), `easyscreenshotkit${args[0] === "demo" ? " demo" : ""}: ${said}`);
+  // A path that starts as such an address stays the file it names.
+  assert.match(await refusedBy(["--pwa-check", "http/manifest.json"]), /Could not read http\/manifest\.json: there is no such file/);
+});
+
+test("an address of --page or of a visit that cannot be read, or that was typed so that it reads as a path, is told as a refusal quotes it, in the words that refuse it and in the step's label, and any other as it was", () => {
+  const site = "http://127.0.0.1:9/";
+  for (const [written, quoted] of [
+    ["http://ann:pw/s3cret@127.0.0.1:9/x", "http://...@127.0.0.1:9/x"],
+    ["//ann:pw/s3cret@127.0.0.1:9/x", "...@127.0.0.1:9/x"],
+    ["http:/ann:s3cret@127.0.0.1:9/x", "http:/...@127.0.0.1:9/x"],
+    ["http//ann:s3cret@127.0.0.1:9/x", "...@127.0.0.1:9/x"],
+    ["http/ann:s3cret@127.0.0.1:9/x", "...@127.0.0.1:9/x"],
+    ["ann:s3cret@127.0.0.1:9/x", "...@127.0.0.1:9/x"],
+  ]) {
+    assert.throws(() => pagesAsked([written], site, site), { message: `--page ${quoted} is not a page of \`127.0.0.1\`` });
+    assert.equal(what({ action: "visit", url: written }), `Open ${quoted}`);
+  }
+  // Read from a page that has a user name too.
+  assert.throws(() => pagesAsked(["http:/ann:s3cret@127.0.0.1:9/x"], `http://${USER}@127.0.0.1:9/`, `http://${USER}@127.0.0.1:9/`), { message: "--page http:/...@127.0.0.1:9/x is not a page of `127.0.0.1`" });
+  assert.equal(readAsPath("http:/ann:s3cret@acme.example/x", new URL("http:/ann:s3cret@acme.example/x", "https://acme.example/")), false, "read as the address it means");
+  for (const [written, opened] of [["http/2", "http/2"], ["https/@acme/kit", "https/@acme/kit"], ["/@ann", "@ann"], ["http://127.0.0.1:9/@ann", "@ann"], ["http:/docs", "docs"]]) {
+    assert.deepEqual(pagesAsked([written], site, site), [`${site}${opened}`]);
+    assert.equal(asNamed(written), written);
+  }
+  assert.equal(what({ action: "visit", url: `http://${USER}@127.0.0.1:9/x` }), "Open http://127.0.0.1:9/x");
+});
+
+test("an address whose host is longer than any the kit opens is not read to be told, whatever stands before it, and one with a long password or a long path is", () => {
+  const far = "\u4e00".repeat(2_001);
+  for (const text of [`https://${far}.example/a`, `https:\\\\${far}`, `https://ann:s3cret@${far}.example/a`, far]) assert.equal(readUrl(text), null);
+  assert.equal(readUrl(`https://ann:${"s".repeat(8_000)}@acme.example/`).password.length, 8_000);
+  assert.equal(readUrl(`https://acme.example/${"a".repeat(8_000)}`).hostname, "acme.example");
 });
 
 test("a site behind a password is taken with the user name and the password of the address given, and no file, name or line of the run tells them, whatever its pages say of their own address", { skip: noBrowser, timeout: 200_000 }, async (t) => {
@@ -309,4 +389,60 @@ test("what a step types is typed and told as it is written, an address with a us
   const rest = { ...manifest, steps: [visit, last] };
   assert.doesNotMatch(JSON.stringify(rest), TELLS);
   assert.doesNotMatch(lines.filter((said) => said !== `02 ${type.label}`).join("\n"), TELLS);
+});
+
+test("a visit whose address cannot be read, or was typed so that it reads as a path, ends the demo with neither the user name nor the password in a line", { skip: noDemo, timeout: 200_000 }, async (t) => {
+  const { origin, signed, dir } = await behindPassword(t);
+  const host = origin.slice("http://".length);
+  for (const [written, quoted] of [[`http://ann:pw/s3 cr@${host}/x`, `http://...@${host}/x`], [`http:/ann:s3 cr@${host}/x`, `http:/...@${host}/x`]]) {
+    const steps = path.join(dir, "steps.yaml");
+    fs.writeFileSync(steps, `steps:\n  - visit: ${JSON.stringify(written)}\n`);
+    const lines = [];
+    await assert.rejects(makeDemo(`${signed}/`, { dir: path.join(dir, "demo"), steps, gif: false, log: (said) => lines.push(said) }), { message: `step 1 (visit): Not a web address: ${quoted}` });
+    assert.ok(lines.includes(`01 Open ${quoted}`), lines.join("\n"));
+    assert.doesNotMatch(lines.join("\n"), TELLS);
+  }
+});
+
+test("an address that shares another one stays as it was given in manifest.json, steps.json and demo.yaml, whose tour opens that very address again, and a user name and a password with letters that end one there are told nowhere, however the page hands them on", { skip: noDemo, timeout: 280_000 }, async (t) => {
+  const shared = "/share?text=https%3A%2F%2Facme.com%20by%20%40acme&via=@acme";
+  const wanted = `Basic ${Buffer.from("ann+x:p,w;a&b+c").toString("base64")}`;
+  const asked = [];
+  const { server, origin } = await serve((req, res) => {
+    if (req.headers.authorization !== wanted) return res.writeHead(401, { "WWW-Authenticate": 'Basic realm="Acme"' }).end("Sign in");
+    asked.push(req.url);
+    res.writeHead(req.url === "/lost.css" ? 404 : 200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><title>Share</title></head><body><h1>Shares</h1><p>Words of the page.</p>
+      <script>
+        const form = new URLSearchParams({ of: document.URL }).toString();
+        document.title = "Share at " + form;
+        document.body.append(Object.assign(document.createElement("img"), { src: "http://10.0.0.1/a.png?" + form }));
+      </script></body></html>`);
+  });
+  const dir = tempDir();
+  t.after(() => {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const signed = origin.replace("//", "//ann+x:p,w;a&b+c@");
+  const holds = /ann(?:\+|%|-x)|p(?:,|%(?:25)*2C|-)w|b(?:\+|%(?:25)*2B)c/i;
+  const lines = [];
+  const log = (said) => lines.push(said);
+  const handed = `/about/${encodeURIComponent(`${signed}/`)}`;
+  const { manifest } = await takeShots(`${signed}${shared}`, { dir: path.join(dir, "shots"), pages: 1, extra: [handed], sizes: "desktop", log });
+  assert.ok(asked.includes(handed), "opened with the two in it");
+  assert.ok(manifest.pages.some((page) => page.url === `${origin}${shared}`), JSON.stringify(manifest.pages.map((page) => page.url)));
+  assert.ok(manifest.pages.some((page) => page.url === `${origin}/about/${encodeURIComponent(`${origin}/`)}` && page.slug.startsWith("about-http-127-0-0-1")), JSON.stringify(manifest.pages.map((page) => page.url)));
+  assert.equal(manifest.url, `${origin}${shared}`);
+  const at = path.join(dir, "tour");
+  await makeDemo(`${signed}${shared}`, { dir: at, pages: 1, gif: false, log });
+  for (const folder of ["shots", "tour"]) for (const [name, text] of Object.entries(written(path.join(dir, folder)))) assert.doesNotMatch(text, holds, name);
+  assert.doesNotMatch(lines.join("\n"), holds);
+  const tour = fs.readFileSync(path.join(at, "demo.yaml"), "utf8");
+  assert.ok(tour.includes(`- visit: "${origin}${shared}"`), tour);
+  const steps = path.join(dir, "again.yaml");
+  fs.writeFileSync(steps, tour);
+  asked.length = 0;
+  const again = await makeDemo(`${signed}${shared}`, { dir: at, steps, gif: false });
+  assert.ok(asked.includes(shared), asked.join("\n"));
+  assert.ok(again.manifest.steps.some((step) => step.action === "visit" && step.url === `${origin}${shared}`), JSON.stringify(again.manifest.steps));
 });

@@ -17,7 +17,8 @@ const zlib = require("zlib");
 const { guardFor, getChecked, hostOf, hostFits, sharedAddresses, unescaped, noEnd, shownAddress } = require("./address");
 const { TURN, pacer, timeLeft } = require("./time");
 const { UNSEEN } = require("./unseen");
-const { line, withUserOf } = require("./signed");
+const { line } = require("./signed");
+const { withUserOf } = require("./signedin");
 
 const fold = (text) =>
   String(text || "")
@@ -388,12 +389,16 @@ function otherLanguage(info, url, lang, { sites = [], homeIn = false, homeLang =
 // (/tr/) when the address is under one. With the user name and the password
 // the address has, as the home page is opened first: without them a site
 // behind a password answered a run of more than one page, and every tour,
-// with its password page alone.
+// with its password page alone. And with the address's query where it is that
+// page, as /?plan=team and /?lang=tr are pages of their own: a run of more
+// than one page took / in their place.
 function homeOf(raw) {
   const url = new URL(raw);
   const locale = localeOf(url.pathname);
   const first = url.pathname.split("/").filter(Boolean)[0];
-  return withUserOf(new URL(`${url.origin}/${locale ? `${first}/` : ""}`), url.href).href;
+  const home = new URL(`${url.origin}/${locale ? `${first}/` : ""}`);
+  if (pathKey(url) === pathKey(home)) home.search = url.search;
+  return withUserOf(home, url.href).href;
 }
 
 // One key per page: the site, the path without a trailing slash, no query or

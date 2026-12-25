@@ -100,6 +100,10 @@ test("home pages: the site's root, or its language root", () => {
   assert.equal(pick.homeOf("https://acme.com/pricing"), "https://acme.com/");
   assert.equal(pick.homeOf("https://acme.com/tr/fiyatlar"), "https://acme.com/tr/");
   assert.equal(pick.homeOf("https://www.acme.com"), "https://www.acme.com/");
+  // Its query stays where the address is the home page, and no fragment does.
+  assert.equal(pick.homeOf("https://acme.com/?plan=team#pricing"), "https://acme.com/?plan=team");
+  assert.equal(pick.homeOf("https://acme.com/TR?plan=team"), "https://acme.com/TR/?plan=team");
+  assert.equal(pick.homeOf("https://acme.com/pricing?plan=team"), "https://acme.com/");
   assert.equal(pick.pageKey("https://www.acme.com/Pricing/?a=1#x"), "acme.com/pricing");
   assert.equal(pick.pageKey("https://acme.com"), "acme.com/");
 });
