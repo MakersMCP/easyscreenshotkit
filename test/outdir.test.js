@@ -7,7 +7,7 @@
 // out folder gives them.
 
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -945,6 +945,31 @@ test("an earlier run's folder that a process short of file descriptors cannot lo
 // others may write a named pipe can come to the name in between. Read by the
 // name it waits for a writer for good, in the system, where neither Ctrl-C nor a
 // kill reaches the run, so each run here is a process of its own.
+// A process that has ended and that nobody took up, so its number still
+// answers, as in many a container: what the shell turns into never asks for
+// the child it started. Beside it one that runs.
+async function untaken(t) {
+  const keeper = spawn("/bin/sh", ["-c", "sleep 0 & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => keeper.kill("SIGKILL"));
+  const pid = Number(await new Promise((resolve) => keeper.stdout.once("data", resolve)));
+  const state = () => /\) (\S)/.exec(fs.readFileSync(`/proc/${pid}/stat`, "latin1"))[1];
+  for (const began = Date.now(); state() !== "Z"; await new Promise((resolve) => setTimeout(resolve, 5))) assert.ok(Date.now() - began < 40_000, `the child is ${state()}`);
+  process.kill(pid, 0);
+  return { ended: pid, runs: keeper.pid };
+}
+
+test("the lock of a run that was killed is taken over at once where no process takes it up, though its number still answers", { skip: process.platform !== "linux" && "reads /proc", timeout: 60_000 }, async (t) => {
+  const { ended } = await untaken(t);
+  const dir = path.join(inRoot(t), "untaken");
+  putAll(dir, { [path.join(LOCK, "holder.json")]: `${JSON.stringify({ host: os.hostname(), pid: ended, token: "0" })}\n` });
+  const run = openShots(dir, { pwa: true });
+  run.write("manifest.json", MANIFEST);
+  const started = Date.now();
+  run.commit(["manifest.json"]);
+  assert.ok(Date.now() - started < 5_000, `moved in after ${Date.now() - started} ms`);
+  assert.deepEqual(fs.readdirSync(dir), ["manifest.json"]);
+});
+
 test("a named pipe that comes to the name of an earlier run's manifest, or of a lock's holder.json, right before it is read holds no run", { skip: noModes, timeout: 120_000 }, (t) => {
   const root = inRoot(t);
   const lib = path.join(path.dirname(CLI), "lib");
