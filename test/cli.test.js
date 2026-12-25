@@ -548,7 +548,7 @@ test("--pwa-check of an address with no scheme that a plain http server answers 
 
 // The workflows hold the runners the README names, Node.js 22 and 24, the
 // line that says which ffmpeg ran, the step that lets Chrome start before
-// the tests, a limit on each job and on each step that installs something, one
+// the tests, a job for each part of the test files, a limit on each job and on each step that installs something, one
 // job alone that may lack a browser, in a container that has none, and a
 // publish that waits for every test job; and no sentence
 // of their comments calls Ubuntu 22.04's ffmpeg 4.4.2 the hosted service's,
@@ -558,13 +558,19 @@ test("--pwa-check of an address with no scheme that a plain http server answers 
 test("the workflows test on Ubuntu 22.04, 24.04 and the latest on Node.js 22 and 24, let Chrome start first, publish only after every test, and call 4.4.2 no hosted ffmpeg", () => {
   for (const name of ["test.yml", "publish.yml"]) {
     const text = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", name), "utf8");
-    assert.match(text, /fail-fast: false\n\s+matrix:\n\s+os: \[ubuntu-22\.04, ubuntu-24\.04, ubuntu-latest\]\n\s+node: \[22, 24\]\n\s+runs-on: \$\{\{ matrix\.os \}\}/, `${name} does not run the tests on each Ubuntu and each Node.js`);
+    assert.match(text, /fail-fast: false\n\s+matrix:\n\s+os: \[ubuntu-22\.04, ubuntu-24\.04, ubuntu-latest\]\n\s+node: \[22, 24\]\n\s+# Two jobs share the test files, every second one by name each\.\n\s+part: \[1, 2\]\n\s+runs-on: \$\{\{ matrix\.os \}\}/, `${name} does not run the tests on each Ubuntu and each Node.js`);
     assert.match(text, /\n {2}test:\n[\s\S]*?node-version: \$\{\{ matrix\.node \}\}/, `${name} does not test on the matrix's Node.js`);
     assert.match(text, /ffmpeg && ffmpeg -version \| head -1/, `${name} does not say which ffmpeg the tests ran on`);
     // 22.04 has no such setting, and sysctl fails on a key it does not have.
     const step = text.indexOf("if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi");
     assert.ok(step > 0, `${name} has no step that lets Chrome start`);
-    assert.ok(step < text.indexOf("npm test"), `${name} lets Chrome start only after the tests`);
+    // A part no job runs would leave its files untested on every runner, and
+    // nothing would say so.
+    const share = /run: (node --test) --test-shard=\$\{\{ matrix\.part \}\}\/(\d+) (.*)\n/.exec(text);
+    assert.ok(share, `${name} does not run a part of the test files in each job`);
+    assert.equal(share[2], "2", `${name}: the test files are cut into other parts than the jobs run`);
+    assert.equal(`${share[1]} ${share[3]}`, JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).scripts.test);
+    assert.ok(step < share.index, `${name} lets Chrome start only after the tests`);
     const comments = text
       .split("\n")
       .filter((line) => /^\s*#/.test(line))
@@ -581,7 +587,7 @@ test("the workflows test on Ubuntu 22.04, 24.04 and the latest on Node.js 22 and
     for (const [, job, lines] of text.slice(text.indexOf("\njobs:\n") + 7).matchAll(/(?<=\n|^) {2}([\w-]+):\n((?: {4}.*\n|\n| {2}#.*\n)*)/g)) jobs[`${name} ${job}`] = lines;
     assert.equal(text.split("apt-get update").length, text.split("timeout-minutes: 30\n        run:").length, `${name}: a step that installs something has no limit`);
   }
-  assert.deepEqual(Object.entries(jobs).map(([job, lines]) => [job, Number((/^ {4}timeout-minutes: (\d+)$/m.exec(lines) || [])[1])]), [["test.yml test", 150], ["test.yml no-chrome", 40], ["publish.yml test", 150], ["publish.yml publish", 15]]);
+  assert.deepEqual(Object.entries(jobs).map(([job, lines]) => [job, Number((/^ {4}timeout-minutes: (\d+)$/m.exec(lines) || [])[1])]), [["test.yml test", 100], ["test.yml no-chrome", 40], ["publish.yml test", 100], ["publish.yml publish", 15]]);
   assert.deepEqual(Object.keys(jobs).filter((job) => jobs[job].includes("EASYSCREENSHOTKIT_TESTS_WITHOUT_CHROME")), ["test.yml no-chrome"]);
   assert.match(jobs["test.yml no-chrome"], /^ {4}container: ubuntu:22\.04$/m);
   // A release's tag runs the tests by publish.yml alone.
