@@ -26,6 +26,7 @@ const path = require("path");
 const { openTab, closeTab, tellHeld, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce, outside } = require("./chrome");
 const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForFonts, resetPictureWait, waitForPictures, hidden } = require("./page");
 const { shownAddress, digestOf, NOT_WEB } = require("./address");
+const { saidBy, withUserOf } = require("./signed");
 const { clean } = require("./clean");
 const { readInfo, siteName, lostFiles, cutWords, LOSS, CUT_WORDS } = require("./shots");
 const { routeOf, viewOf, viewKey, quotedWords, LONG_LINK } = require("./pick");
@@ -184,6 +185,23 @@ const DEEPER = Symbol("deeper");
 // the tour passes over a longer link (see pick.js rankLinks()), or null;
 // for a CSS selector the browser cannot read, { error: NOT_CSS }.
 const NOT_CSS = "is not a CSS selector the browser can read";
+// What lies on top at a point of the screen, in each open shadow root on the
+// way: the document names a component by its host alone, whose own box can
+// have no size, and not what lies over the page inside it.
+const HIT_AT = `((x, y) => {
+  let hit = document.elementFromPoint(x, y);
+  while (hit && hit.shadowRoot) {
+    const inner = hit.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner.getRootNode() !== hit.shadowRoot) break;
+    hit = inner;
+  }
+  return hit;
+})`;
+
+// The element another is drawn in: its parent, the place a component gives it,
+// or that component, where contains() and parentElement end at its edge.
+const ABOVE = `((el) => el.assignedSlot || el.parentElement || el.getRootNode().host || null)`;
+
 const LOCATE = `((spec) => {
   const seen = ${IN_PAGE};
   const norm = (s) => seen(String(s || "").replace(/[\\u200b\\u2060\\ufeff\\u{e0000}-\\u{e007f}]/gu, "")).replace(/\\s+/g, " ").trim().toLowerCase();
@@ -192,6 +210,8 @@ const LOCATE = `((spec) => {
     if (r.width < 2 || r.height < 2) return false;
     return el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
   };
+  const hitAt = ${HIT_AT}, above = ${ABOVE};
+  const within = (one, other) => { for (let at = one; at; at = above(at)) if (at === other) return true; return false; };
   const routeOf = (u) => { const m = /^#(?:\\/|!\\/?)(.*)$/.exec(u.hash); return m && m[1].replace(/^\\/+/, "") ? u.hash.replace(/\\/+$/, "") : ""; };
   const keyOf = (href) => {
     try { const u = new URL(href, location.href); if (u.protocol !== "http:" && u.protocol !== "https:") return null; return { host: u.hostname.toLowerCase().replace(/\\.$/, ""), port: u.port || (u.protocol === "https:" ? "443" : "80"), path: u.pathname.replace(/\\/+$/, "").toLowerCase() || "/", route: routeOf(u) }; } catch (e) { return null; }
@@ -233,8 +253,8 @@ const LOCATE = `((spec) => {
   let x = r.left + r.width / 2, y = r.top + r.height / 2, covered = true;
   for (const [fx, fy] of [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7]]) {
     const px = r.left + r.width * fx, py = r.top + r.height * fy;
-    const hit = document.elementFromPoint(px, py);
-    if (hit && (hit === el || el.contains(hit) || hit.contains(el))) { x = px; y = py; covered = false; break; }
+    const hit = hitAt(px, py);
+    if (hit && (within(hit, el) || within(el, hit))) { x = px; y = py; covered = false; break; }
   }
   const link = el.closest("a");
   const attribute = link ? link.getAttribute("href") || "" : "";
@@ -359,16 +379,22 @@ const GLIDE = `((positions, inner, skip) => new Promise((done) => {
 
 // What a fixed or sticky bar at the top of the screen covers: a scroll to
 // an element stops below it.
+// A pinned box of no size, as a component's own can be, covers what the boxes
+// in it cover there.
 const TOP_COVER = `(() => {
+  const hitAt = ${HIT_AT}, above = ${ABOVE};
   let bottom = 0;
   for (const x of [0.25, 0.5, 0.75]) {
-    for (let el = document.elementFromPoint(innerWidth * x, 4); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    let inside = 0;
+    for (let el = hitAt(innerWidth * x, 4); el && el !== document.body && el !== document.documentElement; el = above(el)) {
       const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const covers = r.top <= 4 && r.height < innerHeight * 0.4 ? r.bottom : 0;
       if (s.position === "fixed" || s.position === "sticky") {
-        const r = el.getBoundingClientRect();
-        if (r.top <= 4 && r.height < innerHeight * 0.4) bottom = Math.max(bottom, r.bottom);
+        bottom = Math.max(bottom, r.width && r.height ? covers : inside);
         break;
       }
+      inside = Math.max(inside, covers);
     }
   }
   return Math.round(bottom);
@@ -406,12 +432,38 @@ const WATCH_FLOATING = `(function (keepMs) {
     return right > left ? { left, top, right, bottom, width: right - left, height: bottom - top } : null;
   };
   const check = (el) => {
-    if (!(el instanceof Element) || el === document.body || el === document.documentElement) return;
+    if (!(el instanceof Element) || own.has(el) || el === document.body || el === document.documentElement) return;
     const s = getComputedStyle(el);
     if (s.position !== "fixed" || s.display === "none" || parseInt(s.zIndex, 10) < 0) return;
     const r = boxOf(el);
     if (!r || chromeOf(r) || nearPointer(r)) return;
     el.style.setProperty("display", "none", "important");
+  };
+  // The boxes that show as the watch starts are the page's own, as the
+  // clean-up left them (see overlaysOf() in clean.js): a button beside the
+  // menu that changes its class as the page scrolls stays. Not a bar at an
+  // edge, which can open over the page. A component's boxes are in a shadow
+  // root of its own, which neither a search of the document nor a watch of it
+  // sees into, so each open one is searched and watched too.
+  const own = new WeakSet();
+  const watched = new WeakSet();
+  const watch = (root) => {
+    if (watched.has(root)) return;
+    watched.add(root);
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+  };
+  const visit = (root, each, most) => {
+    const left = [root];
+    while (left.length && most > 0) {
+      const from = left.pop();
+      for (const el of [...(from.nodeType === 1 ? [from] : []), ...Array.prototype.slice.call(from.querySelectorAll("*"), 0, most)]) {
+        most--;
+        each(el);
+        if (!el.shadowRoot) continue;
+        watch(el.shadowRoot);
+        left.push(el.shadowRoot);
+      }
+    }
   };
   const seen = new Set();
   let queued = false;
@@ -425,14 +477,16 @@ const WATCH_FLOATING = `(function (keepMs) {
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      for (const el of seen) {
-        check(el);
-        if (el.querySelectorAll) Array.prototype.slice.call(el.querySelectorAll("*"), 0, 300).forEach(check);
-      }
+      for (const el of seen) visit(el, check, 300);
       seen.clear();
     });
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+  watch(document.documentElement);
+  visit(document, (el) => {
+    if (getComputedStyle(el).position !== "fixed") return;
+    const r = boxOf(el);
+    if (r && !chromeOf(r)) own.add(el);
+  }, Infinity);
   window.__easyscreenshotkitFloating = observer;
 })`;
 
@@ -1346,7 +1400,7 @@ class Recorder {
   // The title of the page shown, cut in the page and held here as readInfo()
   // cuts and holds a title (see shots.js READ_INFO and cutWords()).
   async viewTitle() {
-    return pageWords(cutWords(await this.eval(`${CUT_WORDS}(document.title.trim())`)));
+    return saidBy(this.tab, pageWords(cutWords(await this.eval(`${CUT_WORDS}(document.title.trim())`))));
   }
 
   // Waits for the load event of the page that came after at, as follow()
@@ -2357,10 +2411,13 @@ class Recorder {
       // https://a[/b]/, is told as the address given is (see parseAddress()
       // in shots.js), by its first 200 characters (see shownAddress() in
       // address.js): let out, Node's own words, "Invalid URL", named neither
-      // the address nor what is wrong with it, with 0.1.4 too.
+      // the address nor what is wrong with it, with 0.1.4 too. A whole
+      // address of the site with no user name and password of its own is
+      // opened as a path is, with those of the page shown, or of the address
+      // given where the page shown is of another site.
       let url;
       try {
-        url = new URL(step.url, /^https?:/i.test(this.url) ? this.url : this.base).href;
+        url = withUserOf(new URL(step.url, /^https?:/i.test(this.url) ? this.url : this.base), this.url, this.base).href;
       } catch {
         throw new Error(`Not a web address: ${shownAddress(step.url)}`);
       }
@@ -2543,4 +2600,4 @@ class Recorder {
   }
 }
 
-module.exports = { Recorder, viewAt, keyEvent, describe, heldPlace, heldAside, LOCATE, SET_ASIDE, SCROLLER, TOP_COVER, FADE, NAV_HOLD, HOLD_MS, DOC_WAIT_MS, HOLD_PAGES, READY_TRIES };
+module.exports = { Recorder, viewAt, keyEvent, describe, heldPlace, heldAside, LOCATE, SET_ASIDE, SCROLLER, TOP_COVER, WATCH_FLOATING, FADE, NAV_HOLD, HOLD_MS, DOC_WAIT_MS, HOLD_PAGES, READY_TRIES };

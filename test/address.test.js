@@ -1513,7 +1513,8 @@ test("a name given that answers both on the public internet and off it, or at th
 // saved what answered. The scheme, host and port given are the run's own,
 // whatever the port, as a site that serves on 8443 is given, and so is
 // https on the host and port of an http address given, where the browser
-// goes itself for a host that asks for https (every .dev name does) and a
+// goes itself for a host that asks for https (every .dev name does in the
+// ten weeks after it was built) and a
 // server's redirect can send it: that is the program the address names.
 // http on the port of an https address given is not, unless the port is 80
 // or 443. A site on this machine given keeps its host and port, as before.

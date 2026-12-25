@@ -28,6 +28,7 @@ const { cameraAt } = require("./motion");
 const { ffmpegReady, pickEncoder, startVideo, makeGif } = require("./ffmpeg");
 const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
+const { line, withoutUser, told, unsignedError } = require("./signed");
 const { guardFor, hostRefusals, unresolvedError, refusedError, throughNoProxy, shownAddress, digestOf, ADDRESS_SHOWN } = require("./address");
 const { begin, checkDir } = require("./outdir");
 const { readArgv, build, namesOf, pathsOf, onDisk, filesRead, DEMO_DEFAULTS } = require("./options");
@@ -417,19 +418,21 @@ const ledNote = (expect, opened) => `The link for ${shownAddress(expect)} led to
 // ends in seconds and in the frames those seconds fall on, and the pages it
 // was on and opened, each by the first 200 characters of its address (see
 // shownAddress() in address.js). toVideo(t, point): where a point of the
-// page is in the video at a moment.
-function stepEntries(records, { fps, toVideo }) {
+// page is in the video at a moment. tell: a site's words told without the
+// addresses' user names and passwords (see signed.js); what a step types,
+// and its label, are as they were written.
+function stepEntries(records, { fps, toVideo, tell = line }) {
   const frameOf = (t) => frameAt(t, fps);
   return records.map((record) => {
     const { step } = record;
-    const written = asWritten(step);
-    const entry = { n: record.n, action: step.action, label: what(step) };
+    const written = asWritten(step, tell);
+    const entry = { n: record.n, action: step.action, label: step.action === "type" ? what(step) : tell(what(step)) };
     if (step.action === "visit") entry.url = shownAddress(record.url);
-    if (written.target) entry.target = targetText(written.target);
-    if (step.into) entry.target = targetText(step.into);
+    if (written.target) entry.target = tell(targetText(written.target));
+    if (step.into) entry.target = tell(targetText(step.into));
     if (step.text !== undefined && step.action === "type") entry.text = step.text;
     if (step.key) entry.key = step.key;
-    if (step.note) entry.note = step.note;
+    if (step.note) entry.note = tell(step.note);
     Object.assign(entry, { start: round(record.start), end: round(Math.max(record.start, record.end)), startFrame: frameOf(record.start), endFrame: frameOf(Math.max(record.start, record.end)) });
     // Where and when the pointer pressed, in the video's pixels: for a
     // callout, or a click sound laid on that frame.
@@ -519,8 +522,10 @@ function what(step) {
 // character that shows nothing (see HIDDEN in pick.js), \200b  for U+200B:
 // demo.yaml leaves those out of what a site wrote, and an href that held
 // one was written without it, so a recording from it stopped at that click,
-// as nothing on the page matched.
-function asWritten(step) {
+// as nothing on the page matched. A link's words or its href that hold an
+// address with a user name and a password are told without the two (tell),
+// and would find no link so: such a click is written by the next that does.
+function asWritten(step, tell = line) {
   if (step.action !== "click" || !step.target.href) return step;
   const route = readable(routeOf(step.target.href));
   const quoted = (text) =>
@@ -528,10 +533,11 @@ function asWritten(step) {
       .replace(/["\\\n\r\f]/g, (c) => (c === '"' || c === "\\" ? `\\${c}` : `\\${c.charCodeAt(0).toString(16)} `))
       .replace(HIDDEN, (c) => `\\${c.codePointAt(0).toString(16)} `)}"`;
   let target;
-  if (step.text) target = { text: step.text };
-  else if (step.attribute) target = { css: `a[href=${quoted(step.attribute)}]` };
+  const whole = (text) => Boolean(text) && tell(text) === text;
+  if (whole(step.text)) target = { text: step.text };
+  else if (whole(step.attribute)) target = { css: `a[href=${quoted(step.attribute)}]` };
   else target = { css: route ? `a[href$=${quoted(route)}]` : `a[href*=${quoted(readable(new URL(step.target.href).pathname))}]` };
-  return { action: "click", target, label: step.label };
+  return { action: "click", target, label: step.label === undefined ? undefined : tell(step.label) };
 }
 
 // The path and the #route of an address, to tell whether a link led where
@@ -641,7 +647,18 @@ function tourNotes(tour) {
   return notes;
 }
 
+// Records a demo of a site. An address with a user name and a password in it
+// is read with both and told without them in every error and every file, and
+// in every line but what a step types (see signed.js).
 async function makeDemo(rawUrl, options = {}) {
+  try {
+    return await recordDemo(rawUrl, options);
+  } catch (err) {
+    throw unsignedError(err);
+  }
+}
+
+async function recordDemo(rawUrl, options) {
   const {
     dir,
     steps: stepsFile = "",
@@ -658,8 +675,9 @@ async function makeDemo(rawUrl, options = {}) {
     clean: tidy = true,
     gif = true,
     timeLimit = 900_000,
-    log = () => {},
+    log: said = () => {},
   } = options;
+  const log = (text) => said(line(text));
   setTimeLimit(timeLimit);
   // The addresses the host that runs the kit refuses: a setting that does
   // not parse stops the demo before any work (see address.js).
@@ -719,6 +737,9 @@ async function makeDemo(rawUrl, options = {}) {
   // A fragment that is no #route, in the address or in --page, is left
   // out, and said so; a visit step keeps whatever it is given.
   const notes = fragmentNotes(rawUrl || (script && script.url) || "", script ? [] : extra, asked, homeOf(asked));
+  // The addresses the demo was given, whose user names and passwords no
+  // file tells, and those the demo went to.
+  const given = [asked, ...extra, ...(script ? script.steps.map((step) => step.url || "") : [])];
   const records = [];
   let take;
   let tour = null;
@@ -758,6 +779,7 @@ async function makeDemo(rawUrl, options = {}) {
     fs.mkdirSync(frames);
     chrome = await launch({ args: [`--force-device-scale-factor=${density}`], guard });
     recorder = new Recorder(chrome, { dir: frames, out: target, base: asked, fps, viewport, hide: [...hide, ...(script ? script.hide : [])], clean: tidy, theme, lang, reducedMotion, log });
+    chrome.given = given;
     try {
       await checkBackdrop(chrome, background, frames);
       if (!script) {
@@ -783,7 +805,9 @@ async function makeDemo(rawUrl, options = {}) {
       for await (const step of steps) {
         n++;
         if (script && timeLeft() < reserve) throw new Error("time ran out while recording; give more with --timeout");
-        log(`${added && n === 1 ? "  " : String(n - added).padStart(2, "0")} ${what(step)}`);
+        const shows = `${added && n === 1 ? "  " : String(n - added).padStart(2, "0")} ${what(step)}`;
+        if (step.action === "type") said(shows);
+        else log(shows);
         let record;
         try {
           record = await recorder.run(step);
@@ -810,17 +834,17 @@ async function makeDemo(rawUrl, options = {}) {
           // new URL() reads here a host that fits or one it reads in a few
           // ms at most (see plainHost() in address.js), or the host of the
           // address given, which every part of the run reads.
-          let said = err.message;
+          let words = err.message;
           if (n === 1) {
             let visited = asked;
             try {
               visited = new URL(step.url, asked).href;
             } catch {}
-            said = throughNoProxy(err.message, visited);
+            words = throughNoProxy(err.message, visited);
           }
           const kept = {};
           for (const key of ["silent", "reason", "timedOut", "cut"]) if (err[key] !== undefined) kept[key] = err[key];
-          throw Object.assign(new Error(added && n === 1 ? `opening ${asked}: ${said}` : `step ${n - added} (${step.action}): ${said}`), kept);
+          throw Object.assign(new Error(added && n === 1 ? `opening ${asked}: ${words}` : `step ${n - added} (${step.action}): ${words}`), kept);
         }
         alive();
         records.push({ n: n - added, step, ...record });
@@ -886,7 +910,7 @@ async function makeDemo(rawUrl, options = {}) {
     } finally {
       await composer.close();
     }
-    const png = tagPng(poster.png, { Title: titled, Source: asked, "Creation Time": new Date().toISOString(), Software: `easyscreenshotkit ${version}` });
+    const png = tagPng(poster.png, { Title: titled, Source: withoutUser(asked), "Creation Time": new Date().toISOString(), Software: `easyscreenshotkit ${version}` });
     run.write("poster.png", png);
     if (!pngFileIsWhole(run.file("poster.png"))) throw new Error("poster.png came out cut short (the disk, or your disk quota, may be full), so no demo was saved.");
     if (gif) {
@@ -902,28 +926,30 @@ async function makeDemo(rawUrl, options = {}) {
       return [Math.round(layout.content.x + (point.x - cam.x) * k), Math.round(layout.content.y + (point.y - cam.y) * k)];
     };
     const total = drawn.frames;
-    const steps = stepEntries(records, { fps, toVideo });
+    const signed = [...given, ...records.flatMap((record) => [record.url, record.opened])].filter(Boolean);
+    const tell = (value) => told(value, ...signed);
+    const steps = stepEntries(records, { fps, toVideo, tell });
     const pagesShown = pageEntries(take, { fps, tour, frames: total });
     manifest = {
       version: 1,
       kind: "demo",
       tool: `easyscreenshotkit ${version}`,
-      url: asked,
-      site: name,
+      url: withoutUser(asked),
+      site: tell(name),
       madeAt: new Date().toISOString(),
       video: { file: "demo.mp4", width: layout.width, height: layout.height, fps, frames: total, duration: round(total / fps), codec: "h264", encoder: encoder.name },
       gif: gifInfo ? { file: "demo.gif", width: gifInfo.width, height: gifInfo.height, fps: gifInfo.fps, bytes: gifInfo.bytes } : null,
       poster: { file: "poster.png", ...pngSize(png), at: poster.at },
       page: { viewport, density, box: [layout.content.x, layout.content.y, layout.content.width, layout.content.height], framed: layout.frame },
       zoom,
-      pages: pagesShown,
+      pages: tell(pagesShown).map((page) => (page.why ? { ...page, why: line(page.why) } : page)),
       steps,
-      notes,
+      notes: notes.map(line),
     };
     run.write("steps.json", jsonText(manifest, 2) + "\n");
     if (tour) {
       const header = [`The tour easyscreenshotkit ${version} took of ${new URL(asked).hostname.replace(/^www\./, "")}.`, `Edit it, and record again from the folder this demo was started in with the parameters ${againWords(target, asked)}.`];
-      run.write(TOUR_FILE, toYaml({ url: asked, steps: records.map((record) => asWritten(record.step)) }, header));
+      run.write(TOUR_FILE, toYaml({ url: withoutUser(asked), steps: records.map((record) => tell(asWritten(record.step, tell))) }, header));
     }
   } catch (err) {
     // Whatever failed first, a browser or a tab that was lost is why: the
@@ -936,7 +962,7 @@ async function makeDemo(rawUrl, options = {}) {
   // The run has ended well: its files take the place of the earlier demo's,
   // and the frames go with the part folder.
   run.commit(["demo.mp4", ...(gifInfo ? ["demo.gif"] : []), "poster.png", ...(tour ? [TOUR_FILE] : []), "steps.json"]);
-  return { dir: target, manifest, tour: Boolean(tour) };
+  return { dir: target, manifest, tour: Boolean(tour), again: tour ? againWords(target, asked) : "" };
 }
 
 // The parameters that record a tour's demo.yaml in `dir` again, into the
@@ -959,16 +985,19 @@ const againWith = (dir, url) => {
 // address with a user name and a password in it, or with a query, which can
 // hold a key, is not written out, as what is printed goes into the log of a
 // job: until 0.2.0 the summary named no address there. demo.yaml's own url
-// holds it.
+// holds a query, and no user name and password either.
 function againWords(dir, url) {
   const { url: given, ...rest } = againWith(dir, url);
-  return USER.test(given) || new URL(given).search ? `${paramsText(rest)} and the address you gave this demo as "url"` : paramsText(againWith(dir, url));
+  return withoutUser(given) !== given || new URL(given).search ? `${paramsText(rest)} and the address you gave this demo as "url"` : paramsText(againWith(dir, url));
 }
 
 // The files a run saved, and what it did. tour: whether it was a tour,
 // which writes demo.yaml; a run from a steps file leaves an earlier tour's
-// demo.yaml in the folder as it was, and it is not this run's.
-function summary({ dir, manifest, tour = false }) {
+// demo.yaml in the folder as it was, and it is not this run's. again: the
+// parameters that record it again (see againWords()), made from the address
+// given, as the manifest's own no longer says whether that held a user name
+// and a password.
+function summary({ dir, manifest, tour = false, again = "" }) {
   const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
   const size = (file) => {
     try {
@@ -982,7 +1011,7 @@ function summary({ dir, manifest, tour = false }) {
   if (manifest.gif) lines.push(`  demo.gif    ${manifest.gif.width}x${manifest.gif.height}, ${manifest.gif.fps} fps, ${mb(manifest.gif.bytes)}`);
   lines.push(`  poster.png  ${manifest.poster.width}x${manifest.poster.height}`);
   lines.push(`  steps.json  ${manifest.steps.length} steps with their start and end, in seconds and frames`);
-  if (tour) lines.push(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${againWords(dir, manifest.url)}`);
+  if (tour) lines.push(`  demo.yaml   the tour as steps: edit it, and record again with the parameters ${again || againWords(dir, manifest.url)}`);
   lines.push("");
   for (const step of manifest.steps) lines.push(`  ${clock(step.start).padStart(5)}  ${step.label}`);
   for (const note of manifest.notes) lines.push("", `  Note: ${note}`);

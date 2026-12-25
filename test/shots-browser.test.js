@@ -937,8 +937,9 @@ test("the browser is started with no HTTP/3", { skip: (process.platform === "win
 // inside the browser; the component updater of Chrome 158 makes no check.
 // And left on its error page the browser asks for the failed address
 // again by itself, which it does not with auto reload off (see start() in
-// chrome.js).
-test("the browser is started with no background networking, no component update, the accounts and the check-in for push messages at a port Chrome refuses to send to, and no reload of its error page", { skip: (process.platform === "win32" && "the stand-in browser is a shell script") || noTemp, timeout: 60_000 }, async () => {
+// chrome.js). A desktop set to subpixel smoothing gives letters red and blue
+// edges, which stood in every picture of a page up to 0.2.2.
+test("the browser is started with no background networking, no component update, the accounts and the check-in for push messages at a port Chrome refuses to send to, no reload of its error page, and no colored edges on letters", { skip: (process.platform === "win32" && "the stand-in browser is a shell script") || noTemp, timeout: 60_000 }, async () => {
   const root = tempDir();
   const saved = process.env.CHROME_PATH;
   process.env.CHROME_PATH = standIns(root)("plain");
@@ -953,6 +954,7 @@ test("the browser is started with no background networking, no component update,
     assert.deepEqual(given("gaia-url"), ["--gaia-url=http://127.0.0.1:9/"]);
     assert.deepEqual(given("gcm-checkin-url"), ["--gcm-checkin-url=http://127.0.0.1:9/"]);
     assert.deepEqual(given("disable-auto-reload"), ["--disable-auto-reload"]);
+    assert.deepEqual(given("disable-lcd-text"), ["--disable-lcd-text"]);
   } finally {
     if (chrome) await chrome.close();
     endStandIns(root, ["plain"]);
@@ -3552,7 +3554,8 @@ test("the watch keeps a bounded part of the address of each request it waits for
     // Short addresses, kept whole until they fail and read then.
     ["rs", "http://refused.example:8080/r.css", "net::ERR_EMPTY_RESPONSE"],
     ["us", "https://update.googleapis.com/f.woff2", "net::ERR_NAME_NOT_RESOLVED"],
-    // User parts of 400 characters, a letter of their own each.
+    // User parts of 400 characters, a letter of their own each, without which
+    // the address is kept (see signed.js).
     ["u4", `https://${"v".repeat(400)}@update.googleapis.com/${"f".repeat(300)}.woff2`, "net::ERR_NAME_NOT_RESOLVED"],
     ["r4", `http://${"x".repeat(400)}@${long}:8080/r4.css?${pad}`, "net::ERR_EMPTY_RESPONSE"],
     ["t4", `https://${"w".repeat(400)}:p@${long}:8443/t4.css?${pad}`, "net::ERR_TUNNEL_CONNECTION_FAILED"],
@@ -3573,18 +3576,18 @@ test("the watch keeps a bounded part of the address of each request it waits for
   assert.deepEqual(keys, [keyOf("http", `${huge}:8080`), keyOf("tunnel", `${huge}:443`), keyOf("tunnel", `update.googleapis.com${".".repeat(300)}:443`), localKey]);
   const told = lostFiles(proxied.tab, tunnels.lost());
   // The tunnels' codes asked by key, in the order of the files told.
-  assert.deepEqual(proxied.tab.proxy.keys, [keyOf("tunnel", `${long}:8443`), localKey, keyOf("tunnel", `${long}:8443`), keyOf("tunnel", `${huge}:443`)]);
+  assert.deepEqual(proxied.tab.proxy.keys, [keyOf("tunnel", `${long}:8443`), keyOf("tunnel", `${long}:8443`), keyOf("tunnel", `${huge}:443`), localKey]);
   assert.deepEqual(told.map((one) => [one.url.slice(8, 9), one.url.length, one.error || one.why]), [
     ["a", FILE_URL_KEPT, "net::ERR_CONNECTION_REFUSED"],
+    ["a", FILE_URL_KEPT, "net::ERR_CONNECTION_REFUSED"],
+    ["h", FILE_URL_KEPT, "net::ERR_TUNNEL_CONNECTION_FAILED"],
     ["l", FILE_URL_KEPT, "net::ERR_CONNECTION_REFUSED"],
     // The host with dots after it, then the address with none, by their 30th
     // character.
     ["u", FILE_URL_KEPT, KEPT_OUT],
     ["u", "https://update.googleapis.com/f.woff2".length, KEPT_OUT],
     ["u", FILE_URL_KEPT, KEPT_OUT],
-    ["v", FILE_URL_KEPT, KEPT_OUT],
-    ["w", FILE_URL_KEPT, "net::ERR_CONNECTION_REFUSED"],
-    ["y", FILE_URL_KEPT, "net::ERR_TUNNEL_CONNECTION_FAILED"],
+    ["u", FILE_URL_KEPT, KEPT_OUT],
     ["z", FILE_URL_KEPT, "net::ERR_FAILED"],
   ]);
 });
@@ -6151,10 +6154,10 @@ test("a stop ends within a second while a stand-in beside the browser keeps star
   }
 });
 
-// Where the profile cannot be the browser's temp folder (a temp folder with a
-// longer path, macOS, Windows), the folder the browser makes for what it
-// downloads for itself is in the temp folder, and a run that ended in the
-// browser's first seconds left it there: it goes too.
+// Where the browser's temp folder is the run's (macOS, Windows), the folder it
+// makes for what it downloads for itself is there, and a run that ended in the
+// browser's first seconds left it there: it goes too. On Linux it is in the
+// profile, which the browser is told as "." where the path is longer.
 test("a run that ends in its first seconds leaves nothing in a temp folder with a long path", { skip: noBrowser, timeout: 120_000 }, async (t) => {
   const { server, origin } = await fixture();
   const late = await serve((req, res) => setTimeout(() => res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="file.bin"' }).end("written by the site\n"), 1_000));
@@ -6252,6 +6255,64 @@ test("a browser whose lock does not fit in its profile by its whole path starts 
     else process.env.CHROME_PATH = before;
     fs.rmSync(path.join(tmp, lock), { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A temp folder of this user's alone whose path, of 40 bytes or a little
+// more, leaves a socket room, and none in a browser's profile there.
+function midTemp(t) {
+  const base = path.resolve(os.tmpdir());
+  const tmp = fs.mkdtempSync(path.join(base, "t".repeat(Math.max(1, 33 - Buffer.byteLength(base)))));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  return !roomIn(tmp) || roomIn(profileIn(tmp)) ? null : tmp;
+}
+
+// Chrome makes each piece of memory it shares as a hidden file in its temp
+// folder, .com.google.Chrome. and six characters, and takes the name away a
+// moment later: one killed in that moment leaves the file. Up to 0.2.2 a
+// browser whose profile's path left its lock's socket no room, and the run's
+// temp folder did, was told that one, where nothing looks for such a file. Here
+// a stand-in for the browser makes one and ends.
+test("a browser on Linux is never told the run's temp folder, so a hidden file it leaves in its own goes with its profile", { skip: (process.platform !== "linux" && "the browser is told its temp folder on Linux only") || noTemp, timeout: 60_000 }, async (t) => {
+  const tmp = midTemp(t);
+  if (!tmp) return t.skip(`no temp folder below ${os.tmpdir()} has room for a socket and none in a profile`);
+  const root = tempDir();
+  const log = path.join(root, "temp-folder.txt");
+  const fake = path.join(root, "browser");
+  fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s' "$TMPDIR" > ${sh(log)}\n: > "$TMPDIR/.com.google.Chrome.Ab12Cd"\nexit 1\n`, { mode: 0o755 });
+  const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+  Object.assign(process.env, { CHROME_PATH: fake, TMPDIR: tmp });
+  try {
+    await assert.rejects(launch(), { message: "browser did not start. Try again, or point CHROME_PATH at another browser." });
+    assert.deepEqual(fs.readdirSync(tmp), []);
+    assert.equal(fs.readFileSync(log, "utf8"), ".");
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The browser itself there: while it runs, its profile is all there is of it
+// in the temp folder, its lock's folder too.
+test("while a browser runs on Linux the temp folder holds its profile alone, and nothing once it is closed or killed", { skip: noBrowser || (process.platform !== "linux" && "the browser is told its temp folder on Linux only"), timeout: 120_000 }, async (t) => {
+  const tmp = midTemp(t);
+  if (!tmp) return t.skip(`no temp folder below ${os.tmpdir()} has room for a socket and none in a profile`);
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  try {
+    for (const end of [(chrome) => chrome.close(), () => removeProfiles(killBrowsers())]) {
+      const chrome = await launch();
+      const names = fs.readdirSync(tmp);
+      await end(chrome);
+      assert.deepEqual(names, [path.basename(chrome.profile)]);
+      assert.deepEqual(fs.readdirSync(tmp), []);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
   }
 });
 
@@ -7005,12 +7066,12 @@ test("from a public site the browser opens no other port than 80 and 443 away fr
 
 // An http address given on another port than 80 and 443 is opened at https
 // on that host and port too, the same program: the browser goes there itself
-// for a host that asks for https, as every .dev name does, and a server can
-// redirect there on its own port. The run stopped on it as on another
+// for a host that asks for https, as every .dev name does in the ten weeks
+// after it was built, and a server can redirect there on its own port. The run stopped on it as on another
 // scheme. A move from https down to http on such a port is still refused.
 // The test's server answers both on one port, and its certificate, made
 // here, is taken by a browser told to take any.
-test("an http address given on another port is taken at https on that host and port, where the browser or the site's server sends it, and https is not taken down to http there", { skip: noBrowser || noOpenssl, timeout: 120_000 }, () => withNames({ "myapp.dev": "93.184.215.14", "public.example": "93.184.215.14" }, async () => {
+test("an http address given on another port is taken at https on that host and port, where the browser or the site's server sends it, and https is not taken down to http there", { skip: noBrowser || noOpenssl, timeout: 120_000 }, (t) => withNames({ "myapp.dev": "93.184.215.14", "public.example": "93.184.215.14" }, async () => {
   setTimeLimit(180_000);
   const root = tempDir();
   const key = path.join(root, "key.pem");
@@ -7045,6 +7106,10 @@ test("an http address given on another port is taken at https on that host and p
   await new Promise((resolve) => both.listen(0, "127.0.0.1", resolve));
   const port = both.address().port;
   const stand = reachAt({ "93.184.215.14": "127.0.0.1" });
+  // Chrome goes by the list of the names that are https alone it was built
+  // with for ten weeks. An older one opens the page over http, and nothing of
+  // the kit is there to test. GitHub's is never that old.
+  let pastItsList = false;
   let chrome = null;
   try {
     chrome = await launch({ args: ["--ignore-certificate-errors"] });
@@ -7058,7 +7123,8 @@ test("an http address given on another port is taken at https on that host and p
       const tab = await openTab(chrome, DEVICES.desktop);
       try {
         const nav = await navigate(tab, opened);
-        assert.deepEqual([nav.status, nav.url], [200, landed], opened);
+        if (!process.env.CI && opened.startsWith("http://myapp.dev:") && nav.url === opened) pastItsList = true;
+        else assert.deepEqual([nav.status, nav.url], [200, landed], opened);
       } finally {
         await closeTab(chrome, tab);
       }
@@ -7070,8 +7136,9 @@ test("an http address given on another port is taken at https on that host and p
     } finally {
       await closeTab(chrome, tab);
     }
-    assert.ok(seen.includes(`https myapp.dev:${port}/`) && seen.includes(`https public.example:${port}/`), seen.join("\n"));
+    assert.ok((pastItsList || seen.includes(`https myapp.dev:${port}/`)) && seen.includes(`https public.example:${port}/`), seen.join("\n"));
     assert.ok(!seen.includes(`http public.example:${port}/`), seen.join("\n"));
+    if (pastItsList) t.skip("this browser was built more than ten weeks ago and no longer goes by its list of the names that are https alone; the site's own redirect to https was checked");
   } finally {
     if (chrome) await chrome.close();
     stand.restore();

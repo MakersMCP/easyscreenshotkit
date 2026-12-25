@@ -17,6 +17,7 @@ const zlib = require("zlib");
 const { guardFor, getChecked, hostOf, hostFits, sharedAddresses, unescaped, noEnd, shownAddress } = require("./address");
 const { TURN, pacer, timeLeft } = require("./time");
 const { UNSEEN } = require("./unseen");
+const { line, withUserOf } = require("./signed");
 
 const fold = (text) =>
   String(text || "")
@@ -384,12 +385,15 @@ function otherLanguage(info, url, lang, { sites = [], homeIn = false, homeLang =
 }
 
 // The home page for an address: the site's root, or its language root
-// (/tr/) when the address is under one.
+// (/tr/) when the address is under one. With the user name and the password
+// the address has, as the home page is opened first: without them a site
+// behind a password answered a run of more than one page, and every tour,
+// with its password page alone.
 function homeOf(raw) {
   const url = new URL(raw);
   const locale = localeOf(url.pathname);
   const first = url.pathname.split("/").filter(Boolean)[0];
-  return `${url.origin}/${locale ? `${first}/` : ""}`;
+  return withUserOf(new URL(`${url.origin}/${locale ? `${first}/` : ""}`), url.href).href;
 }
 
 // One key per page: the site, the path without a trailing slash, no query or
@@ -482,9 +486,12 @@ const MARKS = /^[\u061c\u200e\u200f]$/;
 // character that would act on the terminal it is printed on (%1B, %0A) or
 // that shows nothing (%E2%80%8B, %F3%A0%81%81), a variation selector after
 // a character it is not made for among them (see UNSEEN in unseen.js): the
-// address as it is written, never with letters in it that no one sees.
+// address as it is written, never with letters in it that no one sees. A
+// user name and a password in it, or in an address it holds percent coded,
+// go before it is decoded (see signed.js): one with a space in it is found
+// only as it is coded.
 function readable(text) {
-  let out = String(text);
+  let out = line(text);
   try {
     out = decodeURI(out);
   } catch {

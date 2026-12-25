@@ -1169,9 +1169,10 @@ test("the headings, sections, a demo's target, a frame set aside and the boxes h
   await recorder.putBack(setAside);
   assert.deepEqual(checked, [true, true, true, true]);
   for (const was of [["x".repeat(101), "", true], [long, "", false], ["", long, false], ["", "", "yes"], ["", "", true, long], { 0: "", 1: "", 2: true, length: 3 }, null, (tab) => ({ type: "string", value: `${tab.ownKey} elsewhere` })]) assert.deepEqual(await aside(was), []);
-  // A fixed box's loading sign is asked with the check too, and the mark for
-  // elsewhere is no sign.
-  const fixedBox = { strings: ["DIV", "fixed", "block", "auto"], documents: [{ nodes: { nodeName: [0], parentIndex: [-1], backendNodeId: [42] }, layout: { nodeIndex: [0], styles: [[1, 2, 3]], bounds: [[100, 100, 400, 400]] } }] };
+  // A box fixed low on the screen, as a chat window is, is hidden (see
+  // overlaysOf() in clean.js). Its loading sign is asked with the check too,
+  // and the mark for elsewhere is no sign.
+  const fixedBox = { strings: ["DIV", "fixed", "auto", "1", "none"], documents: [{ nodes: { nodeName: [0], parentIndex: [-1], backendNodeId: [42] }, layout: { nodeIndex: [0], styles: [[1, 2, 3, 4, 4]], bounds: [[100, 300, 400, 400]] } }] };
   const signing = async (answer) => {
     const tab = stand({ hidden: 0, signs: 0, bad: [], big: false }, {
       "DOMSnapshot.captureSnapshot": async () => fixedBox,

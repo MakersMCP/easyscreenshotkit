@@ -30,6 +30,7 @@ const { pngSize } = require("./png");
 const { oneLine, linePart, quotedWords, paramsText, shownPath, realOf, TOO_LONG, WHOLE_MOST } = require("./pick");
 const { pageWords } = require("./text");
 const { guardFor, getChecked, hostFits, otherPort, shownAddress, NOT_PUBLIC, NOT_WEB, UNRESOLVED, ADDRESS_SHOWN } = require("./address");
+const { withoutUser, line, told, unsignedError } = require("./signed");
 const version = require("./version");
 
 const MIN_SIDE = 320;
@@ -132,7 +133,7 @@ const numbers = (list) => `${list.length === 1 ? "screenshot" : "screenshots"} $
 // fit its column (see describeCheck()).
 const MANIFEST_WORDS = ADDRESS_SHOWN;
 function cutManifest(text) {
-  const whole = String(text == null ? "" : text);
+  const whole = withoutUser(text);
   const cut = shownAddress(whole);
   return cut.length < whole.length ? `${cut}...` : cut;
 }
@@ -796,7 +797,21 @@ async function unreadAs(err, guard, target) {
 // front, it stopped the check of every manifest file there, one whose
 // screenshots are all files too, as in a container whose seccomp profile
 // refuses a netlink socket, where 0.1.3 checked it.
-async function checkManifest(target, { guard: given = null, timeLimit = 300_000 } = {}) {
+//
+// An address with a user name and a password in it, the one given, one a
+// site gave or one inside another, is read with both and told without them
+// in the report and in an error (see signed.js).
+async function checkManifest(target, options = {}) {
+  try {
+    const report = await readAndCheck(target, options);
+    const lines = (list) => (Array.isArray(list) ? list.map(line) : list);
+    return told({ ...report, problems: lines(report.problems), tips: lines(report.tips), unchecked: lines(report.unchecked) }, target.url || "", report.page, report.manifest);
+  } catch (err) {
+    throw unsignedError(err);
+  }
+}
+
+async function readAndCheck(target, { guard: given = null, timeLimit = 300_000 } = {}) {
   let guard = given || (target.file ? null : await guardFor(target.url || ""));
   const found = await loadManifest(target, guard, timeLimit);
   const json = found.json && typeof found.json === "object" && !Array.isArray(found.json) ? found.json : {};

@@ -72,6 +72,7 @@ const https = require("https");
 const util = require("util");
 const zlib = require("zlib");
 const { TLDS } = require("./tlds");
+const { withoutUser } = require("./signed");
 
 // The most records of one kind the run keeps: the names its lookup keeps
 // the answers of (see addressesOf()), what its proxy did not pass on (see
@@ -100,9 +101,11 @@ const ADDRESS_SHOWN = 200;
 // manifest.json (Chrome 155). A tour's step names a page by the place of
 // such an address read back to its letters (see readable() in pick.js),
 // cut so too: the cut leaves no half of a character past U+FFFF, as an
-// emoji is.
+// emoji is. A user name and a password in it go first (see signed.js): cut
+// ahead of its @, the address would show a part of the two that nothing
+// finds.
 function shownAddress(raw) {
-  const text = String(raw == null ? "" : raw);
+  const text = withoutUser(raw);
   if (text.length <= ADDRESS_SHOWN) return text;
   const code = text.charCodeAt(ADDRESS_SHOWN - 1);
   return ownCopy(text.slice(0, code >= 0xd800 && code <= 0xdbff ? ADDRESS_SHOWN - 1 : ADDRESS_SHOWN));
@@ -1443,7 +1446,7 @@ async function guardFor(start) {
   // and port given, which the run opens on any port, and https on the host
   // and port of an http address given, the same program: the browser goes
   // there itself for a host that asks for https, as every .dev and .app
-  // name does (HSTS), and a server can redirect there on its own port, so
+  // name does (HSTS) in the ten weeks after it was built, and a server can redirect there on its own port, so
   // http://myapp.dev:8080/ stopped the run on the address the browser
   // itself opened for it. A move from https down to http on that port is
   // not the address given. From an http address given on port 80, https on

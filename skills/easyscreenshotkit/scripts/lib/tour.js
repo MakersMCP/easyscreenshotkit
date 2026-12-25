@@ -19,6 +19,7 @@ const { TOP_COVER } = require("./record");
 const { pageWords } = require("./text");
 const { timeLeft } = require("./time");
 const { NOT_WEB, hostOf, shownAddress } = require("./address");
+const { saidBy } = require("./signed");
 
 const PROBE = { width: 1600, height: 900, scale: 1, mobile: false, touch: false, agent: "desktop" };
 
@@ -532,7 +533,7 @@ async function* tourSteps(recorder, pages, { reserve = 60_000, left = [], clock 
   for (let i = 0; i < pages.length; i++) {
     yield { action: "wait", seconds: i === 0 ? 1.6 : 1.1 };
     const cover = (await recorder.eval(TOP_COVER)) || 0;
-    let stops = chooseStops(heldTops(await recorder.eval(SECTIONS)), recorder.viewport.height, cover);
+    let stops = chooseStops(saidBy(recorder.tab, heldTops(await recorder.eval(SECTIONS))), recorder.viewport.height, cover);
     // A page with its scrolls, as this one would take with them, or as
     // long as the longest so far.
     const scrolls = stops.length * STOP_SECONDS * 1000 * (recorder.factor || 1);
@@ -576,6 +577,7 @@ async function* tourSteps(recorder, pages, { reserve = 60_000, left = [], clock 
       // from the new video.
       const byWords = link.text ? await recorder.locate({ text: link.text }, { timeout: 0, scroll: false }) : null;
       const words = byWords && byWords.attribute === link.attribute ? link.text : "";
+      const said = saidBy(recorder.tab, link.text);
       // The demo stops a page a click asks for that has given no answer in
       // 15 s (see watchDocs() in record.js), where the tour's check gave the
       // page a minute and had it. A click whose page it stopped so, with no
@@ -588,7 +590,7 @@ async function* tourSteps(recorder, pages, { reserve = 60_000, left = [], clock 
       const asked = Date.now();
       const stopped = recorder.stoppedAt || 0;
       const shown = (recorder.pages || []).length;
-      yield { action: "click", target, label: link.text ? `Click ${quote(link.text)}` : `Open ${where}`, text: words, attribute: link.attribute, expect: next.url };
+      yield { action: "click", target, label: link.text ? `Click ${quote(said)}` : `Open ${where}`, text: words, attribute: link.attribute, expect: next.url };
       const out = [...(recorder.docsOut || new Map()).values()].some((doc) => doc.sentAt >= asked);
       if ((recorder.pages || []).length === shown && ((recorder.stoppedAt || 0) > stopped || out)) yield { action: "visit", url: next.url, label: `Open ${where}` };
     } else yield { action: "visit", url: next.url, label: `Open ${where}` };

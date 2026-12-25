@@ -917,6 +917,10 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
         "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
         "--force-color-profile=srgb",
+        // Letters smoothed in shades of their own color alone: a desktop set
+        // to subpixel smoothing gives them red and blue edges, which would
+        // stand in every picture and demo.
+        "--disable-lcd-text",
         "--use-mock-keychain",
         "--password-store=basic",
         // Chrome 157 turns HTTPS-First on by itself and then refuses a plain
@@ -1729,16 +1733,19 @@ function tempWhole() {
 }
 
 // The temp folder a browser on Linux is handed, where it makes its lock's
-// socket, whose path has room for 107 bytes (see roomIn): its profile where
-// the socket has room there, so that all it leaves there goes with the
-// profile, else the run's temp folder, as a whole path, where it has room
-// there, and else ".", the folder the browser starts in, which is its profile
-// again and leaves room however long the path is (see switchesSaid()). A temp
+// socket, whose path has room for 107 bytes (see roomIn): its profile, so that
+// all it leaves there goes with the profile, by its whole path where the
+// socket has room there, and else as ".", the folder the browser starts in,
+// which leaves room however long the path is (see switchesSaid()). A temp
 // folder of a longer path stopped a run until 0.2.0 but where TMPDIR named it
-// from the folder the run started in, where the browser started too. A temp
-// folder where others may give what is in it another name is none to hand the
-// browser either. own: false for a browser whose lock did not fit after all,
-// which takes ".". null elsewhere, where the system names the folder.
+// from the folder the run started in, where the browser started too. It is
+// never the run's temp folder, as it was up to 0.2.2 where the socket had room
+// there and none in the profile: Chrome makes each piece of memory it shares
+// as a hidden file in its temp folder (.com.google.Chrome. and six
+// characters) and takes the name away a moment later, so one killed in that
+// moment left the file where nothing of the run's looks for it. own: false for
+// a browser whose lock did not fit after all, which takes ".". null elsewhere,
+// where the system names the folder.
 //
 // The browser makes the folder of that socket with mode 0700, looks at the
 // mode it has, and ends where it is another, as on a disk that gives every
@@ -1753,10 +1760,7 @@ function tempFor(profile, own) {
     const aside = tempAside();
     if (aside) return { temp: aside, aside };
   }
-  if (!own) return { temp: ".", aside: "" };
-  if (roomIn(profile)) return { temp: profile, aside: "" };
-  const temp = path.resolve(os.tmpdir());
-  return { temp: roomIn(temp) && !othersRename(temp) ? temp : ".", aside: "" };
+  return { temp: own && roomIn(profile) ? profile : ".", aside: "" };
 }
 
 // Whether the disk kept the mode of a folder made for this user alone.
@@ -2089,7 +2093,8 @@ const HOLD_MOVES = `(() => {
     const to = String(event.destination.url);
     if (!event.cancelable || !schemed.test(to) || own.test(to)) return;
     event.preventDefault();
-    const url = to.slice(0, 300);
+    // Without a user name and a password, before the cut (see signed.js).
+    const url = to.replace(/^([a-z][a-z0-9+.-]*:\\/\\/)[^\\/?#]*@/i, "$1").slice(0, 300);
     if (held.urls.includes(url)) return;
     if (held.urls.length < ${HELD_MOST}) held.urls.push(url);
     else held.over = true;
@@ -2477,6 +2482,10 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     cdp = chrome.browser.session(sessionId);
     cdp.targetId = targetId;
     cdp.own = own;
+    // The addresses the run was given and the one the page landed on, whose
+    // user names and passwords what the page says is told without (see
+    // signed.js saidBy()).
+    cdp.given = chrome.given || [];
     cdp.guard = own ? null : chrome.guard || null;
     if (crashes.has(targetId)) crashed({ targetId });
     const tab = cdp;
@@ -2493,7 +2502,9 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     cdp.inputs = new Set();
     cdp.captures = new Set();
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      if (frame && !frame.parentId) for (const moved of [...cdp.inputs, ...cdp.captures]) moved();
+      if (!frame || frame.parentId) return;
+      cdp.landed = String(frame.url || "");
+      for (const moved of [...cdp.inputs, ...cdp.captures]) moved();
     });
     // A tab whose page crashed, as one killed for its memory does, answers
     // nothing more while the browser goes on: its calls fail at once, with

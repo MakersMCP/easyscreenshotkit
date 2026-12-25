@@ -39,6 +39,7 @@ const programs = require("./programs");
 // A value a refusal of its form names, cut after 100 characters, as each
 // refusal of an option's value cuts it (lib/params.js cut()).
 const { cut: cutText } = require("./params");
+const { withoutUser, line, unsigned, told, saidBy, unsignedError } = require("./signed");
 const version = require("./version");
 
 // The devices a size names. Desktop at 1600x900 shows a site's full menu
@@ -136,9 +137,9 @@ function parseAddress(raw) {
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
   } catch {
-    throw new Error(`Not a web address: ${cutText(text)}`);
+    throw new Error(`Not a web address: ${cutText(unsigned(text))}`);
   }
-  if (!/^https?:$/.test(url.protocol) || !url.hostname) throw new Error(`Not a web address: ${cutText(text)}`);
+  if (!/^https?:$/.test(url.protocol) || !url.hostname) throw new Error(`Not a web address: ${cutText(unsigned(text))}`);
   return url;
 }
 
@@ -320,7 +321,9 @@ const slugWords = (text) =>
 // name does not keep adds view and six hex digits of its own, alone
 // (#/растения, #/植物) or after the words it does keep (#/plant/Фикус), so
 // it is told from its page and from the app's other views.
-function slugOf(url, home) {
+function slugOf(raw, home) {
+  // A path can hold another address, with a user name and a password in it.
+  const url = line(raw);
   let slug = "home";
   if (pageKey(url) !== pageKey(home)) {
     const parts = new URL(url).pathname.split("/").filter(Boolean);
@@ -375,7 +378,7 @@ function identity(asked, landed, canonical = "") {
 function pagesAsked(extra, asked, home) {
   return extra.map((raw) => {
     const url = onHomeHost(pageUrl(raw, String(raw).trim().startsWith("#") ? asked : home), new URL(home));
-    if (!url || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${cutText(raw)} is not a page of ${codeSpan(cutText(siteOf(home)))}`);
+    if (!url || siteOf(url.href) !== siteOf(home)) throw new Error(`--page ${cutText(withoutUser(raw))} is not a page of ${codeSpan(cutText(siteOf(home)))}`);
     return url.href;
   });
 }
@@ -622,7 +625,9 @@ function heldInfo(value) {
 
 async function readInfo(cdp) {
   const { result } = await evaluateOwn(cdp, { expression: READ_INFO, returnByValue: true }, 10_000, READ_INFO_MOST).catch(() => ({ result: {} }));
-  const info = heldInfo(result && result.value);
+  const read = heldInfo(result && result.value);
+  const { title, description, siteName, ogTitle, appName, heading, viewHeading } = read;
+  const info = { ...read, ...saidBy(cdp, { title, description, siteName, ogTitle, appName, heading, viewHeading }) };
   const challenge =
     (CHALLENGE_TITLE.test(info.title) && (info.height < 1500 || info.links < 15)) || (CHALLENGE_SRC.test(info.scripts) && info.height < 1200 && info.links < 10);
   return { ...info, challenge, textHash: info.text ? crypto.createHash("sha1").update(info.text).digest("hex") : "" };
@@ -692,7 +697,10 @@ function heldLinks(value) {
 
 async function readLinks(cdp) {
   const { result } = await evaluateOwn(cdp, { expression: READ_LINKS, returnByValue: true }, 15_000, READ_LINKS_MOST).catch(() => ({ result: {} }));
-  return heldLinks(result && result.value);
+  // Their words alone: their addresses are the ones the run opens.
+  const links = heldLinks(result && result.value);
+  const words = saidBy(cdp, links.map((link) => link.text));
+  return links.map((link, i) => ({ ...link, text: words[i] }));
 }
 
 // The headings on the first screen, with their boxes in the image's own
@@ -781,11 +789,11 @@ function heldSections(value) {
 }
 
 async function readHeadings(cdp, scale) {
-  return heldHeadings(await evaluate(cdp, `${READ_HEADINGS}(${scale})`, []));
+  return saidBy(cdp, heldHeadings(await evaluate(cdp, `${READ_HEADINGS}(${scale})`, [])));
 }
 
 async function readSections(cdp, scale, height) {
-  return heldSections(await evaluate(cdp, `${READ_SECTIONS}(${scale}, ${height})`, []));
+  return saidBy(cdp, heldSections(await evaluate(cdp, `${READ_SECTIONS}(${scale}, ${height})`, [])));
 }
 
 // Why a page found by easyscreenshotkit is not kept, or "". What the address
@@ -1613,7 +1621,7 @@ function saveShots(page, result, theme, run, written) {
     // characters of hidden words reached each picture raw.
     const png = tagPng(shot.png, {
       Title: shown(page.title || ""),
-      Source: result.nav.url,
+      Source: withoutUser(result.nav.url),
       "Creation Time": new Date().toISOString(),
       Software: `easyscreenshotkit ${version}`,
     });
@@ -1645,7 +1653,7 @@ function savePwa(kept, run) {
   if (!plan.files.length) return out;
   for (const file of plan.files) {
     const page = kept.find((other) => other.n === file.page);
-    const png = tagPng(file.png, { Title: shown(page.title || ""), Source: page.url, "Creation Time": new Date().toISOString(), Software: `easyscreenshotkit ${version}` });
+    const png = tagPng(file.png, { Title: shown(page.title || ""), Source: withoutUser(page.url), "Creation Time": new Date().toISOString(), Software: `easyscreenshotkit ${version}` });
     run.write(path.join(PWA_DIR, "screenshots", file.name), png);
     out.screenshots.push({ file: `${PWA_DIR}/screenshots/${file.name}`, page: file.page, ...file.entry });
   }
@@ -1834,7 +1842,19 @@ const TAB_CRASHED = "The browser's tab crashed in the middle of the run, so no s
 // busy for the rest of the run.
 const PAGE_SILENT_RUN = "The page the run started at did not answer (its own script may keep it busy), so no screenshots were saved.";
 
+// Takes the screenshots of a site. An address with a user name and a password
+// in it is read with both and told without them in every line, every error
+// and every file (see signed.js).
 async function takeShots(rawUrl, options = {}) {
+  const { log } = options;
+  try {
+    return await takeSite(rawUrl, { ...options, ...(log ? { log: (said) => log(line(said)) } : {}) });
+  } catch (err) {
+    throw unsignedError(err);
+  }
+}
+
+async function takeSite(rawUrl, options) {
   const {
     dir,
     pages: wanted = 5,
@@ -1926,6 +1946,7 @@ async function takeShots(rawUrl, options = {}) {
     if (guard.unresolved) throw unresolvedError(asked, guard);
     if (guard.refused) throw refusedError(asked, guard);
     chrome = await launch({ guard });
+    chrome.given = [asked, ...asks];
     const [first] = groups;
     const firstTheme = themes[0];
     // The #route views whose other windows are still to be taken.
@@ -2409,7 +2430,14 @@ async function takeShots(rawUrl, options = {}) {
     for (const selector of ctx.unread) notes.push(unreadNote(selector));
     if (themes.includes("dark")) notes.push("Dark captures use the page's own dark theme, through prefers-color-scheme. A site without one looks the same in both.");
     if (pwa) pwaSaved = savePwa(kept, run);
-    manifest = {
+    // The addresses whose user names and passwords no file tells: the ones
+    // given and the ones they led to. The kit's own words, as a note, a
+    // reason or why a page was taken, are told with no such part of any
+    // address.
+    const signed = [asked, ...asks, ...kept.map((page) => page.url)];
+    const reasons = (list) => list.map((one) => ({ ...one, ...(one.why ? { why: line(one.why) } : {}), ...(one.reason ? { reason: line(one.reason) } : {}) }));
+    const tell = (value) => told(value, ...signed);
+    manifest = tell({
       version: 1,
       tool: `easyscreenshotkit ${version}`,
       url: asked,
@@ -2423,21 +2451,21 @@ async function takeShots(rawUrl, options = {}) {
         slug: page.slug,
         url: page.url,
         kind: page.kind,
-        why: page.why,
+        why: line(page.why),
         title: page.title,
         heading: page.heading,
         description: page.description,
         lang: page.lang,
         hidden: page.hidden,
-        notes: page.notes,
+        notes: page.notes.map(line),
         shots: page.shots,
       })),
       sheet: null,
       pwa: pwaSaved,
-      candidates: leftover,
-      skipped: left.skipped,
-      notes,
-    };
+      candidates: reasons(leftover),
+      skipped: reasons(left.skipped),
+      notes: notes.map(line),
+    });
     // The site's own manifest is read while the sheet is drawn: no browser
     // needed.
     const siteCheck = pwaSaved ? checkSite(siteManifest, kept[0].url, pwaSaved.screenshots.length, chrome.guard) : null;
@@ -2452,11 +2480,11 @@ async function takeShots(rawUrl, options = {}) {
     } catch (err) {
       alive();
       if (err.saveFailed) throw err;
-      notes.push(`sheet.png could not be drawn: ${err.reason || run.told(err).message.replace(/\.$/, "")}.`);
+      manifest.notes.push(line(`sheet.png could not be drawn: ${err.reason || run.told(err).message.replace(/\.$/, "")}.`));
     }
     await chrome.close();
     chrome = null;
-    if (siteCheck) Object.assign(manifest.pwa, await siteCheck);
+    if (siteCheck) Object.assign(manifest.pwa, tell(await siteCheck));
     run.write("manifest.json", jsonText(manifest, 2) + "\n");
     writeMarkdown(manifest, run, { clean: tidy, hide });
     // A run ends well only with whole files: each picture is read back

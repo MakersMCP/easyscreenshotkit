@@ -40,11 +40,41 @@ function scrollTo(cdp, top) {
   return evaluateOwn(cdp, { expression: `window.scrollTo({ top: ${Math.round(top)}, left: 0, behavior: "instant" })` }).catch(() => {});
 }
 
+// Back to the top in one turn of the wheel, from the left edge, as nothing
+// opens under the pointer there, and, where the page is not there then, from
+// its middle: an app's list at the left edge has a scroller of its own, which
+// takes the turn. A page neither brings there is sent there by a script.
+async function toTop(cdp, { width, height, viewportHeight }) {
+  for (const x of [8, Math.floor(width / 2)]) {
+    await wheel(cdp, x, Math.floor(viewportHeight / 2), -(height + viewportHeight));
+    if (await comesToTop(cdp)) return;
+  }
+  await scrollTo(cdp, 0);
+  await comesToTop(cdp);
+}
+
+// Whether the page comes to its top, by itself or by the wheel's last turn:
+// one that snaps or eases its scrolling is on its way for some time, and one
+// sent to its top meanwhile went on from where it was, and was taken there.
+// Asked until it stands still, TOP_WAIT_MS at most.
+const TOP_WAIT_MS = 5_000;
+async function comesToTop(cdp) {
+  await sleep(600);
+  let last = Infinity;
+  for (const end = Date.now() + TOP_WAIT_MS; ; ) {
+    const { scrollY } = await metrics(cdp);
+    if (scrollY <= 0) return true;
+    if (scrollY === last || Date.now() >= end) return false;
+    last = scrollY;
+    await sleep(250);
+  }
+}
+
 // Wheel down a screen at a time until the bottom, re-reading the height so
 // lazily loaded content extends the walk. If the page does not move (the
 // pointer sits on an inner scroller), retry once from the left edge. A walk
 // for a capture that keeps only the page's top goes no further than that.
-// Then back to the top in one turn of the wheel. The walk only has to bring
+// Then back to the top (see toTop()). The walk only has to bring
 // lazy parts in and let boxes that come up on scrolling come up: a whole
 // page is taken screen by screen afterwards, and each screen waits for its
 // own pictures.
@@ -68,10 +98,7 @@ async function walk(cdp, until = Infinity) {
     }
   }
   await sleep(800);
-  await wheel(cdp, 8, midY, -(m.height + m.viewportHeight));
-  await sleep(600);
-  // A page that snaps or eases its scrolling may not be at the very top yet.
-  await scrollTo(cdp, 0);
+  await toTop(cdp, m);
 }
 
 // The most of a snapshot of the page's document (DOMSnapshot) that is read:

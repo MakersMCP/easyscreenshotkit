@@ -12,6 +12,7 @@
 const fs = require("fs");
 const path = require("path");
 const { cut, cutJson } = require("./params");
+const { unsigned, unsignedIn } = require("./signed");
 const { hideRefusal } = require("./steps");
 const { normalizeUrl, parseSizes, pagesAsked, folderFor, PICTURE_NAME_MOST } = require("./shots");
 const { homeOf, WHOLE_MOST, ADDRESS } = require("./pick");
@@ -98,7 +99,7 @@ function readArgv(argv) {
       if (REPEATS.has(key)) r.raw.set(key, [...(r.raw.get(key) || []), value]);
       else r.raw.set(key, value);
       r.given.push(name);
-    } else if (arg.startsWith("-")) throw new Error(`Unknown option: ${cut(arg)}`);
+    } else if (arg.startsWith("-")) throw new Error(`Unknown option: ${cut(unsignedIn(arg))}`);
     else r.inputs.push(arg);
   }
   return r;
@@ -110,7 +111,7 @@ const MEMBERS = new Map([["command", "command"], ["url", "url"], ...VALUED_NAMES
 
 // A value of the parameters as a message shows it: as JSON writes it, a
 // number as JavaScript writes it, cut.
-const shown = (value) => (typeof value === "number" ? cut(String(value), 60) : cutJson(value, 60));
+const shown = (value) => (typeof value === "number" ? cut(String(value), 60) : cut(unsignedIn(cutJson(value, 400)), 60));
 
 const texts = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 
@@ -119,7 +120,7 @@ function readObject(object) {
   for (const [name, value] of Object.entries(object)) {
     if (name === "help" || name === "version") throw new Error(`--${name} is not an option of the parameters; see easyscreenshotkit --${name}`);
     const kind = MEMBERS.get(name);
-    if (!kind) throw new Error(/^-/.test(name) ? `Unknown option: ${cut(name)}; the parameters name each option by its flag without the two dashes` : `Unknown option: --${cut(name)}`);
+    if (!kind) throw new Error(/^-/.test(name) ? `Unknown option: ${cut(unsignedIn(name))}; the parameters name each option by its flag without the two dashes` : `Unknown option: --${cut(unsignedIn(name))}`);
     const label = kind === "command" || kind === "url" ? name : `--${name}`;
     // A NUL ends a name for the system and is in no address or value.
     const strings = typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
@@ -465,15 +466,15 @@ function build(r) {
   const rest = r.inputs;
 
   // Bounded first, before any other check reads a value.
-  for (const input of rest) if (bytes(input) > ADDRESS_MOST) throw new Error(`The address given is ${bytes(input)} bytes, longer than the ${ADDRESS_MOST} easyscreenshotkit reads: ${cut(input)}`);
-  if (raw["pwa-check"] !== undefined && bytes(raw["pwa-check"]) > ADDRESS_MOST) throw new Error(`--pwa-check takes a manifest's file or address, and was given ${bytes(raw["pwa-check"])} bytes, longer than the ${ADDRESS_MOST} easyscreenshotkit reads: ${cut(raw["pwa-check"])}`);
+  for (const input of rest) if (bytes(input) > ADDRESS_MOST) throw new Error(`The address given is ${bytes(input)} bytes, longer than the ${ADDRESS_MOST} easyscreenshotkit reads: ${cut(unsigned(input))}`);
+  if (raw["pwa-check"] !== undefined && bytes(raw["pwa-check"]) > ADDRESS_MOST) throw new Error(`--pwa-check takes a manifest's file or address, and was given ${bytes(raw["pwa-check"])} bytes, longer than the ${ADDRESS_MOST} easyscreenshotkit reads: ${cut(unsigned(raw["pwa-check"]))}`);
   for (const [key, what] of [["out", "a folder's path"], ["steps", "a file's path"], ["background", "a colour, two colours for a gradient, or a picture file"]]) {
     if (raw[key] !== undefined && bytes(raw[key]) > PATH_MOST) throw new Error(`--${key} takes ${what}, and was given ${bytes(raw[key])} bytes, longer than any path: ${cut(raw[key])}`);
   }
   for (const [key, most, what] of [["page", ADDRESS_MOST, "a page's path or address"], ["hide", SELECTOR_MOST, "a CSS selector"]]) {
     const items = raw[key] || [];
     if (items.length > ITEMS_MOST) throw new Error(`--${key} is given ${items.length} times, more than the ${ITEMS_MOST} a run takes`);
-    for (const item of items) if (bytes(item) > most) throw new Error(`--${key} takes ${what}, and was given ${bytes(item)} bytes, longer than the ${most} easyscreenshotkit reads: ${cut(item)}`);
+    for (const item of items) if (bytes(item) > most) throw new Error(`--${key} takes ${what}, and was given ${bytes(item)} bytes, longer than the ${most} easyscreenshotkit reads: ${cut(key === "page" ? unsigned(item) : unsignedIn(item))}`);
   }
   if (raw.sizes !== undefined) {
     const n = Array.isArray(raw.sizes) ? listBytes(raw.sizes, SIZES_MOST) : bytes(raw.sizes);
@@ -543,7 +544,7 @@ function build(r) {
   const [least, longest] = demo ? [60, 1800] : [30, 900];
   if (!(options.timeout >= least && options.timeout <= longest)) throw new Error(`--timeout takes ${least} to ${longest} seconds`);
   if (demo ? !["light", "dark"].includes(options.theme) : !["light", "dark", "both"].includes(options.theme)) throw new Error(demo ? "--theme takes light or dark" : "--theme takes light, dark or both");
-  if (options.lang && (options.lang.length > LANG_MOST || !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(options.lang))) throw new Error(`--lang takes a language code such as tr or pt-BR, not ${cut(options.lang)}`);
+  if (options.lang && (options.lang.length > LANG_MOST || !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(options.lang))) throw new Error(`--lang takes a language code such as tr or pt-BR, not ${cut(unsignedIn(options.lang))}`);
   if (check) {
     if (rest.length || options.pwa) throw new Error(`--pwa-check takes the manifest, or the site's address, as its value and runs on its own, for example: ${exampleOf(r, "check")}`);
     // The check saves nothing and opens no browser: in 0.1.5 it left any
