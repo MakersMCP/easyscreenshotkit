@@ -10,6 +10,8 @@ const { openTab, closeTab, navigate } = require("./chrome");
 const { metrics, capture, resetPictureWait } = require("./page");
 const { pngSize } = require("./png");
 const { pathOf } = require("./pick");
+const { hostShown } = require("./readurl");
+const { monoFor, standFor } = require("./stand");
 
 // A short window, so the page's height is the sheet's own.
 const SHEET = { width: 1600, height: 300, scale: 1, mobile: false, touch: false, agent: "desktop" };
@@ -29,7 +31,9 @@ function picksFor(page) {
 
 function sheetHtml(manifest, dir) {
   const src = (file) => pathToFileURL(path.resolve(dir, file)).href;
-  const host = new URL(manifest.url).hostname.replace(/^www\./, "");
+  const host = hostShown(new URL(manifest.url).hostname.replace(/^www\./, ""));
+  const name = manifest.site || host;
+  const paths = manifest.pages.map((page) => pathOf(page.url)).join(" ");
   const cards = manifest.pages
     .map((page) => {
       const picks = picksFor(page);
@@ -40,7 +44,7 @@ function sheetHtml(manifest, dir) {
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"><style>
   *{box-sizing:border-box;margin:0}
-  html,body{width:${SHEET.width}px;background:#f4f3ef;color:#111;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  html,body{width:${SHEET.width}px;background:#f4f3ef;color:#111;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,${standFor(`${name} ${host}`, manifest.lang)}}
   main{padding:48px 56px 40px}
   header{display:flex;align-items:baseline;gap:18px;margin-bottom:32px}
   h1{font-size:44px;line-height:1;letter-spacing:-0.02em;font-weight:700}
@@ -53,10 +57,10 @@ function sheetHtml(manifest, dir) {
   .shots img.tall{height:100%;flex:none}
   figcaption{font-size:20px;display:flex;gap:10px;align-items:baseline;min-width:0;white-space:nowrap}
   figcaption i{font-style:normal;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
-  figcaption span{color:#8a8984;font:16px ui-monospace,SFMono-Regular,Menlo,monospace;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  figcaption span{color:#8a8984;font:16px ui-monospace,SFMono-Regular,Menlo,${monoFor(paths, manifest.lang)};flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
   footer{margin-top:36px;font:500 18px ui-monospace,SFMono-Regular,Menlo,monospace;color:#6b6a66}
   </style></head><body><main>
-  <header><h1>${escape(manifest.site || host)}</h1><span>${escape(host)}</span></header>
+  <header><h1>${escape(name)}</h1><span>${escape(host)}</span></header>
   <div class="grid">${cards}</div>
   <footer>github.com/MakersMCP/easyscreenshotkit</footer>
   </main></body></html>`;

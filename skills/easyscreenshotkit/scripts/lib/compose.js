@@ -17,6 +17,8 @@ const { planCamera, cameraAt, cursorAt, ringsAt, keyAt, ease, clamp } = require(
 const { toRgb } = require("./png");
 const { routeOf, readable, TOO_LONG, ADDRESS } = require("./pick");
 const { cut: cutText } = require("./params");
+const { hostShown } = require("./readurl");
+const { standFor } = require("./stand");
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -284,9 +286,14 @@ async function lightnessOf(tab, viewport) {
 
 const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-// The page every frame is drawn in. draw(state) puts everything in place and
-// resolves once the pictures are decoded; the frame is then captured.
-function composeHtml(layout, look, viewport) {
+// The page every frame of the take is drawn in. draw(state) puts everything in
+// place and resolves once the pictures are decoded; the frame is then captured.
+// The fonts of the address and of the key caption are chosen once, for the words
+// of the whole take.
+function composeHtml(layout, look, take) {
+  const { viewport } = take;
+  const addresses = standFor(take.urls.map(({ url }) => addressOf(url)).join(" "));
+  const keys = standFor(take.keys.map(({ label }) => label).join(" "));
   const { content } = layout;
   const win = layout.frame ? layout.window : content;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -296,13 +303,13 @@ html,body{width:${WIDTH}px;height:${HEIGHT}px;overflow:hidden;background:${look.
 #bar{position:absolute;left:0;top:0;right:0;height:${BAR}px;background:${look.bar};border-bottom:1px solid ${look.line}}
 #dots{position:absolute;left:18px;top:16px;display:flex;gap:8px}
 #dots i{width:12px;height:12px;border-radius:50%;display:block}
-#url{position:absolute;left:50%;top:8px;transform:translateX(-50%);height:28px;min-width:440px;max-width:900px;padding:0 18px;border-radius:8px;background:${look.pill};border:1px solid ${look.pillLine};display:flex;align-items:center;justify-content:center;gap:7px;font:500 14.5px/26px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:${look.text};white-space:nowrap}
+#url{position:absolute;left:50%;top:8px;transform:translateX(-50%);height:28px;min-width:440px;max-width:900px;padding:0 18px;border-radius:8px;background:${look.pill};border:1px solid ${look.pillLine};display:flex;align-items:center;justify-content:center;gap:7px;font:500 14.5px/26px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,${addresses};color:${look.text};white-space:nowrap}
 #url span{overflow:hidden;text-overflow:ellipsis;line-height:26px}
 #view{position:absolute;left:0;top:${layout.frame ? BAR : 0}px;width:${content.width}px;height:${content.height}px;overflow:hidden;background:#fff}
 #view img{position:absolute;left:0;top:0;width:${viewport.width}px;height:${viewport.height}px;transform-origin:0 0}
 #cursor{position:absolute;left:0;top:0;width:32px;height:32px;transform-origin:0 0;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
 .ring{position:absolute;border-radius:50%;border:3px solid rgba(255,255,255,.96);box-shadow:0 0 0 1.5px rgba(0,0,0,.2),inset 0 0 0 1.5px rgba(0,0,0,.14)}
-#key{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);padding:14px 24px;border-radius:14px;background:rgba(22,22,26,.84);color:#fff;font:600 30px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;letter-spacing:.03em;white-space:nowrap;box-shadow:0 12px 32px rgba(0,0,0,.3);opacity:0}
+#key{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);padding:14px 24px;border-radius:14px;background:rgba(22,22,26,.84);color:#fff;font:600 30px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,${keys};letter-spacing:.03em;white-space:nowrap;box-shadow:0 12px 32px rgba(0,0,0,.3);opacity:0}
 </style></head><body><div id="win">
 ${layout.frame ? `<div id="bar"><div id="dots"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div><div id="url"><svg id="lock" width="12" height="14" viewBox="0 0 12 14"><path d="M3 6V4.2a3 3 0 0 1 6 0V6" fill="none" stroke="${look.text}" stroke-width="1.6"/><rect x="1" y="6" width="10" height="7.5" rx="2" fill="${look.text}"/></svg><span id="addr"></span></div></div>` : ""}
 <div id="view"><img id="prev"><img id="cur"><div id="rings"></div>
@@ -355,7 +362,7 @@ window.ready = true;
 function addressOf(url) {
   try {
     const u = new URL(url);
-    const host = u.host.replace(/^www\./, "");
+    const host = hostShown(u.host.replace(/^www\./, ""));
     const route = routeOf(url);
     if (route) return readable(`${host}${u.pathname}${route}`);
     return readable(`${host}${u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "")}`);
@@ -458,7 +465,7 @@ async function renderVideo(chrome, take, { layout, look, background = "", zoom, 
   }
   log(`Drawing ${total} frames (${jobs.length} different)`);
   const page = path.join(dir, "compose.html");
-  fs.writeFileSync(page, composeHtml(layout, look, take.viewport));
+  fs.writeFileSync(page, composeHtml(layout, look, take));
   const n = count || clamp(Math.floor(os.cpus().length / 3), 2, 4);
   const opened = [];
   const results = jobs.map(() => {
@@ -531,7 +538,7 @@ async function drawFrame(tab, state, format) {
 async function renderStill(chrome, take, { layout, look, background = "", zoom, dir, t }) {
   const regions = planCamera(take, { zoom });
   const page = path.join(dir, "compose.html");
-  if (!fs.existsSync(page)) fs.writeFileSync(page, composeHtml(layout, look, take.viewport));
+  if (!fs.existsSync(page)) fs.writeFileSync(page, composeHtml(layout, look, take));
   const tab = await openTab(chrome, { width: WIDTH, height: HEIGHT, scale: 1, mobile: false, touch: false, agent: "desktop" }, { own: true });
   try {
     samePicture(background);

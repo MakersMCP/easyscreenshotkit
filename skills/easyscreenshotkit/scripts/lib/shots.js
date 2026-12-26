@@ -41,6 +41,7 @@ const programs = require("./programs");
 const { cut: cutText } = require("./params");
 const { withoutUser, line, unsigned, mistyped, told, runWith } = require("./signed");
 const { saidBy, readAsPath, asNamed } = require("./signedin");
+const { hostShown } = require("./readurl");
 const version = require("./version");
 
 // The devices a size names. Desktop at 1600x900 shows a site's full menu
@@ -456,7 +457,7 @@ function siteName(info, url) {
   // 127.0.0.1 is not named 127.
   const { hostname, host } = new URL(url);
   if (/^\d+(\.\d+){3}$/.test(hostname) || hostname.startsWith("[")) return host;
-  const label = hostname.replace(/^www\./, "").split(".")[0];
+  const label = hostShown(hostname.replace(/^www\./, "")).split(".")[0];
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 

@@ -774,6 +774,7 @@ test("addresses, page names and the site's name", () => {
   assert.equal(siteName({ siteName: "Acme Inc", title: "Home" }, home), "Acme Inc");
   assert.equal(siteName({ siteName: "", title: "Acme | Payments for teams" }, home), "Acme");
   assert.equal(siteName({ siteName: "", title: "" }, "https://www.acme.com/"), "Acme");
+  assert.equal(siteName({ siteName: "", title: "" }, "https://www.şekerleme.com/"), "Şekerleme");
   // A colon with a space after it parts a title too, and a time does not.
   // The study's site, served from an address by number, was named 127.
   assert.equal(siteName({ siteName: "", title: "Brightmoss: plant care that remembers for you" }, "http://127.0.0.1:18961/"), "Brightmoss");
