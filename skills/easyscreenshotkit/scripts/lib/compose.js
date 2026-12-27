@@ -289,10 +289,12 @@ const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;",
 // The page every frame of the take is drawn in. draw(state) puts everything in
 // place and resolves once the pictures are decoded; the frame is then captured.
 // The fonts of the address and of the key caption are chosen once, for the words
-// of the whole take.
+// of the whole take, and those of the address for the language of its first page
+// that says one: Japanese and Chinese draw one sign in different ways.
 function composeHtml(layout, look, take) {
   const { viewport } = take;
-  const addresses = standFor(take.urls.map(({ url }) => addressOf(url)).join(" "));
+  const lang = (take.pages || []).map((page) => page.lang).find(Boolean);
+  const addresses = standFor(take.urls.map(({ url }) => addressOf(url)).join(" "), lang);
   const keys = standFor(take.keys.map(({ label }) => label).join(" "));
   const { content } = layout;
   const win = layout.frame ? layout.window : content;

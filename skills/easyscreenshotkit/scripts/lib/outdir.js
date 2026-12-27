@@ -1237,16 +1237,23 @@ function say(fd, text) {
   }
 }
 
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", ...(process.platform === "win32" ? ["SIGBREAK"] : [])];
+// The signals that stop a run: those that end a process and can be caught,
+// as Ctrl-C, Ctrl-\, a hang-up, and what a supervisor, a timer or a limit on
+// processor time sends. Ctrl+Break sends SIGBREAK on Windows.
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", ...(process.platform === "win32" ? ["SIGBREAK"] : ["SIGQUIT", "SIGUSR2", "SIGALRM", "SIGXCPU"])];
+// Raised again, these would write the whole process to a core file: the run
+// ends with their code, 128 and the signal's number, instead.
+const CORE = new Set(["SIGQUIT", "SIGXCPU"]);
 let stopping = false;
 
 // For the command line: a run stopped with Ctrl-C or a signal kills its
 // browsers and ffmpeg, leaves its folder as it was, says so, and ends by
 // the same signal, as a process with no handler would, so whatever started
-// it sees how it ended. The handler stays on until all that is done: a
-// supervisor that sends the signal twice (to the group, then to the
-// process) would otherwise end it halfway. name: the command's name in the
-// message; json: say it on stdout as {"ok":false,"error":...} too.
+// it sees how it ended, or, for those of CORE, by its code. The handler stays
+// on until all that is done: a supervisor that sends the signal twice (to the
+// group, then to the process) would otherwise end it halfway. name: the
+// command's name in the message; json: say it on stdout as
+// {"ok":false,"error":...} too.
 function stopOnSignals({ name, json = false }) {
   for (const signal of SIGNALS) {
     process.on(signal, () => {
@@ -1262,6 +1269,11 @@ function stopOnSignals({ name, json = false }) {
       say(2, printed(`${name}: ${lineOf(message)}\n`));
       for (const other of SIGNALS) process.removeAllListeners(other);
       const code = 128 + (os.constants.signals[signal] || 1);
+      const end = () => {
+        endPastLookups();
+        process.exit(code);
+      };
+      if (CORE.has(signal)) return end();
       try {
         process.kill(process.pid, signal);
       } catch {
@@ -1271,10 +1283,7 @@ function stopOnSignals({ name, json = false }) {
       // Only reached where that signal does not end a process, as the first
       // one of a container, whose exit waits for a name the system still
       // looks up (see endPastLookups() in address.js).
-      setTimeout(() => {
-        endPastLookups();
-        process.exit(code);
-      }, 100);
+      setTimeout(end, 100);
     });
   }
 }

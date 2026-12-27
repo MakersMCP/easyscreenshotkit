@@ -843,6 +843,11 @@ test("addresses, page names and the site's name", () => {
   assert.equal(siteName({ siteName: "", title: "Bright Moss · Settings", appName: "Bright Moss", viewHeading: "Profile" }, "http://127.0.0.1:18971/app/#/settings/profile"), "Bright Moss");
   assert.equal(siteName({ siteName: "", title: "App | Acme" }, "https://app.acme.com/#/today"), "Acme");
   assert.equal(siteName({ siteName: "", title: "Projects · Acme" }, "https://projects.example/#/acme/board"), "Projects");
+  // A host in coded letters is held against the title by its letters.
+  for (const [url, title, name] of [
+    ["https://şekerleme.com/", "Hoş geldiniz | Şekerleme", "Şekerleme"], ["https://www.xn--ekerleme-mwb.com/", "Hoş geldiniz | Şekerleme", "Şekerleme"],
+    ["https://пекарня.рф/", "Главная | Пекарня", "Пекарня"], ["https://сухо.ru/", "Главная | Сухо", "Сухо"], ["https://金色茶叶.example/#/menu", "金色茶叶 · 茶单", "金色茶叶"],
+  ]) assert.equal(siteName({ siteName: "", title }, url), name, url);
   // A label of the host's name that is the view's own name too, by its
   // route's last word or its heading, is the view's: these were named
   // Plants and Dashboard.

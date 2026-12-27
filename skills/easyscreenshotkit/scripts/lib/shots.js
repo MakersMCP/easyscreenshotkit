@@ -464,9 +464,10 @@ function siteName(info, url) {
 // The part of a title that says a site's own name, or "": the page's
 // application-name, or a label of the host's name, the one nearest its
 // top-level label first (acme before app in app.acme.com), told by their
-// letters and digits. A label can be the page's own name too, as on
-// plants.example/#/plants or dashboard.acme.com/#/dashboard: a part that
-// names the page (namesPage) is not taken for a label's.
+// letters and digits, a coded label by the letters a browser shows for it. A
+// label can be the page's own name too, as on plants.example/#/plants or
+// dashboard.acme.com/#/dashboard: a part that names the page (namesPage) is
+// not taken for a label's.
 function ownPart(parts, url, appName = "", namesPage = () => false) {
   const bare = (text) => wordsOf(text).join("");
   const app = bare(appName);
@@ -474,7 +475,7 @@ function ownPart(parts, url, appName = "", namesPage = () => false) {
   if (declared) return declared;
   const { hostname } = new URL(url);
   const byNumber = /^\d+(\.\d+){3}$/.test(hostname) || hostname.startsWith("[");
-  const labels = byNumber ? [] : hostname.split(".").slice(0, -1).filter((label) => label !== "www").reverse();
+  const labels = byNumber ? [] : hostShown(hostname).split(".").slice(0, -1).filter((label) => label !== "www").reverse();
   for (const name of labels.map(bare).filter(Boolean)) {
     const found = parts.find((text) => bare(text) === name && !namesPage(text));
     if (found) return found;

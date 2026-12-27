@@ -404,6 +404,29 @@ test("a visit whose address cannot be read, or was typed so that it reads as a p
   }
 });
 
+test("the user name and the password of an address that only a steps file gives, as its own or in a step, are told nowhere where another address hands them on", { skip: noDemo, timeout: 200_000 }, async (t) => {
+  const { server, origin } = await serve((req, res) => res.writeHead(404, { "Content-Type": "text/html" }).end("<!doctype html><title>Not here</title>"));
+  const dir = tempDir();
+  t.after(() => {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  // Letters that end a user's part in an address that stands in another one.
+  const signed = origin.replace("//", "//ann+x:p,w;a&b+c@");
+  const handed = `  - visit: ${JSON.stringify(`${origin}/about/${signed}/`)}\n`;
+  const steps = path.join(dir, "steps.yaml");
+  for (const [where, written] of [["its own", `url: ${JSON.stringify(`${signed}/`)}\nsteps:\n${handed}`], ["in a step", `steps:\n${handed}  - visit: ${JSON.stringify(`${signed}/`)}\n`]]) {
+    fs.writeFileSync(steps, written);
+    const lines = [];
+    await assert.rejects(makeDemo(`${origin}/`, { dir: path.join(dir, "demo"), steps, gif: false, log: (said) => lines.push(said) }), (err) => {
+      lines.push(err.message);
+      return err.message.includes("answered 404");
+    });
+    assert.ok(lines.join("\n").includes(`${origin}/about/${origin}/`), lines.join("\n"));
+    assert.doesNotMatch(lines.join("\n"), /ann|p,w|b\+c/, where);
+  }
+});
+
 test("an address that shares another one stays as it was given in manifest.json, steps.json and demo.yaml, whose tour opens that very address again, and a user name and a password with letters that end one there are told nowhere, however the page hands them on", { skip: noDemo, timeout: 280_000 }, async (t) => {
   const shared = "/share?text=https%3A%2F%2Facme.com%20by%20%40acme&via=@acme";
   const wanted = `Basic ${Buffer.from("ann+x:p,w;a&b+c").toString("base64")}`;

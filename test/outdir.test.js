@@ -1119,6 +1119,27 @@ test("a run whose part folder is gone as it fails, or as it is stopped, says tha
   }
 });
 
+// Ctrl-\ and three signals more ended a run at once, its part folder and its
+// browser left. Two of them would write a core file, raised again.
+test("a run stopped by SIGQUIT, SIGUSR2, SIGALRM or SIGXCPU leaves its folder as it was and says so, a second signal too, and ends by it, or with its code where the signal writes a core file", { skip: noModes }, (t) => {
+  const dir = path.join(inRoot(t), "shots");
+  putAll(dir, EARLIER);
+  const before = fs.readdirSync(dir).sort();
+  const lib = path.join(path.dirname(CLI), "lib");
+  for (const [signal, code] of [["SIGQUIT", 131], ["SIGUSR2", null], ["SIGALRM", null], ["SIGXCPU", os.constants.signals.SIGXCPU + 128]]) {
+    const script = `
+      require(${JSON.stringify(path.join(lib, "outdir.js"))}).stopOnSignals({ name: "easyscreenshotkit" });
+      require(${JSON.stringify(path.join(lib, "shots.js"))}).openShots(${JSON.stringify(dir)});
+      process.kill(process.pid, "${signal}");
+      process.kill(process.pid, "${signal}");
+      setTimeout(() => {}, 20_000);`;
+    const stopped = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 20_000 });
+    assert.deepEqual([stopped.status, stopped.signal], [code, code ? null : signal], stopped.stderr);
+    assert.equal(stopped.stderr, `easyscreenshotkit: stopped. ${dir} is as it was before this run.\n`);
+    assert.deepEqual(fs.readdirSync(dir).sort(), before, signal);
+  }
+});
+
 // A run's files are in one folder more than in 0.2.0, which the system, where
 // a path takes 1,023 bytes at most on macOS and 4,095 on Linux, has room for
 // only up to a length of the out folder's own path: past it a run makes that

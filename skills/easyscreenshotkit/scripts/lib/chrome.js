@@ -3533,14 +3533,30 @@ function startOf(pid) {
   }
 }
 
+// The process Chrome has open files for a helper in its sandbox, by its
+// command line, which names its type alone and no profile.
+const BROKER = /[\0 ]--type=broker[\0 ]*$/;
+
+// The process group in what /proc/<pid>/stat says.
+const groupIn = (stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2];
+
 // The processes that run on Linux, but this one: the parent of each, and,
-// given a tag, those whose command line holds it.
+// given a tag, those whose command line holds it. Among these are the
+// brokers of helpers that have ended, in this process's own group, which a
+// browser joins: such a one serves nobody. It ends by itself then, but not
+// after Ctrl-\, which reaches it too: it waits 5 s for the answer of the
+// crash handler, which has been killed. One whose helper runs, as another
+// browser's, is left alone.
 function scan(tag = "") {
   const parentOf = new Map();
   const named = [];
+  const brokers = [];
+  const helpers = new Set();
   let names = [];
+  let own = "";
   try {
     names = fs.readdirSync("/proc");
+    if (tag) own = groupIn(fs.readFileSync("/proc/self/stat", "latin1"));
   } catch {
     return { parentOf, named };
   }
@@ -3552,11 +3568,16 @@ function scan(tag = "") {
       const [state, ppid] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       if (state === "Z" || state === "X") continue;
       parentOf.set(pid, Number(ppid));
-      if (tag && fs.readFileSync(`/proc/${pid}/cmdline`, "latin1").includes(tag)) named.push(pid);
+      if (!tag) continue;
+      const line = fs.readFileSync(`/proc/${pid}/cmdline`, "latin1");
+      if (line.includes(tag)) named.push(pid);
+      else if (BROKER.test(line) && groupIn(stat) === own) brokers.push(pid);
+      if (line.includes("--type=")) helpers.add(pid);
     } catch {
       // Gone already.
     }
   }
+  named.push(...brokers.filter((pid) => !helpers.has(parentOf.get(pid))));
   return { parentOf, named };
 }
 
@@ -3601,7 +3622,8 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 // its crash handler, whose reports go into the profile (see configIn()):
 // they are found that way also once the browser has ended and they belong
 // to no one, and one of them can start another a moment before it is
-// killed. Looked for again until a look finds none and all have ended, or
+// killed. With them go the brokers whose helper has ended (see scan()).
+// Looked for again until a look finds none and all have ended, or
 // until the time `until` by the clock, a second from now unless it is
 // given, and only then may the profile go: Chrome's network service writes
 // into the profile as it ends, and with the browser alone killed it made

@@ -57,7 +57,7 @@ function sheetHtml(manifest, dir) {
   .shots img.tall{height:100%;flex:none}
   figcaption{font-size:20px;display:flex;gap:10px;align-items:baseline;min-width:0;white-space:nowrap}
   figcaption i{font-style:normal;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
-  figcaption span{color:#8a8984;font:16px ui-monospace,SFMono-Regular,Menlo,${monoFor(paths, manifest.lang)};flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  figcaption span{color:#8a8984;font:16px ui-monospace,SFMono-Regular,Menlo,${monoFor(paths, manifest.lang)};font-variant-emoji:unicode;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
   footer{margin-top:36px;font:500 18px ui-monospace,SFMono-Regular,Menlo,monospace;color:#6b6a66}
   </style></head><body><main>
   <header><h1>${escape(name)}</h1><span>${escape(host)}</span></header>

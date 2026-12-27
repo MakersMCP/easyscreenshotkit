@@ -1599,7 +1599,7 @@ class Recorder {
     // site: the site's name, read as a tour and the screenshots read it.
     // t: when it comes in the video, for its title in steps.json (see
     // pageEntries() in demo.js).
-    const page = { url, title: info.title, heading: info.heading, site: siteName(info, url), description: info.description, loaded, hidden, t: this.v };
+    const page = { url, title: info.title, heading: info.heading, site: siteName(info, url), lang: info.lang, description: info.description, loaded, hidden, t: this.v };
     this.pages.push(page);
     return page;
   }

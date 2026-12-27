@@ -141,7 +141,8 @@ test("a run that fails or is stopped leaves the earlier run's files as they were
     // to its whole group as a supervisor sends it (with --json, which logs
     // nothing, once a picture is in the run's part folder): the browser, its
     // profile and the files the run had made go, and it ends by the same
-    // signal.
+    // signal. Ctrl-\ reaches the group too, and ends it with its code, as
+    // raised again it would write a core file.
     const pageTaken = (stderr) => /^01 home {2}\/$/m.test(stderr);
     const pictureMade = () => {
       try {
@@ -150,11 +151,11 @@ test("a run that fails or is stopped leaves the earlier run's files as they were
         return false;
       }
     };
-    for (const group of [false, true]) {
-      const stopped = await stopCli([origin, "--out", dir, "--sizes", "desktop,mobile", ...(group ? ["--json"] : [])], { stopAt: group ? pictureMade : pageTaken, group });
+    for (const [group, signal] of [[false, "SIGTERM"], [true, "SIGTERM"], [true, "SIGQUIT"]]) {
+      const stopped = await stopCli([origin, "--out", dir, "--sizes", "desktop,mobile", ...(group ? ["--json"] : [])], { stopAt: group ? pictureMade : pageTaken, group, signal });
       assert.ok(stopped.sent, stopped.stderr);
       if (process.platform === "linux") assert.equal(stopped.profiles.length, 1);
-      assert.equal(stopped.signal, "SIGTERM", `${stopped.status} ${stopped.stderr}`);
+      assert.deepEqual([stopped.status, stopped.signal], signal === "SIGQUIT" ? [131, null] : [null, signal], stopped.stderr);
       assert.match(stopped.stderr, new RegExp(`easyscreenshotkit: stopped\\. ${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is as it was before this run\\.`));
       if (group) assert.deepEqual(JSON.parse(stopped.stdout || "null"), { ok: false, error: `stopped. ${dir} is as it was before this run.` });
       assert.deepEqual(snapshot(dir), before, group ? "group" : "process");
@@ -6076,6 +6077,47 @@ test("a browser's profile goes once the processes killed have ended, one held at
     }
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Chrome's helpers have a process open files for them, the broker, whose
+// command line names its type alone. After Ctrl-\, which reaches it too, it
+// went on for 5 s once the browser and its helpers were gone.
+test("a broker, which names no profile, goes with its browser once its helper has ended, and one whose helper runs, or in another process group, stays", { skip: process.platform !== "linux" && "a browser's helpers can be told on Linux alone", timeout: 60_000 }, async (t) => {
+  const parent = tempDir();
+  const given = process.env.CHROME_PATH;
+  const pids = {};
+  const ended = (pid) => {
+    try {
+      return /^[ZX]/.test(fs.readFileSync(`/proc/${pid}/stat`, "latin1").split(") ").at(-1));
+    } catch {
+      return true;
+    }
+  };
+  t.after(() => {
+    for (const pid of Object.values(pids)) if (!ended(pid)) process.kill(pid, "SIGKILL");
+    if (given === undefined) delete process.env.CHROME_PATH;
+    else process.env.CHROME_PATH = given;
+    fs.rmSync(parent, { recursive: true, force: true });
+  });
+  const broker = ["-e", "setTimeout(() => {}, 30000)", "--", "--type=broker"];
+  const kept = path.join(parent, "kept.pid");
+  const helper = spawn(process.execPath, ["-e", `const { pid } = require("child_process").spawn(process.execPath, ${JSON.stringify(broker)}, { stdio: "ignore" }); require("fs").writeFileSync(${JSON.stringify(kept)}, String(pid)); setTimeout(() => {}, 30000)`, "--", "--type=gpu-process"], { stdio: "ignore" });
+  pids["another browser's helper"] = helper.pid;
+  pids["a broker of another process group"] = spawn(process.execPath, broker, { stdio: "ignore", detached: true }).pid;
+  for (let waited = 0; waited < 10_000 && !(fs.existsSync(kept) && fs.readFileSync(kept, "utf8")); waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+  pids["the broker of a helper that runs"] = Number(fs.readFileSync(kept, "utf8"));
+  // A browser that ends at once and leaves its broker, as one that Ctrl-\
+  // ended does.
+  const chrome = path.join(parent, "chrome");
+  const left = path.join(parent, "left.pid");
+  fs.writeFileSync(chrome, `#!/bin/sh\n${sh(process.execPath)} -e 'setTimeout(() => {}, 30000)' -- --type=broker &\necho $! > ${sh(left)}\nexit 0\n`, { mode: 0o755 });
+  process.env.CHROME_PATH = chrome;
+  await assert.rejects(launch(), /^Error: chrome did not start/);
+  const its = Number(fs.readFileSync(left, "utf8"));
+  pids["the browser's own broker"] = its;
+  assert.ok(ended(its), "the broker of a browser that has ended");
+  delete pids["the browser's own broker"];
+  for (const [name, pid] of Object.entries(pids)) assert.equal(ended(pid), false, name);
 });
 
 // A supervisor that stops a run with SIGTERM, as makersmcp's does, kills it
