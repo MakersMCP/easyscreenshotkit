@@ -2600,10 +2600,10 @@ test("the App Store's and the Chrome Web Store's sizes, in their pixels, with no
 });
 
 // A page of a bar as wide as `box` says, green at its right end, over a
-// heading that is a dark block at 100,300 of 300x60 CSS pixels.
-const barPage = (tag, box) => `<!doctype html><html lang="en"><head><title>${box}</title><meta name="viewport" content="${tag}">
+// heading that is a dark block at 100,300 of 300x60 CSS pixels, and `more`.
+const barPage = (tag, box, more = "") => `<!doctype html><html lang="en"><head><title>${box}</title><meta name="viewport" content="${tag}">
   <style>*{margin:0;box-sizing:border-box}body{font:20px sans-serif;height:2000px}div{${box};height:200px;border-right:40px solid #00c000}h1{position:absolute;left:100px;top:300px;width:300px;height:60px;background:#102030;color:#102030;overflow:hidden}</style></head>
-  <body><div>Beds <a href="/wide">Rain</a></div><h1>Water saved</h1></body></html>`;
+  <body><div>Beds <a href="/wide">Rain</a></div><h1>Water saved</h1>${more}</body></html>`;
 // Where the heading's block lies in a picture: its left edge, top, width and
 // height, from the pixels of one row and one column through its middle.
 function blockIn(png, [left, top, width, height]) {
@@ -2622,25 +2622,40 @@ function blockIn(png, [left, top, width, height]) {
   return [cx - west, cy - up, west + right + 1, up + down + 1];
 }
 
-// Safari on an iPad shows a page wider than its screen whole, zoomed out
-// (shrinkToFitContent() in WebKit), up to 1920 CSS pixels wide, and leaves one
-// that grows with its window as it is. The picture had the left 1032 pixels
-// alone, so a site of 1200 lost the buttons at its right end, with no note.
-test("ipad: a page wider than the screen is shown whole, as Safari there shows it", { skip: noBrowser, timeout: 150_000 }, async () => {
-  const PAGES = { "/": "min-width:1200px", "/wide": "min-width:1400px", "/grows": "width:130vw", "/fits": "width:100%", "/huge": "min-width:2400px" };
-  const { server, origin } = await serve((req, res) => {
-    const box = PAGES[new URL(req.url, "http://site").pathname];
-    if (!box) return res.writeHead(404).end("not found");
+// Safari on an iPad lays a page wider than its screen out as wide as its
+// content is, 1280 CSS pixels at most, and shows that zoomed out
+// (shrinkToFitContent() in WebKit). It leaves one whose content is wider than
+// 1920, one that grows with its window and one whose tag says
+// shrink-to-fit=no as it is. The picture had the left 1032 pixels alone, so a
+// site of 1200 lost the buttons at its right end, with no note. Zoomed out
+// further, to all of the content, a page with a decoration that hangs over its
+// edge came with its words a fifth smaller than an iPad shows them.
+test("ipad: a page wider than the screen is laid out and shown as Safari there does", { skip: noBrowser, timeout: 180_000 }, async () => {
+  const TAG = "width=device-width, initial-scale=1";
+  const PAGES = {
+    "/": { box: "min-width:1200px", zoom: 1032 / 1200, whole: true },
     // A tag that forbids zooming is passed over there too.
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(barPage(`width=device-width, initial-scale=1${box.includes("1400") ? ", minimum-scale=1, maximum-scale=1, user-scalable=no" : ""}`, box));
+    "/wide": { tag: `${TAG}, minimum-scale=1, maximum-scale=1, user-scalable=no`, box: "min-width:1400px", zoom: 1032 / 1280, whole: false },
+    "/over": { box: "width:100%", more: '<style>body{overflow-x:hidden}</style><i style="position:absolute;top:500px;left:100%;width:300px;height:200px"></i>', zoom: 1032 / 1280, whole: true },
+    "/alone": { tag: "width=device-width", box: "width:100%", more: '<p style="width:1200px;height:200px"></p>', zoom: 1032 / 1200, whole: true },
+    "/kept": { tag: `${TAG}, shrink-to-fit=no`, box: "min-width:1200px", zoom: 1, whole: false },
+    "/near": { tag: "width=device-width, initial-scale=1.1", box: "width:100%", zoom: 1.1, whole: false },
+    "/grows": { box: "width:130vw", zoom: 1, whole: false },
+    "/fits": { box: "width:100%", zoom: 1, whole: true },
+    "/huge": { box: "min-width:2400px", zoom: 1, whole: false },
+  };
+  const { server, origin } = await serve((req, res) => {
+    const page = PAGES[new URL(req.url, "http://site").pathname];
+    if (!page) return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(barPage(page.tag || TAG, page.box, page.more));
   });
   const dir = path.join(tempDir(), "shots");
   try {
-    const { manifest } = await takeShots(`${origin}/`, { dir, pages: 1, extra: Object.keys(PAGES).slice(1), sizes: "ipad", timeLimit: 120_000 });
+    const { manifest } = await takeShots(`${origin}/`, { dir, pages: 1, extra: Object.keys(PAGES).slice(1), sizes: "ipad", timeLimit: 160_000 });
     const got = Object.fromEntries(manifest.pages.map((page) => [new URL(page.url).pathname, page.shots[0]]));
     assert.deepEqual(Object.keys(got), Object.keys(PAGES));
-    // Each page's zoom: its content's width in the screen's 1032.
-    for (const [at, zoom, whole] of [["/", 1032 / 1200, true], ["/wide", 1032 / 1400, true], ["/grows", 1, false], ["/fits", 1, true], ["/huge", 1, false]]) {
+    // Each page's zoom: the width it is laid out at in the screen's 1032.
+    for (const [at, { zoom, whole }] of Object.entries(PAGES)) {
       const shot = got[at];
       const png = readPng(path.join(dir, shot.file));
       assert.deepEqual([png.width, png.height], [2064, 2752], at);
@@ -2657,22 +2672,37 @@ test("ipad: a page wider than the screen is shown whole, as Safari there shows i
 
 // A phone shows a page whose tag names a width below the screen's zoomed in.
 // Its headings' boxes were those of a page that is not, so they pointed at the
-// ground beside the heading, and its whole page came 640 wide, not 720.
-test("a page of 320 on a phone: its headings' boxes lie on the headings, and its whole page is as wide as any", { skip: noBrowser, timeout: 120_000 }, async () => {
+// ground beside the heading, and its whole page came 640 wide, not 720. A tag
+// that zooms its page in, which a browser takes up to ten times, makes the
+// first screen show less of it and the whole page neither wider nor higher
+// than any: one of 120 CSS pixels came 36,000 pixels high.
+test("a page a phone shows zoomed in: its headings' boxes lie on the headings, and its whole page is as wide as any and no higher", { skip: noBrowser, timeout: 150_000 }, async () => {
+  const PAGES = {
+    "/": { tag: "width=320", zoom: 360 / 320, whole: [720, 4500] },
+    "/zoomed": { tag: "width=device-width, initial-scale=2", zoom: 2, whole: [720, 4000] },
+    "/thin": { tag: "width=120", zoom: 3, tall: 6000, whole: [720, 30_000] },
+  };
   const { server, origin } = await serve((req, res) => {
-    if (new URL(req.url, "http://site").pathname !== "/") return res.writeHead(404).end("not found");
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(barPage("width=320", "width:100%").replace("left:100px", "left:10px"));
+    const page = PAGES[new URL(req.url, "http://site").pathname];
+    if (!page) return res.writeHead(404).end("not found");
+    const html = barPage(page.tag, "width:100%").replace("left:100px", "left:10px").replace("top:300px;width:300px", "top:220px;width:60px");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html.replace("height:200px", "height:180px").replace("height:2000px", `height:${page.tall || 2000}px`));
   });
   const dir = path.join(tempDir(), "shots");
   try {
-    const { manifest } = await takeShots(`${origin}/`, { dir, pages: 1, sizes: "mobile,mobile-full", timeLimit: 100_000 });
-    const { mobile, "mobile-full": whole } = Object.fromEntries(manifest.pages[0].shots.map((shot) => [shot.size, shot]));
-    const png = readPng(path.join(dir, mobile.file));
-    const want = [10, 300, 300, 60].map((n) => n * (360 / 320) * 3);
-    const [box] = mobile.headings.map((heading) => heading.box);
-    for (const seen of [box, blockIn(png, box)]) seen.forEach((n, i) => assert.ok(Math.abs(n - want[i]) <= 2, `${seen} for ${want}`));
-    assert.deepEqual([whole.width, whole.height], [720, 4500]);
-    assert.ok(near(readPng(path.join(dir, whole.file)).pixel(720 - 10, 100), [0, 192, 0]), "the bar's end is at the picture's");
+    const { manifest } = await takeShots(`${origin}/`, { dir, pages: 1, extra: Object.keys(PAGES).slice(1), sizes: "mobile,mobile-full", timeLimit: 130_000 });
+    for (const page of manifest.pages) {
+      const at = new URL(page.url).pathname;
+      const { mobile, "mobile-full": whole } = Object.fromEntries(page.shots.map((shot) => [shot.size, shot]));
+      const { zoom, whole: size } = PAGES[at];
+      const box = mobile.headings.map((heading) => heading.box)[0];
+      // On the thin page the heading lies under the first screen.
+      const want = [10, 220, 60, 60].map((n) => n * zoom * 3);
+      if (at !== "/thin") for (const seen of [box, blockIn(readPng(path.join(dir, mobile.file)), box)]) seen.forEach((n, i) => assert.ok(Math.abs(n - want[i]) <= 2, `${at}: ${seen} for ${want}`));
+      const png = readPng(path.join(dir, whole.file));
+      assert.deepEqual([whole.width, png.width, png.height], [size[0], ...size], at);
+      assert.ok(near(png.pixel(720 - 4, 100), [0, 192, 0]), `${at}: the bar's end is at the picture's`);
+    }
   } finally {
     server.close();
     fs.rmSync(path.dirname(dir), { recursive: true, force: true });

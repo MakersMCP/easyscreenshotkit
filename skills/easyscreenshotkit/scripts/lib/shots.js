@@ -1423,14 +1423,16 @@ async function movedTo(tab, fallback) {
 }
 
 // Safari on an iPad lays a page wider than its screen out at the width of the
-// page's content, up to 1280, and shows it zoomed out so that all of it is
-// seen: shrinkToFitContent() in WebKit's WebPageIOS.mm, whose numbers these
-// are. Chrome leaves a page whose tag says initial-scale=1 at the screen's
-// width, as an Android tablet does, and the picture lost what lies right of
-// it: the last buttons of the menu, on a site whose desktop version is 1200
-// wide. A page that overflows by more once it is wider, as one of 130vw does,
-// is put back as it was, there and here.
+// page's content, up to 1280, and shows that width zoomed out:
+// shrinkToFitContent() in WebKit's WebPageIOS.mm, whose numbers these are.
+// Chrome leaves a page whose tag says initial-scale=1 at the screen's width,
+// as an Android tablet does, and the picture lost what lies right of it: the
+// last buttons of the menu, on a site whose desktop version is 1200 wide. What
+// lies past 1280 is cut there and here. A page that overflows by more once it
+// is wider, as one of 130vw does, is put back as it was, there and here, and
+// one whose tag says shrink-to-fit=no is left alone.
 const FIT = { over: 20, layout: 1280, content: 1920 };
+const VIEWPORT = `(([...document.querySelectorAll('meta[name="viewport" i][content]')].pop() || { getAttribute: () => null }).getAttribute("content"))`;
 const SET_VIEWPORT = `((content) => {
   const tag = [...document.querySelectorAll('meta[name="viewport" i][content]')].pop();
   if (!tag) return null;
@@ -1440,24 +1442,33 @@ const SET_VIEWPORT = `((content) => {
 })`;
 
 async function shrinkToFit(tab, device) {
+  const tag = await evaluate(tab, VIEWPORT, null);
+  if (tag === null || /shrink-to-fit\s*=\s*(no|0)/i.test(tag)) return;
   const before = await metrics(tab);
-  const over = before.contentWidth - before.visualWidth;
-  if (over <= FIT.over || before.contentWidth > FIT.content) return;
   // The width the page is laid out at, which a page of its own width named
   // in the tag has above the most already.
-  if ((await evaluate(tab, "document.documentElement.clientWidth", device.width)) >= FIT.layout) return;
+  const laid = await evaluate(tab, "document.documentElement.clientWidth", device.width);
+  // A tag of width=device-width alone: Chrome shows the page whole from the
+  // start, laid out at the screen's width, where a header of the page's full
+  // width then ends short of its content. Safari looks at it as it lies in the
+  // screen's width, and lays it out anew.
+  const named = /initial-scale\s*=/i.test(tag);
+  const seen = !named && /(^|[\s,;])width\s*=\s*device-width/i.test(tag) ? laid : before.visualWidth;
+  const over = before.contentWidth - seen;
+  if (over <= FIT.over || before.contentWidth > FIT.content || laid >= FIT.layout) return;
   const width = Math.min(FIT.layout, before.contentWidth);
+  // Zoomed in by its own tag, a page no wider than the screen stays so.
+  if (width <= device.width) return;
   const say = async (content) => {
     const said = await evaluate(tab, `${SET_VIEWPORT}(${JSON.stringify(content)})`, null);
     if (said !== null) await settle(tab, 6_000);
     return said;
   };
-  const said = await say(`width=${width}, initial-scale=${device.width / width}`);
+  const said = await say(`width=${width}${named ? `, initial-scale=${(before.zoom * device.width) / width}` : ""}`);
   if (said === null) return;
   const after = await metrics(tab);
   // The browser reads a tag again only when its words are others.
   if (after.contentWidth - after.visualWidth > over) await say(`${said} `);
-  else if (after.contentWidth - width > FIT.over) await say(`width=${width}, initial-scale=${device.width / after.contentWidth}`);
 }
 
 // The part of a visit once its page is open: the waits, the clean-up and the
@@ -1650,9 +1661,13 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
       // chrome.js): nothing more can be taken in it. A failure in other words
       // leaves the whole page out, also where the tab closed after it, and the
       // window keeps what it took.
+      // A whole page is as wide as the screen and no wider: a tag can have
+      // its page zoomed in up to ten times, which the first screen shows and
+      // which made of the whole page a picture of ten times the size.
+      const wide = Math.min(fit, Math.max(1, group.device.width / m.width));
       let whole;
       try {
-        whole = await capturePage(tab, { scale: (shot.scale / group.device.scale) * fit, maxHeight: MAX_HEIGHT });
+        whole = await capturePage(tab, { scale: (shot.scale / group.device.scale) * wide, maxHeight: Math.floor(MAX_HEIGHT / Math.max(1, wide)) });
       } catch (err) {
         if (err.moved) {
           if (retake) return MOVED;
@@ -1663,7 +1678,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
         left.push(err.cut ? { sizes: [shot.size], why: "time" } : { sizes: [shot.size], why: "failed", words: err.reason || err.message });
         continue;
       }
-      const sections = await readSections(tab, shot.scale * fit, whole.height);
+      const sections = await readSections(tab, shot.scale * wide, whole.height);
       shots.push({ size: shot.size, full: true, png: whole.png, scale: shot.scale, cssWidth: m.width, cssHeight: whole.height, truncated: whole.truncated, sections });
       // A whole page that was cut has a note that says how far it got, in the
       // picture's own pixels, and why (see capturePage() in page.js): it was
