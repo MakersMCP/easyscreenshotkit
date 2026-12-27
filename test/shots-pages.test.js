@@ -2530,8 +2530,8 @@ test("one page on an iPhone and a custom size, in the dark", { skip: noBrowser, 
 // name (see STORE_PICTURES in cli.test.js) and with no alpha channel, which
 // the App Store refuses, under a page that paints no ground of its own too.
 // The site is asked as an iPhone, or as Safari on an iPad asks, which names
-// itself a Mac and is told from one by its touch screen, or as the desktop's
-// Chrome. Until 0.3.0 the medium iPhone came as 402x874@3 alone, which the
+// itself a Mac and is told from one by its touch screen, or as Chrome on a Mac,
+// or, for an extension's picture, as this computer's Chrome. Until 0.3.0 the medium iPhone came as 402x874@3 alone, which the
 // site was asked for as an Android phone.
 test("the App Store's and the Chrome Web Store's sizes, in their pixels, with no alpha channel, each asked for as its device", { skip: noBrowser, timeout: 150_000 }, async () => {
   const windows = [];
@@ -2543,8 +2543,8 @@ test("the App Store's and the Chrome Web Store's sizes, in their pixels, with no
     }
     if (url.pathname !== "/") return res.writeHead(404).end("not found");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><title>Rain</title><meta name="viewport" content="width=device-width, initial-scale=1">
-      <style>html,body{background:transparent}</style></head><body><h1>No watering tonight</h1><p>8.4 mm since midnight.</p>
-      <script>fetch("/window?" + new URLSearchParams({ wide: innerWidth, high: innerHeight, scale: devicePixelRatio, touch: navigator.maxTouchPoints, platform: navigator.platform }))</script></body></html>`);
+      <style>html,body{background:transparent}</style></head><body><h1>No watering tonight</h1><p>8.4 mm since midnight. <a href="/#beds">Beds</a></p>
+      <script>fetch("/window?" + new URLSearchParams({ wide: innerWidth, high: innerHeight, scale: devicePixelRatio, touch: navigator.maxTouchPoints, platform: navigator.platform, system: navigator.userAgentData?.platform ?? "" }))</script></body></html>`);
   });
   const dir = path.join(tempDir(), "shots");
   try {
@@ -2574,7 +2574,7 @@ test("the App Store's and the Chrome Web Store's sizes, in their pixels, with no
         ["duo-outer", 466, 678, 3, "iphone"],
         ["duo-inner", 669, 951, 3, "iphone"],
         ["ipad", 1032, 1376, 2, "ipad"],
-        ["mac", 1440, 900, 2, "desktop"],
+        ["mac", 1440, 900, 2, "mac"],
         ["chrome", 1280, 800, 1, "desktop"],
       ],
     );
@@ -2585,12 +2585,94 @@ test("the App Store's and the Chrome Web Store's sizes, in their pixels, with no
     }
     assert.match(seen(1032).agent, /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X [\d_]+\) AppleWebKit\/[\d.]+ \(KHTML, like Gecko\) Version\/[\d.]+ Safari\/[\d.]+$/);
     assert.deepEqual([seen(1032).platform, seen(1032).touch, seen(1032).scale], ["MacIntel", "5", "2"]);
-    for (const wide of [1440, 1280]) {
-      assert.match(seen(wide).agent, / Chrome\/[\d.]+ Safari\/[\d.]+$/);
-      assert.equal(seen(wide).touch, "0");
-    }
+    // A page that names the visitor's keys or system said Ctrl K in a Mac
+    // app's picture where the run was on Linux.
+    assert.match(seen(1440).agent, /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10_15_7\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/);
+    assert.deepEqual([seen(1440).platform, seen(1440).system, seen(1440).touch], ["MacIntel", "macOS", "0"]);
+    assert.match(seen(1280).agent, / Chrome\/[\d.]+ Safari\/[\d.]+$/);
+    assert.equal(seen(1280).touch, "0");
     const report = fs.readFileSync(path.join(dir, "SCREENSHOTS.md"), "utf8");
     for (const words of ["medium iPhone", "iPhone Duo, outer display", "iPhone Duo, inner display", "iPad", "Mac", "Chrome Web Store"]) assert.ok(report.includes(`| first screen, ${words} |`), `${words}\n${report}`);
+  } finally {
+    server.close();
+    fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+  }
+});
+
+// A page of a bar as wide as `box` says, green at its right end, over a
+// heading that is a dark block at 100,300 of 300x60 CSS pixels.
+const barPage = (tag, box) => `<!doctype html><html lang="en"><head><title>${box}</title><meta name="viewport" content="${tag}">
+  <style>*{margin:0;box-sizing:border-box}body{font:20px sans-serif;height:2000px}div{${box};height:200px;border-right:40px solid #00c000}h1{position:absolute;left:100px;top:300px;width:300px;height:60px;background:#102030;color:#102030;overflow:hidden}</style></head>
+  <body><div>Beds <a href="/wide">Rain</a></div><h1>Water saved</h1></body></html>`;
+// Where the heading's block lies in a picture: its left edge, top, width and
+// height, from the pixels of one row and one column through its middle.
+function blockIn(png, [left, top, width, height]) {
+  const dark = (x, y) => near(png.pixel(x, y), [16, 32, 48]);
+  const [cx, cy] = [Math.round(left + width / 2), Math.round(top + height / 2)];
+  assert.ok(dark(cx, cy), `no heading at ${cx},${cy}`);
+  const run = (at, step, most) => {
+    let n = 0;
+    while (n < most && at(n + 1)) n++;
+    return n * step;
+  };
+  const right = run((n) => cx + n < png.width && dark(cx + n, cy), 1, png.width);
+  const west = run((n) => cx - n >= 0 && dark(cx - n, cy), 1, png.width);
+  const down = run((n) => cy + n < png.height && dark(cx, cy + n), 1, png.height);
+  const up = run((n) => cy - n >= 0 && dark(cx, cy - n), 1, png.height);
+  return [cx - west, cy - up, west + right + 1, up + down + 1];
+}
+
+// Safari on an iPad shows a page wider than its screen whole, zoomed out
+// (shrinkToFitContent() in WebKit), up to 1920 CSS pixels wide, and leaves one
+// that grows with its window as it is. The picture had the left 1032 pixels
+// alone, so a site of 1200 lost the buttons at its right end, with no note.
+test("ipad: a page wider than the screen is shown whole, as Safari there shows it", { skip: noBrowser, timeout: 150_000 }, async () => {
+  const PAGES = { "/": "min-width:1200px", "/wide": "min-width:1400px", "/grows": "width:130vw", "/fits": "width:100%", "/huge": "min-width:2400px" };
+  const { server, origin } = await serve((req, res) => {
+    const box = PAGES[new URL(req.url, "http://site").pathname];
+    if (!box) return res.writeHead(404).end("not found");
+    // A tag that forbids zooming is passed over there too.
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(barPage(`width=device-width, initial-scale=1${box.includes("1400") ? ", minimum-scale=1, maximum-scale=1, user-scalable=no" : ""}`, box));
+  });
+  const dir = path.join(tempDir(), "shots");
+  try {
+    const { manifest } = await takeShots(`${origin}/`, { dir, pages: 1, extra: Object.keys(PAGES).slice(1), sizes: "ipad", timeLimit: 120_000 });
+    const got = Object.fromEntries(manifest.pages.map((page) => [new URL(page.url).pathname, page.shots[0]]));
+    assert.deepEqual(Object.keys(got), Object.keys(PAGES));
+    // Each page's zoom: its content's width in the screen's 1032.
+    for (const [at, zoom, whole] of [["/", 1032 / 1200, true], ["/wide", 1032 / 1400, true], ["/grows", 1, false], ["/fits", 1, true], ["/huge", 1, false]]) {
+      const shot = got[at];
+      const png = readPng(path.join(dir, shot.file));
+      assert.deepEqual([png.width, png.height], [2064, 2752], at);
+      assert.equal(near(png.pixel(2064 - 10, 100), [0, 192, 0]), whole, `${at}: the bar's green end ${whole ? "is not in" : "is in"} the picture`);
+      const [box] = shot.headings.map((heading) => heading.box);
+      const want = [100, 300, 300, 60].map((n) => n * zoom * 2);
+      for (const seen of [box, blockIn(png, box)]) seen.forEach((n, i) => assert.ok(Math.abs(n - want[i]) <= 2, `${at}: ${seen} for ${want}`));
+    }
+  } finally {
+    server.close();
+    fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+  }
+});
+
+// A phone shows a page whose tag names a width below the screen's zoomed in.
+// Its headings' boxes were those of a page that is not, so they pointed at the
+// ground beside the heading, and its whole page came 640 wide, not 720.
+test("a page of 320 on a phone: its headings' boxes lie on the headings, and its whole page is as wide as any", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const { server, origin } = await serve((req, res) => {
+    if (new URL(req.url, "http://site").pathname !== "/") return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(barPage("width=320", "width:100%").replace("left:100px", "left:10px"));
+  });
+  const dir = path.join(tempDir(), "shots");
+  try {
+    const { manifest } = await takeShots(`${origin}/`, { dir, pages: 1, sizes: "mobile,mobile-full", timeLimit: 100_000 });
+    const { mobile, "mobile-full": whole } = Object.fromEntries(manifest.pages[0].shots.map((shot) => [shot.size, shot]));
+    const png = readPng(path.join(dir, mobile.file));
+    const want = [10, 300, 300, 60].map((n) => n * (360 / 320) * 3);
+    const [box] = mobile.headings.map((heading) => heading.box);
+    for (const seen of [box, blockIn(png, box)]) seen.forEach((n, i) => assert.ok(Math.abs(n - want[i]) <= 2, `${seen} for ${want}`));
+    assert.deepEqual([whole.width, whole.height], [720, 4500]);
+    assert.ok(near(readPng(path.join(dir, whole.file)).pixel(720 - 10, 100), [0, 192, 0]), "the bar's end is at the picture's");
   } finally {
     server.close();
     fs.rmSync(path.dirname(dir), { recursive: true, force: true });

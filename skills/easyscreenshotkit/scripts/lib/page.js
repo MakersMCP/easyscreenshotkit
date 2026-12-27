@@ -25,10 +25,15 @@ async function metrics(cdp) {
     viewportHeight: Math.max(1, Math.floor(viewport.clientHeight || 0)),
     scrollY: Math.max(0, Math.floor(visual.pageY || 0)),
     height: Math.max(1, Math.ceil(content.height || 0)),
+    contentWidth: Math.max(1, Math.ceil(content.width || 0)),
     // What the screen shows, in CSS pixels: wider than the device when a
     // phone page is zoomed out to fit content wider than the screen.
     visualWidth: visual.clientWidth || viewport.clientWidth || 1,
     visualHeight: visual.clientHeight || viewport.clientHeight || 1,
+    // How large the screen shows a CSS pixel of the page, against one of its
+    // own: under 1 on a page zoomed out, over 1 on a phone page whose tag
+    // names a width below the screen's.
+    zoom: visual.scale > 0 ? visual.scale : 1,
   };
 }
 

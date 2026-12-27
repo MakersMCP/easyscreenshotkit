@@ -2021,27 +2021,28 @@ function removeFetchFolders(before, dir = os.tmpdir()) {
 // the browser sends it too. A narrowed desktop window is not enough: tables
 // came out wrapped word by word, and some sites kept their desktop layout.
 const ANDROID_MODEL = "Pixel 8";
+// Safari's version on the iPhone and the iPad. iPhone Duo's browser begins at
+// 27.1. Since iOS 26 its user agent names 18.6 as the system on every device,
+// and its own version beside it.
+const SAFARI = "27.1";
 
 function userAgentFor(device, chromeAgent) {
   const major = (/Chrome\/(\d+)/.exec(chromeAgent) || [])[1] || "141";
+  // Chrome's own name in the client hints of a device the kit speaks for.
+  const hints = {
+    brands: [{ brand: "Chromium", version: major }, { brand: "Not?A_Brand", version: "24" }],
+    fullVersionList: [{ brand: "Chromium", version: `${major}.0.0.0` }, { brand: "Not?A_Brand", version: "24.0.0.0" }],
+  };
   if (device.agent === "android") {
     return {
       userAgent: `Mozilla/5.0 (Linux; Android 14; ${ANDROID_MODEL}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`,
       platform: "Linux aarch64",
-      userAgentMetadata: {
-        brands: [{ brand: "Chromium", version: major }, { brand: "Not?A_Brand", version: "24" }],
-        fullVersionList: [{ brand: "Chromium", version: `${major}.0.0.0` }, { brand: "Not?A_Brand", version: "24.0.0.0" }],
-        platform: "Android",
-        platformVersion: "14.0.0",
-        architecture: "",
-        model: ANDROID_MODEL,
-        mobile: true,
-      },
+      userAgentMetadata: { ...hints, platform: "Android", platformVersion: "14.0.0", architecture: "", model: ANDROID_MODEL, mobile: true },
     };
   }
   if (device.agent === "iphone") {
     return {
-      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1",
+      userAgent: `Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${SAFARI} Mobile/15E148 Safari/604.1`,
       platform: "iPhone",
     };
   }
@@ -2049,8 +2050,18 @@ function userAgentFor(device, chromeAgent) {
   // and a script tells it from one by its touch screen alone.
   if (device.agent === "ipad") {
     return {
-      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15",
+      userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${SAFARI} Safari/605.1.15`,
       platform: "MacIntel",
+    };
+  }
+  // A Mac app's picture shows the site as a Mac has it, wherever the run is:
+  // one that names the visitor's keys or system showed Ctrl K and a download
+  // for Linux in it.
+  if (device.agent === "mac") {
+    return {
+      userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+      platform: "MacIntel",
+      userAgentMetadata: { ...hints, platform: "macOS", platformVersion: "26.0.0", architecture: "arm", bitness: "64", model: "", mobile: false },
     };
   }
   // Headless Chrome says "HeadlessChrome" in its user agent, and some sites

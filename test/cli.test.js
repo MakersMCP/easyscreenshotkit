@@ -667,8 +667,8 @@ const SIZES_TAKEN = "Use desktop, mobile, iphone, iphone-medium, duo-outer, duo-
 // stood on 27 December 2026: Apple's screenshot specifications
 // (developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications)
 // and the Chrome Web Store's images (developer.chrome.com/docs/webstore/images).
-// Until 0.3.0 the medium iPhone, which Apple asks every iPhone app for, came
-// as 402x874@3 alone, and to the site that window was an Android phone.
+// Until 0.3.0 the medium iPhone, the first that page asks for, came as
+// 402x874@3 alone, and to the site that window was an Android phone.
 const STORE_PICTURES = {
   iphone: [1320, 2868],
   "iphone-medium": [1206, 2622],
@@ -689,7 +689,7 @@ test("sizes: the stores' own, each in the pixels its store takes and as the devi
       ["duo-outer", "iphone", true, true],
       ["duo-inner", "iphone", true, true],
       ["ipad", "ipad", true, true],
-      ["mac", "desktop", false, false],
+      ["mac", "mac", false, false],
       ["chrome", "desktop", false, false],
     ].map(([key, ...device]) => [key, ...device, [{ size: key, full: false }]]),
   );

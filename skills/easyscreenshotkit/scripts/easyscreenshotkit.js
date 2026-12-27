@@ -64,11 +64,12 @@ that name is there, is judged once the file has gone.
 
 Sizes: desktop is 1600x900 at 2x, mobile 360x640 at 3x (1080x1920, Google
 Play's), full the whole page at 1x, mobile-full the whole phone page at 2x.
-The App Store's are iphone-medium (1206x2622), which it asks every iPhone
-app for, iphone (1320x2868), the large one, duo-outer (1398x2034) and
-duo-inner (2007x2853), iPhone Duo's two displays, ipad (2064x2752) and mac
-(2880x1800); chrome (1280x800) is the Chrome Web Store's. 1270x760@2 is a
-Product Hunt gallery image.
+The App Store's are iphone-medium (1206x2622) and iphone (1320x2868), the
+two its page asks an iPhone app for, ipad (2064x2752), asked for where the
+app runs on iPad, duo-outer (1398x2034) and duo-inner (2007x2853), iPhone
+Duo's two displays, asked for from April 2027 on, and mac (2880x1800), the
+Mac App Store's; chrome (1280x800) is the Chrome Web Store's. 1270x760@2 is
+a Product Hunt gallery image.
 
 --hide takes a CSS selector, as .cookie-bar or '#chat, .promo', which is a
 rule of its own on the page: one that holds a comment or a control

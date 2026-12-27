@@ -49,13 +49,13 @@ const version = require("./version");
 // image and video models. A phone is 9:16, the shape of a vertical video and
 // of Google Play's screenshots. The others are the sizes the App Store and
 // the Chrome Web Store take, in points and at the scale of the device, as the
-// stores' pages stood on 27 December 2026: the iPhone's large display
-// (1320x2868) and its medium one (1206x2622), which Apple asks every iPhone
-// app for; iPhone Duo's outer (1398x2034) and inner display (2007x2853), asked
-// for from April 2027 on; the 13" iPad (2064x2752), asked for where the app
-// runs on iPad; a Mac app's 2880x1800; and an extension's 1280x800. A size of
-// its own as narrow as an iPhone, such as 402x874@3, is an Android phone to
-// the site.
+// stores' pages stood on 27 December 2026. Of an iPhone app Apple's page asks
+// for the medium display (1206x2622) at its top and for the large one
+// (1320x2868), or the 1284x2778 of older ones, in its table; iPhone Duo's
+// outer (1398x2034) and inner display (2007x2853) from April 2027 on; the 13"
+// iPad (2064x2752) where the app runs on iPad; and 2880x1800 of a Mac app. An
+// extension's is 1280x800. A size of its own as narrow as an iPhone, such as
+// 402x874@3, is an Android phone to the site.
 const DEVICES = {
   desktop: { width: 1600, height: 900, scale: 2, mobile: false, touch: false, agent: "desktop" },
   mobile: { width: 360, height: 640, scale: 3, mobile: true, touch: true, agent: "android" },
@@ -64,7 +64,7 @@ const DEVICES = {
   "duo-outer": { width: 466, height: 678, scale: 3, mobile: true, touch: true, agent: "iphone" },
   "duo-inner": { width: 669, height: 951, scale: 3, mobile: true, touch: true, agent: "iphone" },
   ipad: { width: 1032, height: 1376, scale: 2, mobile: true, touch: true, agent: "ipad" },
-  mac: { width: 1440, height: 900, scale: 2, mobile: false, touch: false, agent: "desktop" },
+  mac: { width: 1440, height: 900, scale: 2, mobile: false, touch: false, agent: "mac" },
   chrome: { width: 1280, height: 800, scale: 1, mobile: false, touch: false, agent: "desktop" },
 };
 const SIZE_WORDS = {
@@ -1422,6 +1422,44 @@ async function movedTo(tab, fallback) {
   return { url, status: Number(result && result.value) || 0 };
 }
 
+// Safari on an iPad lays a page wider than its screen out at the width of the
+// page's content, up to 1280, and shows it zoomed out so that all of it is
+// seen: shrinkToFitContent() in WebKit's WebPageIOS.mm, whose numbers these
+// are. Chrome leaves a page whose tag says initial-scale=1 at the screen's
+// width, as an Android tablet does, and the picture lost what lies right of
+// it: the last buttons of the menu, on a site whose desktop version is 1200
+// wide. A page that overflows by more once it is wider, as one of 130vw does,
+// is put back as it was, there and here.
+const FIT = { over: 20, layout: 1280, content: 1920 };
+const SET_VIEWPORT = `((content) => {
+  const tag = [...document.querySelectorAll('meta[name="viewport" i][content]')].pop();
+  if (!tag) return null;
+  const said = tag.getAttribute("content");
+  tag.setAttribute("content", content);
+  return said;
+})`;
+
+async function shrinkToFit(tab, device) {
+  const before = await metrics(tab);
+  const over = before.contentWidth - before.visualWidth;
+  if (over <= FIT.over || before.contentWidth > FIT.content) return;
+  // The width the page is laid out at, which a page of its own width named
+  // in the tag has above the most already.
+  if ((await evaluate(tab, "document.documentElement.clientWidth", device.width)) >= FIT.layout) return;
+  const width = Math.min(FIT.layout, before.contentWidth);
+  const say = async (content) => {
+    const said = await evaluate(tab, `${SET_VIEWPORT}(${JSON.stringify(content)})`, null);
+    if (said !== null) await settle(tab, 6_000);
+    return said;
+  };
+  const said = await say(`width=${width}, initial-scale=${device.width / width}`);
+  if (said === null) return;
+  const after = await metrics(tab);
+  // The browser reads a tag again only when its words are others.
+  if (after.contentWidth - after.visualWidth > over) await say(`${said} `);
+  else if (after.contentWidth - width > FIT.over) await say(`width=${width}, initial-scale=${device.width / after.contentWidth}`);
+}
+
 // The part of a visit once its page is open: the waits, the clean-up and the
 // captures, and what decides whether a page the run picked is kept.
 // moved(): whether the page has committed another document since this part
@@ -1444,6 +1482,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
   let view = await waitForView(tab, nav, page.url, page.busy, opened);
   let loaded = await waitForContent(tab, 20_000);
   await settle(tab, 6_000);
+  if (group.device.agent === "ipad") await shrinkToFit(tab, group.device);
   const info = await readInfo(tab);
   if (moved()) return MOVED;
   if (check) {
@@ -1547,9 +1586,12 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
     }
     const m = await metrics(tab);
     // A phone page wider than the screen (no viewport tag, or content that
-    // overflows) is shown zoomed out, as a phone shows it: the first screen
-    // is the screen itself, and a whole page is fitted to its width.
-    const fit = Math.min(1, group.device.width / m.visualWidth);
+    // overflows) is shown zoomed out, as a phone shows it, and one whose tag
+    // names a width below the screen's zoomed in: the first screen is the
+    // screen itself, and a whole page is fitted to its width. The second was
+    // read as not zoomed at all, so its headings' boxes stood too far left
+    // and up and were too small, and its whole page came narrower than 720.
+    const fit = m.zoom;
     if (!shot.full) {
       const scale = shot.scale || group.device.scale;
       let png;
