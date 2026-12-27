@@ -127,7 +127,7 @@ test("a folder whose name no disk takes, given by --out or named after a long ho
 // one, and a run makes paths of its own in the folder it saves in: its part
 // folder, and in it an earlier run's pictures or a demo's frames, counted
 // from the code (see pathsOf() in lib/options.js). build() judges whole
-// paths: the folder --out gives, taken at 3918 bytes for the screenshots
+// paths: the folder --out gives, taken at 3916 bytes for the screenshots
 // and at 4031 for a demo and refused a byte past, and a demo's steps file
 // and background picture and the manifest file of --pwa-check, taken at
 // 4095 and refused at 4096, each in letters of two bytes and of four, in
@@ -139,17 +139,17 @@ test("a folder whose name no disk takes, given by --out or named after a long ho
 // folder, at the folder of a demo's frames, or as it was made at 4096; a
 // steps file of 4096 bytes in Node's words within the kit's, a background
 // as "no such picture file" and a manifest file as "ENAMETOOLONG." alone.
-test("build() holds the folder a run saves in to 4095 bytes less the room the run writes in it, 3918 for the screenshots and 4031 for a demo, and a file it reads to 4095, as whole paths, and a name in each to 255 characters", () => {
+test("build() holds the folder a run saves in to 4095 bytes less the room the run writes in it, 3916 for the screenshots and 4031 for a demo, and a file it reads to 4095, as whole paths, and a name in each to 255 characters", () => {
   const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
   const bytes = (text) => Buffer.byteLength(text);
   const taken = (object) => build(readObject(object));
   const refused = (object, words) => assert.throws(() => taken(object), (err) => err.message === words && err.exitCode === 1, words.slice(0, 80));
-  const writes = (demo) => `${demo ? "the demo writes" : "the screenshots write"} paths up to ${demo ? 64 : 177} bytes longer in it, past the 4095 a path may have: give a folder whose whole path takes ${demo ? 4031 : 3918} bytes at most`;
+  const writes = (demo) => `${demo ? "the demo writes" : "the screenshots write"} paths up to ${demo ? 64 : 179} bytes longer in it, past the 4095 a path may have: give a folder whose whole path takes ${demo ? 4031 : 3916} bytes at most`;
   const past = (option, value, what) => `${option} ${cut(value)} is ${bytes(value)} bytes as a whole path, longer than the 4095 a path may have: give ${what} whose whole path takes 4095 bytes at most`;
   for (const fill of ["é", "🙂"]) {
-    taken(S("https://acme.com", { out: exact(OUT, 3918, fill) }));
-    const shots = exact(OUT, 3919, fill);
-    refused(S("https://acme.com", { out: shots }), `--out ${cut(shots)} is 3919 bytes as a whole path, and ${writes(false)}`);
+    taken(S("https://acme.com", { out: exact(OUT, 3916, fill) }));
+    const shots = exact(OUT, 3917, fill);
+    refused(S("https://acme.com", { out: shots }), `--out ${cut(shots)} is 3917 bytes as a whole path, and ${writes(false)}`);
     taken(D("https://acme.com", { out: exact(OUT, 4031, fill) }));
     const demo = exact(OUT, 4032, fill);
     refused(D("https://acme.com", { out: demo }), `--out ${cut(demo)} is 4032 bytes as a whole path, and ${writes(true)}`);
@@ -196,7 +196,7 @@ test("a path from the folder a run starts in, and the folder by default there, a
   const bytes = (text) => Buffer.byteLength(text);
   const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-paths-"));
   const env = { ...process.env, CHROME_PATH: path.join(root, "no-browser"), FFMPEG_PATH: path.join(root, "no-ffmpeg") };
-  const writes = (demo) => `${demo ? "the demo writes" : "the screenshots write"} paths up to ${demo ? 64 : 177} bytes longer in it, past the 4095 a path may have: give a folder whose whole path takes ${demo ? 4031 : 3918} bytes at most`;
+  const writes = (demo) => `${demo ? "the demo writes" : "the screenshots write"} paths up to ${demo ? 64 : 179} bytes longer in it, past the 4095 a path may have: give a folder whose whole path takes ${demo ? 4031 : 3916} bytes at most`;
   const past = (option, value, whole, what) => `${option} ${cut(value)} is ${bytes(whole)} bytes as a whole path, longer than the 4095 a path may have: give ${what} whose whole path takes 4095 bytes at most`;
   // A folder of n bytes as a whole path, made, and a name of k bytes.
   const folder = (n, fill) => {
@@ -234,19 +234,19 @@ test("a path from the folder a run starts in, and the folder by default there, a
   };
   try {
     for (const fill of ["é", "🙂"]) {
-      // --out from a folder of 3800 bytes, for the screenshots: 3918 and
-      // 3919 bytes as a whole path; for a demo, from one of 3900: 4031 and
+      // --out from a folder of 3800 bytes, for the screenshots: 3916 and
+      // 3917 bytes as a whole path; for a demo, from one of 3900: 4031 and
       // 4032.
       const shots = folder(3800, fill);
       const shot = (k) => word(k, fill);
-      taken(shots, ["acme.com", "--out", shot(117)], { url: "acme.com", out: shot(117) }, /CHROME_PATH/);
-      refused(shots, ["acme.com", "--out", shot(118)], { url: "acme.com", out: shot(118) }, "easyscreenshotkit", `--out ${cut(shot(118))} is 3919 bytes as a whole path, and ${writes(false)}`);
+      taken(shots, ["acme.com", "--out", shot(115)], { url: "acme.com", out: shot(115) }, /CHROME_PATH/);
+      refused(shots, ["acme.com", "--out", shot(116)], { url: "acme.com", out: shot(116) }, "easyscreenshotkit", `--out ${cut(shot(116))} is 3917 bytes as a whole path, and ${writes(false)}`);
       const demos = folder(3900, fill);
       taken(demos, ["demo", "acme.com", "--out", shot(130)], { command: "demo", url: "acme.com", out: shot(130) }, /FFMPEG_PATH/);
       refused(demos, ["demo", "acme.com", "--out", shot(131)], { command: "demo", url: "acme.com", out: shot(131) }, "easyscreenshotkit demo", `--out ${cut(shot(131))} is 4032 bytes as a whole path, and ${writes(true)}`);
       // The folder by default, from a folder one byte longer than it may be.
       for (const [demo, kitName] of [[false, "easyscreenshotkit-acme.com"], [true, "easyscreenshotkit-demo-acme.com"]]) {
-        const most = demo ? 4031 : 3918;
+        const most = demo ? 4031 : 3916;
         const at = folder(most - kitName.length - 1, fill);
         const over = folder(most - kitName.length, fill);
         const argv = demo ? ["demo", "acme.com"] : ["acme.com"];
@@ -478,7 +478,7 @@ test("the work says a path the system refuses as too long is too long, in the ki
 // the longest name the screenshots give one, or a demo's
 // frames/compose.html. A picture's name is its page's number, up to 4
 // digits, its slug, whose longest slugOf() gives here, 93 characters, with
-// -<k> for a slug taken, its size, mobile-full the longest, and -dark.
+// -<k> for a slug taken, its size, iphone-medium the longest, and -dark.
 test("the room the folder a run saves in leaves is the longest path the run makes in it, counted from the code", () => {
   const { slugOf, PICTURE_NAME_MOST } = require("../skills/easyscreenshotkit/scripts/lib/shots");
   const { ROOM, OUT_MOST } = require("../skills/easyscreenshotkit/scripts/lib/options");
@@ -486,8 +486,8 @@ test("the room the folder a run saves in leaves is the longest path the run make
   const longest = [`https://acme.com/${words}/${words}.html#/${words}/фикус`, `https://acme.com/${"z".repeat(300)}#/${"q".repeat(300)}/植物`].map((url) => slugOf(url, "https://acme.com/"));
   assert.deepEqual(longest.map((slug) => slug.length), [93, 93]);
   assert.ok(longest.every((slug) => /^[a-z0-9-]+$/.test(slug)));
-  assert.equal(PICTURE_NAME_MOST, `1012-${longest[0]}-1012-mobile-full-dark.png`.length);
+  assert.equal(PICTURE_NAME_MOST, `1012-${longest[0]}-1012-iphone-medium-dark.png`.length);
   const part = ".easyscreenshotkit-part-4294967295-0123abcd";
   assert.deepEqual(ROOM, { screenshots: `/${part}/earlier/`.length + PICTURE_NAME_MOST, demo: `/${part}/frames/compose.html`.length });
-  assert.deepEqual(OUT_MOST, { screenshots: 3918, demo: 4031 });
+  assert.deepEqual(OUT_MOST, { screenshots: 3916, demo: 4031 });
 });

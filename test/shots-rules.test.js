@@ -1850,25 +1850,25 @@ test("the browser starts in its profile, never in the folder the run started in,
   }
 });
 
-// The folder a run saves in takes 3918 bytes as a whole path for the
+// The folder a run saves in takes 3916 bytes as a whole path for the
 // screenshots and 4031 for a demo (see pathsOf() in lib/options.js), the
 // room left in it the longest path a run makes there. Here the screenshots
-// save in a folder of exactly 3918 bytes that holds an earlier run with a
+// save in a folder of exactly 3916 bytes that holds an earlier run with a
 // picture of the longest name a later run puts aside,
-// 99-<slug of 98>-mobile-full-dark.png, which commit() moves to earlier/ in
+// 99-<slug of 98>-iphone-medium-dark.png, which commit() moves to earlier/ in
 // the part folder, 4090 bytes as a whole path with a pid of 7 digits; and a
 // demo with its GIF saves in one of exactly 4031 bytes, where its frames'
 // page, frames/compose.html in the part folder, takes 4092. Both are saved.
-test("the screenshots save in a folder of 3918 bytes as a whole path, putting aside an earlier run's picture of the longest name, and a demo saves in one of 4031", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 300_000 }, async () => {
+test("the screenshots save in a folder of 3916 bytes as a whole path, putting aside an earlier run's picture of the longest name, and a demo saves in one of 4031", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 300_000 }, async () => {
   const root = tempDir();
   const { server, origin } = await serve((req, res) => {
     if (req.url !== "/") return res.writeHead(404).end("not found");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(simple("Home"));
   });
   try {
-    const shots = exact(root, 3918, "é");
+    const shots = exact(root, 3916, "é");
     fs.mkdirSync(shots, { recursive: true });
-    const earlier = `99-${"s".repeat(98)}-mobile-full-dark.png`;
+    const earlier = `99-${"s".repeat(98)}-iphone-medium-dark.png`;
     fs.writeFileSync(path.join(shots, "manifest.json"), JSON.stringify({ version: 1, tool: "easyscreenshotkit 0.1.5", pages: [] }));
     fs.writeFileSync(path.join(shots, earlier), "an earlier run's picture");
     const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--out", shots]);

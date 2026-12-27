@@ -31,8 +31,10 @@ Options:
                     most 12); each --page is taken even past it
   --page <path>     take this page too, e.g. --page /pricing, or a view of an
                     app such as '/app/#/plants' (repeat for more)
-  --sizes <list>    desktop, mobile, iphone, full, mobile-full or WxH, each with
-                    an optional @scale (default: desktop,mobile,full)
+  --sizes <list>    desktop, mobile, iphone, iphone-medium, duo-outer,
+                    duo-inner, ipad, mac, chrome, full, mobile-full or WxH,
+                    each with an optional @scale (default:
+                    desktop,mobile,full)
   --theme <name>    light, dark or both (default: light)
   --lang <code>     the site's version in this language, when it has one
   --hide <css>      hide one more element (repeat for more)
@@ -60,9 +62,13 @@ parameters it refuses, is left as it was, and the refusal says so. A
 value of --pwa-check without a scheme, which names a file where one of
 that name is there, is judged once the file has gone.
 
-Sizes: desktop is 1600x900 at 2x, mobile 360x640 at 3x (1080x1920), iphone
-440x956 at 3x (1320x2868), full the whole page at 1x, mobile-full the whole
-phone page at 2x. 1270x760@2 is a Product Hunt gallery image.
+Sizes: desktop is 1600x900 at 2x, mobile 360x640 at 3x (1080x1920, Google
+Play's), full the whole page at 1x, mobile-full the whole phone page at 2x.
+The App Store's are iphone-medium (1206x2622), which it asks every iPhone
+app for, iphone (1320x2868), the large one, duo-outer (1398x2034) and
+duo-inner (2007x2853), iPhone Duo's two displays, ipad (2064x2752) and mac
+(2880x1800); chrome (1280x800) is the Chrome Web Store's. 1270x760@2 is a
+Product Hunt gallery image.
 
 --hide takes a CSS selector, as .cookie-bar or '#chat, .promo', which is a
 rule of its own on the page: one that holds a comment or a control

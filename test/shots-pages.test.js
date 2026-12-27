@@ -2526,6 +2526,77 @@ test("one page on an iPhone and a custom size, in the dark", { skip: noBrowser, 
   }
 });
 
+// The stores' sizes as a run saves them, in the pixels the stores' pages
+// name (see STORE_PICTURES in cli.test.js) and with no alpha channel, which
+// the App Store refuses, under a page that paints no ground of its own too.
+// The site is asked as an iPhone, or as Safari on an iPad asks, which names
+// itself a Mac and is told from one by its touch screen, or as the desktop's
+// Chrome. Until 0.3.0 the medium iPhone came as 402x874@3 alone, which the
+// site was asked for as an Android phone.
+test("the App Store's and the Chrome Web Store's sizes, in their pixels, with no alpha channel, each asked for as its device", { skip: noBrowser, timeout: 150_000 }, async () => {
+  const windows = [];
+  const { server, origin } = await serve((req, res) => {
+    const url = new URL(req.url, "http://site");
+    if (url.pathname === "/window") {
+      windows.push({ ...Object.fromEntries(url.searchParams), agent: req.headers["user-agent"] });
+      return res.writeHead(204).end();
+    }
+    if (url.pathname !== "/") return res.writeHead(404).end("not found");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><title>Rain</title><meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>html,body{background:transparent}</style></head><body><h1>No watering tonight</h1><p>8.4 mm since midnight.</p>
+      <script>fetch("/window?" + new URLSearchParams({ wide: innerWidth, high: innerHeight, scale: devicePixelRatio, touch: navigator.maxTouchPoints, platform: navigator.platform }))</script></body></html>`);
+  });
+  const dir = path.join(tempDir(), "shots");
+  try {
+    const { manifest } = await takeShots(`${origin}/`, { dir, pages: 1, sizes: "iphone-medium,duo-outer,duo-inner,ipad,mac,chrome", timeLimit: 120_000 });
+    const [home] = manifest.pages;
+    assert.deepEqual(
+      home.shots.map(({ file, width, height, cssWidth, cssHeight }) => [file, width, height, cssWidth, cssHeight]),
+      [
+        ["01-home-iphone-medium.png", 1206, 2622, 402, 874],
+        ["01-home-duo-outer.png", 1398, 2034, 466, 678],
+        ["01-home-duo-inner.png", 2007, 2853, 669, 951],
+        ["01-home-ipad.png", 2064, 2752, 1032, 1376],
+        ["01-home-mac.png", 2880, 1800, 1440, 900],
+        ["01-home-chrome.png", 1280, 800, 1280, 800],
+      ],
+    );
+    for (const { file, width, height } of home.shots) {
+      // A PNG's header: its size, 8 bits a colour, and 2 for colours with no
+      // alpha channel.
+      const head = fs.readFileSync(path.join(dir, file)).subarray(0, 33);
+      assert.deepEqual([head.readUInt32BE(16), head.readUInt32BE(20), head[24], head[25]], [width, height, 8, 2], file);
+    }
+    assert.deepEqual(
+      manifest.sizes.map(({ size, width, height, scale, device }) => [size, width, height, scale, device]),
+      [
+        ["iphone-medium", 402, 874, 3, "iphone"],
+        ["duo-outer", 466, 678, 3, "iphone"],
+        ["duo-inner", 669, 951, 3, "iphone"],
+        ["ipad", 1032, 1376, 2, "ipad"],
+        ["mac", 1440, 900, 2, "desktop"],
+        ["chrome", 1280, 800, 1, "desktop"],
+      ],
+    );
+    const seen = (wide) => windows.find((each) => each.wide === String(wide));
+    for (const wide of [402, 466, 669]) {
+      assert.match(seen(wide).agent, /^Mozilla\/5\.0 \(iPhone; CPU iPhone OS [\d_]+ like Mac OS X\) .* Mobile\/\w+ Safari\/[\d.]+$/);
+      assert.deepEqual([seen(wide).platform, seen(wide).touch, seen(wide).scale], ["iPhone", "5", "3"]);
+    }
+    assert.match(seen(1032).agent, /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X [\d_]+\) AppleWebKit\/[\d.]+ \(KHTML, like Gecko\) Version\/[\d.]+ Safari\/[\d.]+$/);
+    assert.deepEqual([seen(1032).platform, seen(1032).touch, seen(1032).scale], ["MacIntel", "5", "2"]);
+    for (const wide of [1440, 1280]) {
+      assert.match(seen(wide).agent, / Chrome\/[\d.]+ Safari\/[\d.]+$/);
+      assert.equal(seen(wide).touch, "0");
+    }
+    const report = fs.readFileSync(path.join(dir, "SCREENSHOTS.md"), "utf8");
+    for (const words of ["medium iPhone", "iPhone Duo, outer display", "iPhone Duo, inner display", "iPad", "Mac", "Chrome Web Store"]) assert.ok(report.includes(`| first screen, ${words} |`), `${words}\n${report}`);
+  } finally {
+    server.close();
+    fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+  }
+});
+
 test("--pwa: screenshots for a web app manifest, cleaned like the rest, and the site's own manifest read", { skip: noBrowser, timeout: 150_000 }, async () => {
   const { server, origin } = await fixture();
   const dir = path.join(tempDir(), "shots");

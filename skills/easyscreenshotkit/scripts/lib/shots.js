@@ -47,13 +47,42 @@ const version = require("./version");
 // The devices a size names. Desktop at 1600x900 shows a site's full menu
 // (narrower windows hide it behind a button); 2x keeps small text sharp for
 // image and video models. A phone is 9:16, the shape of a vertical video and
-// of Google Play's screenshots; an iPhone is the App Store's 6.9" size.
+// of Google Play's screenshots. The others are the sizes the App Store and
+// the Chrome Web Store take, in points and at the scale of the device, as the
+// stores' pages stood on 27 December 2026: the iPhone's large display
+// (1320x2868) and its medium one (1206x2622), which Apple asks every iPhone
+// app for; iPhone Duo's outer (1398x2034) and inner display (2007x2853), asked
+// for from April 2027 on; the 13" iPad (2064x2752), asked for where the app
+// runs on iPad; a Mac app's 2880x1800; and an extension's 1280x800. A size of
+// its own as narrow as an iPhone, such as 402x874@3, is an Android phone to
+// the site.
 const DEVICES = {
   desktop: { width: 1600, height: 900, scale: 2, mobile: false, touch: false, agent: "desktop" },
   mobile: { width: 360, height: 640, scale: 3, mobile: true, touch: true, agent: "android" },
   iphone: { width: 440, height: 956, scale: 3, mobile: true, touch: true, agent: "iphone" },
+  "iphone-medium": { width: 402, height: 874, scale: 3, mobile: true, touch: true, agent: "iphone" },
+  "duo-outer": { width: 466, height: 678, scale: 3, mobile: true, touch: true, agent: "iphone" },
+  "duo-inner": { width: 669, height: 951, scale: 3, mobile: true, touch: true, agent: "iphone" },
+  ipad: { width: 1032, height: 1376, scale: 2, mobile: true, touch: true, agent: "ipad" },
+  mac: { width: 1440, height: 900, scale: 2, mobile: false, touch: false, agent: "desktop" },
+  chrome: { width: 1280, height: 800, scale: 1, mobile: false, touch: false, agent: "desktop" },
 };
-const SIZE_WORDS = { desktop: "first screen, desktop", mobile: "first screen, phone", iphone: "first screen, iPhone", full: "whole page, desktop", "mobile-full": "whole page, phone" };
+const SIZE_WORDS = {
+  desktop: "first screen, desktop",
+  mobile: "first screen, phone",
+  iphone: "first screen, iPhone",
+  "iphone-medium": "first screen, medium iPhone",
+  "duo-outer": "first screen, iPhone Duo, outer display",
+  "duo-inner": "first screen, iPhone Duo, inner display",
+  ipad: "first screen, iPad",
+  mac: "first screen, Mac",
+  chrome: "first screen, Chrome Web Store",
+  full: "whole page, desktop",
+  "mobile-full": "whole page, phone",
+};
+// The names --sizes takes, in the order the kit's texts list them.
+const SIZE_NAMES = Object.keys(SIZE_WORDS);
+const SIZE_FORM = new RegExp(`^(${SIZE_NAMES.join("|")}|(\\d{3,4})x(\\d{3,4}))(?:@(\\d+(?:\\.\\d+)?)x?)?$`);
 // A whole page stops here: an endless feed would otherwise never end.
 const MAX_HEIGHT = 15_000;
 
@@ -71,8 +100,8 @@ function parseSizes(text) {
   const wholes = [];
   let firstDesktop = "";
   for (const name of names) {
-    const m = /^(desktop|mobile|iphone|full|mobile-full|(\d{3,4})x(\d{3,4}))(?:@(\d+(?:\.\d+)?)x?)?$/.exec(name);
-    if (!m) throw new Error(`Unknown size: ${cutText(name)}. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale`);
+    const m = SIZE_FORM.exec(name);
+    if (!m) throw new Error(`Unknown size: ${cutText(name)}. Use ${SIZE_NAMES.join(", ")} or WxH, each with an optional @scale`);
     const scale = m[4] === undefined ? null : Number(m[4]);
     if (scale !== null && !(scale >= 0.5 && scale <= 4)) throw new Error(`${cutText(name)}: a scale goes from 0.5 to 4`);
     if (m[1] === "full" || m[1] === "mobile-full") {
@@ -348,11 +377,11 @@ function slugOf(raw, home) {
 // --page (options.js ITEMS_MOST); its slug, 98 at most, 40 of its path's
 // words and 40 of its route's (slugWords()), view- and 6 hex digits
 // (slugOf()), and -<k> for a slug another page took, k up to 1012 (keep()
-// in takeShots()); its size, 11 at most (mobile-full, longer than any WxH,
+// in takeShots()); its size, 13 at most (iphone-medium, longer than any WxH,
 // parseSizes()); and -dark. All of it ASCII, so as many bytes as
 // characters. options.js holds the folder a run saves in to the room it
 // leaves for such a name.
-const PICTURE_NAME_MOST = 4 + 1 + (40 + 1 + 40 + 1 + 11 + 5) + 1 + 11 + "-dark.png".length;
+const PICTURE_NAME_MOST = 4 + 1 + (40 + 1 + 40 + 1 + 11 + 5) + 1 + Math.max(...SIZE_NAMES.map((name) => name.length)) + "-dark.png".length;
 
 // The keys a page kept is known by, so another address for it is not taken
 // again, and the address its files are named after. A page asked for with

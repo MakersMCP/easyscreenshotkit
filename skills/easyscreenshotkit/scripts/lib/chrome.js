@@ -2045,6 +2045,14 @@ function userAgentFor(device, chromeAgent) {
       platform: "iPhone",
     };
   }
+  // Safari on an iPad asks a site for its desktop version, as a Mac's does,
+  // and a script tells it from one by its touch screen alone.
+  if (device.agent === "ipad") {
+    return {
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15",
+      platform: "MacIntel",
+    };
+  }
   // Headless Chrome says "HeadlessChrome" in its user agent, and some sites
   // answer that with a stripped page; the tab says "Chrome", as the same
   // browser with a window would.

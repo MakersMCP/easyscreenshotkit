@@ -32,7 +32,7 @@ const CASES = [
   ["a size given twice, once with a leading zero", S("https://example.com", { sizes: "0800x0600,800x600" }), "800x600 is given twice in --sizes"],
   ["a size too narrow", S("https://example.com", { sizes: "200x720" }), "200x720: width and height go from 240 to 3840"],
   ["a scale past 4", S("https://example.com", { sizes: "desktop@4.5" }), "desktop@4.5: a scale goes from 0.5 to 4"],
-  ["an unknown size", S("https://example.com", { sizes: "tablet" }), "Unknown size: tablet. Use desktop, mobile, iphone, full, mobile-full or WxH, each with an optional @scale"],
+  ["an unknown size", S("https://example.com", { sizes: "tablet" }), "Unknown size: tablet. Use desktop, mobile, iphone, iphone-medium, duo-outer, duo-inner, ipad, mac, chrome, full, mobile-full or WxH, each with an optional @scale"],
   ["sizes of nothing but white space", S("https://example.com", { sizes: " " }), "--sizes needs at least one size"],
   ["a page on another port", S("http://127.0.0.1:4000/", { page: ["http://localhost:4001/about"] }), "--page http://localhost:4001/about is not a page of `127.0.0.1`"],
   ["a page of another site", S("https://acme.com", { page: ["https://other.example.com/x"] }), "--page https://other.example.com/x is not a page of `acme.com`"],
@@ -124,13 +124,13 @@ function exact(base, n, fill = "a", last = "") {
 
 // Calls at the edges of the bounds of the paths a run takes, as whole
 // paths, which build() judges (see pathsOf() in lib/options.js): the folder
-// a run saves in, taken at 3918 bytes for the screenshots and 4031 for a
+// a run saves in, taken at 3916 bytes for the screenshots and 4031 for a
 // demo and refused a byte past, and a demo's steps file and background
 // picture and the manifest file of --pwa-check, taken at 4095 and refused
 // at 4096, each in letters of two bytes and of four; and a relative path,
 // which build() leaves to the run, as it reads no folder.
 const PATHS = [
-  ...[3918, 3919].flatMap((n) => ["é", "🙂"].map((fill) => S("https://acme.com", { out: exact(OUT, n, fill) }))),
+  ...[3916, 3917].flatMap((n) => ["é", "🙂"].map((fill) => S("https://acme.com", { out: exact(OUT, n, fill) }))),
   ...[4031, 4032].flatMap((n) => ["é", "🙂"].map((fill) => D("https://acme.com", { out: exact(OUT, n, fill) }))),
   ...[4095, 4096].flatMap((n) => [
     D("https://acme.com", { steps: exact(OUT, n, "é", "steps.yaml") }),

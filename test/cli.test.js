@@ -661,6 +661,47 @@ test("sizes: devices with their scales, whole pages on the first desktop size or
   assert.throws(() => parseSizes("100x100"), /240 to 3840/);
 });
 
+// The words of a size the kit does not know, with every size it takes.
+const SIZES_TAKEN = "Use desktop, mobile, iphone, iphone-medium, duo-outer, duo-inner, ipad, mac, chrome, full, mobile-full or WxH, each with an optional @scale";
+// The pictures the stores take, in pixels, from their own pages as they
+// stood on 27 December 2026: Apple's screenshot specifications
+// (developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications)
+// and the Chrome Web Store's images (developer.chrome.com/docs/webstore/images).
+// Until 0.3.0 the medium iPhone, which Apple asks every iPhone app for, came
+// as 402x874@3 alone, and to the site that window was an Android phone.
+const STORE_PICTURES = {
+  iphone: [1320, 2868],
+  "iphone-medium": [1206, 2622],
+  "duo-outer": [1398, 2034],
+  "duo-inner": [2007, 2853],
+  ipad: [2064, 2752],
+  mac: [2880, 1800],
+  chrome: [1280, 800],
+};
+test("sizes: the stores' own, each in the pixels its store takes and as the device it is for", () => {
+  const groups = parseSizes(Object.keys(STORE_PICTURES).join(","));
+  assert.deepEqual(Object.fromEntries(groups.map(({ key, device }) => [key, [device.width * device.scale, device.height * device.scale]])), STORE_PICTURES);
+  assert.deepEqual(
+    groups.map(({ key, device, shots }) => [key, device.agent, device.mobile, device.touch, shots]),
+    [
+      ["iphone", "iphone", true, true],
+      ["iphone-medium", "iphone", true, true],
+      ["duo-outer", "iphone", true, true],
+      ["duo-inner", "iphone", true, true],
+      ["ipad", "ipad", true, true],
+      ["mac", "desktop", false, false],
+      ["chrome", "desktop", false, false],
+    ].map(([key, ...device]) => [key, ...device, [{ size: key, full: false }]]),
+  );
+  // A whole page is taken at the first desktop's width, the Mac's here, and
+  // never at an iPad's; a name in capitals and a scale of one's own hold as
+  // for every size.
+  assert.deepEqual(parseSizes("ipad,mac,full").map(({ key, shots }) => [key, shots.map((shot) => shot.size)]), [["ipad", ["ipad"]], ["mac", ["mac", "full"]]]);
+  assert.deepEqual(parseSizes("ipad,full").map(({ key }) => key), ["ipad", "desktop"]);
+  assert.deepEqual(parseSizes("iPhone-Medium@1, CHROME@2x").map(({ key, device }) => [key, device.width, device.scale]), [["iphone-medium", 402, 1], ["chrome", 1280, 2]]);
+  for (const wrong of ["medium", "iphone-large", "duo", "ipad-13", "chrome-web-store"]) assert.throws(() => parseSizes(wrong), { message: `Unknown size: ${wrong}. ${SIZES_TAKEN}` });
+});
+
 test("addresses, page names and the site's name", () => {
   assert.equal(normalizeUrl("acme.com"), "https://acme.com/");
   // A #route stays; any other fragment goes, as an anchor always did, and
