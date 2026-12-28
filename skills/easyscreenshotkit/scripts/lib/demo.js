@@ -738,7 +738,8 @@ async function recordDemo(rawUrl, options, know) {
   // out, and said so; a visit step keeps whatever it is given.
   const notes = fragmentNotes(rawUrl || (script && script.url) || "", script ? [] : extra, asked, homeOf(asked));
   // The addresses the demo was given, whose user names and passwords no
-  // file tells, and those the demo went to.
+  // file tells, those it opens with the two (see signInFor() in chrome.js,
+  // which adds them here) and those the demo went to.
   const given = [asked, ...extra, ...(script ? script.steps.map((step) => step.url || "") : [])];
   if (script) know(script.url, ...given);
   const records = [];

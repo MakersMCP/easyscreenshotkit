@@ -40,8 +40,8 @@ const programs = require("./programs");
 // refusal of an option's value cuts it (lib/params.js cut()).
 const { cut: cutText } = require("./params");
 const { withoutUser, line, unsigned, mistyped, told, runWith } = require("./signed");
-const { saidBy, readAsPath, asNamed } = require("./signedin");
-const { hostShown } = require("./readurl");
+const { saidBy, withUserOf, readAsPath, asNamed } = require("./signedin");
+const { readUrl, hostShown } = require("./readurl");
 const version = require("./version");
 
 // The devices a size names. Desktop at 1600x900 shows a site's full menu
@@ -1762,14 +1762,18 @@ function savePwa(kept, run) {
 // the check's words it takes: named whole, a link to a manifest at an
 // address with a query of 8,000 characters, which answered 404, put a line
 // of 8,107 characters in the summary. site.manifest keeps the whole
-// address.
-async function checkSite(href, home, added, guard) {
+// address. given: the addresses the run opened with a user name and a
+// password (see signInFor() in chrome.js): the page names its manifest
+// without the two, and the kit reads it itself, so it is asked for with them.
+async function checkSite(href, home, added, guard, given = []) {
   if (!href) {
     return { site: null, note: `The home page links no web app manifest, so Chrome does not offer to install the site yet.${added ? " The screenshots in pwa/ are ready for when it has one." : ""}` };
   }
   let report;
   try {
-    report = await checkManifest({ url: href, site: true }, { guard });
+    const read = readUrl(href);
+    const signed = read && withUserOf(read, ...given);
+    report = await checkManifest({ url: signed && (signed.username || signed.password) ? signed.href : href, site: true }, { guard });
   } catch (err) {
     return { site: { manifest: href, error: err.message }, note: `The site's manifest could not be checked: ${err.message}` };
   }
@@ -2517,10 +2521,10 @@ async function takeSite(rawUrl, options) {
     if (themes.includes("dark")) notes.push("Dark captures use the page's own dark theme, through prefers-color-scheme. A site without one looks the same in both.");
     if (pwa) pwaSaved = savePwa(kept, run);
     // The addresses whose user names and passwords no file tells: the ones
-    // given and the ones they led to. The kit's own words, as a note, a
-    // reason or why a page was taken, are told with no such part of any
-    // address.
-    const signed = [asked, ...asks, ...kept.map((page) => page.url)];
+    // given, those opened with the two (see signInFor() in chrome.js) and the
+    // ones they led to. The kit's own words, as a note, a reason or why a
+    // page was taken, are told with no such part of any address.
+    const signed = [...chrome.given, ...kept.map((page) => page.url)];
     const reasons = (list) => list.map((one) => ({ ...one, ...(one.why ? { why: line(one.why) } : {}), ...(one.reason ? { reason: line(one.reason) } : {}) }));
     const tell = (value) => told(value, ...signed);
     manifest = tell({
@@ -2554,7 +2558,7 @@ async function takeSite(rawUrl, options) {
     });
     // The site's own manifest is read while the sheet is drawn: no browser
     // needed.
-    const siteCheck = pwaSaved ? checkSite(siteManifest, kept[0].url, pwaSaved.screenshots.length, chrome.guard) : null;
+    const siteCheck = pwaSaved ? checkSite(siteManifest, kept[0].url, pwaSaved.screenshots.length, chrome.guard, chrome.given) : null;
     log("Drawing the sheet");
     // The sheet takes a few seconds and is drawn even when the pages used up
     // the run's time. One that cannot be drawn is said so: the pages are

@@ -605,6 +605,10 @@ class Recorder {
     this.freshDue = false;
     this.quiet = false;
     this.url = "";
+    // The address with a user name and a password that a visit opened last,
+    // which the page it shows tells without them (see signInFor() in
+    // chrome.js): a visit after it to a path of that site is opened with them.
+    this.signedUrl = "";
     // The address of the main frame's document that came last, not from the
     // back/forward cache, as committedAt says when, and for Chrome's own
     // error page the address it could not open (see onDocument()).
@@ -2417,12 +2421,14 @@ class Recorder {
       // typed with a slash short and read as a path (see readAsPath() in
       // signedin.js). A whole address of the site with no user name and
       // password of its own is opened as a path is, with those of the page
-      // shown, or of the address given where the page shown is of another
-      // site.
+      // shown, or of the last visit that had them, or of the address given
+      // where those are of another site.
       let url;
       try {
         const read = new URL(step.url, /^https?:/i.test(this.url) ? this.url : this.base);
-        url = readAsPath(step.url, read) ? "" : withUserOf(read, this.url, this.base).href;
+        const opened = readAsPath(step.url, read) ? null : withUserOf(read, this.url, this.signedUrl, this.base);
+        if (opened && (opened.username || opened.password)) this.signedUrl = opened.href;
+        url = opened ? opened.href : "";
       } catch {
         url = "";
       }

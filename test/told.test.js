@@ -40,18 +40,21 @@ const USER = "ann:s3%20cr%40t";
 const TELLS = /\bann\b|2Fann|\bs3(?: |%)|cr(?:@|%(?:25)*40)t/i;
 
 // A page that names itself, its heading, a section and a link by its own
-// address as a script reads it, with the two, as it is and percent coded. The
-// link's page has a sign-in's name in its path and is no page of a tour.
-const selfNamed = (name) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${name}</title><link rel="manifest" href="/site.webmanifest"></head><body style="margin:0">
+// address with the two, as it is and percent coded. Its scripts read none of
+// them from document.URL (see signin.js), so its server writes the address into
+// it (self). The link's page has a sign-in's name in its path and is no page of
+// a tour.
+const selfNamed = (name, self) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${name}</title><link rel="manifest" href="/site.webmanifest"></head><body style="margin:0">
   <nav><a href="/features">Features</a> <a href="/pricing">Pricing</a></nav><h1>${name}</h1><input id="email" name="email"><h2 id="own"></h2><p>What Acme says on its page ${name}</p><div style="height:1700px"></div><h2 id="late"></h2><div style="height:900px"></div>
   <script>
-    document.title = "${name} at " + document.URL;
-    document.querySelector("#own").textContent = "Copy " + document.URL;
-    document.querySelector("#late").textContent = document.URL;
+    const self = ${JSON.stringify(self)};
+    document.title = "${name} at " + self;
+    document.querySelector("#own").textContent = "Copy " + self;
+    document.querySelector("#late").textContent = self;
     const share = document.createElement("a");
     share.id = "share";
-    share.href = "/share?u=" + encodeURIComponent(document.URL);
-    share.textContent = "Share " + document.URL;
+    share.href = "/share?u=" + encodeURIComponent(self);
+    share.textContent = "Share " + self;
     document.querySelector("nav").append(" ", share);
   </script></body></html>`;
 
@@ -69,7 +72,7 @@ async function behindPassword(t, extra = {}) {
     }
     const name = { "/": "Home", "/features": "Features", "/pricing": "Pricing", "/share": "Share" }[at];
     if (!name) return res.writeHead(404).end("not found");
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(selfNamed(name));
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(selfNamed(name, `http://${USER}@${req.headers.host}${req.url}`));
   });
   const dir = tempDir();
   t.after(() => {
@@ -436,7 +439,7 @@ test("an address that shares another one stays as it was given in manifest.json,
     asked.push(req.url);
     res.writeHead(req.url === "/lost.css" ? 404 : 200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><head><title>Share</title></head><body><h1>Shares</h1><p>Words of the page.</p>
       <script>
-        const form = new URLSearchParams({ of: document.URL }).toString();
+        const form = new URLSearchParams({ of: ${JSON.stringify(`http://ann+x:p,w;a&b+c@${req.headers.host}${req.url}`)} }).toString();
         document.title = "Share at " + form;
         document.body.append(Object.assign(document.createElement("img"), { src: "http://10.0.0.1/a.png?" + form }));
       </script></body></html>`);

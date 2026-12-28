@@ -21,6 +21,7 @@ const programs = require("./programs");
 const { wholePath } = require("./program");
 const { startedIn } = require("./pick");
 const { othersRename, makeTemp, isOurs, forgetTemp } = require("./temp");
+const { signIns } = require("./signin");
 
 const MAC = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -1253,8 +1254,9 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
     // profile: the folder they store it in (see STORED_MOST). guard: set by
     // the run, the rule for the addresses its pages may open (see address.js
     // and guardBrowser()). owners: by its id, the tab each tab, frame of a
-    // tab and window a page opened belongs to.
-    return { chrome: { pid: child.pid, browser, userAgent: String(version.userAgent || ""), close: end, watch, gone: () => lost, stalled: () => stalled, stored: () => stored, profile, guard: null, owners: new Map(), guarding: null } };
+    // tab and window a page opened belongs to. guarding, asking: see
+    // guardBrowser().
+    return { chrome: { pid: child.pid, browser, userAgent: String(version.userAgent || ""), close: end, watch, gone: () => lost, stalled: () => stalled, stored: () => stored, profile, guard: null, owners: new Map(), guarding: null, asking: 0 } };
   } catch {
     // No answer in the wait, an answer that refused, or a browser that
     // ended before it answered: its pipe closes a moment before it is
@@ -2250,10 +2252,19 @@ const HALTED = "easyscreenshotkit.loadStopped";
 // at once with the first one's error and the browser was never asked again.
 // The listeners go on once for the browser, so a request is not continued
 // or failed twice.
+// A browser that holds the user name and the password of a site (see
+// signin.js and signInFor()) is told to ask for them too, when the site
+// asks: the guard is turned on once more for it, which on Chrome 155 takes
+// the place of the first. With the documents it holds from then on all that
+// is asked of that site, as a page can be open to all while its style sheets
+// and data are not; what is no document goes on at once, for the proxy to
+// judge as ever. chrome.asking: how much it was told to ask for. One that
+// holds none is never told to ask.
 const QUICK = { fixed: true, watched: false };
 
 function guardBrowser(chrome, timeoutMs) {
-  if (chrome.guarding) return chrome.guarding;
+  const signed = chrome.signIns ? chrome.signIns.patterns : [];
+  if (chrome.guarding && chrome.asking >= signed.length) return chrome.guarding;
   const { browser, owners } = chrome;
   if (!chrome.guardHeard) {
     chrome.guardHeard = true;
@@ -2292,6 +2303,7 @@ function guardBrowser(chrome, timeoutMs) {
     });
     browser.on("Fetch.requestPaused", async (p) => {
       const go = () => void browser.send("Fetch.continueRequest", { requestId: p.requestId }, 10_000, QUICK).catch(() => {});
+      if (p.resourceType && p.resourceType !== "Document") return go();
       const url = String((p.request && p.request.url) || "");
       const owner = owners.get(p.frameId);
       if (p.responseStatusCode !== undefined || p.responseErrorReason !== undefined) {
@@ -2328,17 +2340,53 @@ function guardBrowser(chrome, timeoutMs) {
       if (known && known.tab) known.tab.emit(BARRED, { url, why, main: p.frameId === known.tab.targetId, window: Boolean(known.window), loader: p.networkId || "" });
       browser.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "Aborted" }, 10_000, QUICK).catch(() => {});
     });
+    browser.on("Fetch.authRequired", (p) => {
+      browser.send("Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse: chrome.signIns.answer(p) }, 10_000, QUICK).catch(() => {});
+    });
   }
   const turning = (async () => {
     await browser.send("Target.setDiscoverTargets", { discover: true }, timeoutMs);
     const documents = (requestStage) => ({ urlPattern: "*", resourceType: "Document", requestStage });
-    await browser.send("Fetch.enable", { patterns: [documents("Request"), documents("Response")] }, timeoutMs);
+    await browser.send("Fetch.enable", { patterns: [documents("Request"), documents("Response"), ...signed], ...(signed.length ? { handleAuthRequests: true } : {}) }, timeoutMs);
   })();
   chrome.guarding = turning;
+  chrome.asking = signed.length;
   turning.catch(() => {
     if (chrome.guarding === turning) chrome.guarding = null;
   });
   return turning;
+}
+
+// Has the browser take that order in ms, or fails with a sentence that says
+// so, by the time it had: it opened no page, and had not had the 60 s of a
+// window. reason, its short form; cut, whether the run's time made that
+// time shorter (see waitOf()).
+async function holdBrowser(chrome, ms, cut) {
+  try {
+    await guardBrowser(chrome, ms);
+  } catch (err) {
+    if (!err.timedOut || (chrome.stalled && chrome.stalled())) throw err;
+    const stopped = chrome.watch ? await chrome.watch() : null;
+    if (stopped) throw stopped;
+    const s = Math.max(1, Math.round(Math.max(1_000, Math.min(ms, timeLeft())) / 1000));
+    const said = `the browser did not take the order that holds its pages to the addresses the run opens in ${s} s`;
+    throw Object.assign(new Error(`${said.charAt(0).toUpperCase()}${said.slice(1)}. ${busy(cut)}`), { reason: said, cut });
+  }
+}
+
+// The address the browser opens in place of url: without a user name and a
+// password in it, which it is given as the site asks for them (see
+// signin.js), and told to ask for before the first such page of a site opens.
+// The tab's words about its page leave those two out as well (cdp.given, see
+// openTab()), where the page's own address no longer shows them: a link of a
+// page can hold others than the address the run was given.
+async function signInFor(chrome, url) {
+  const bare = chrome.signIns.openAs(url);
+  if (bare !== url && !chrome.given.includes(url)) chrome.given.push(url);
+  if (!chrome.signIns.any) return url;
+  const wait = waitOf(WINDOW_MS);
+  await holdBrowser(chrome, wait.ms, wait.cut);
+  return bare;
 }
 
 // A listener for UNREACHED that keeps a page's list of what the run's proxy
@@ -2477,21 +2525,8 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
   };
   chrome.browser.on("Target.targetCrashed", crashed);
   try {
-    if (chrome.guard) {
-      // A browser that did not take the order in its time is said so, by
-      // the time it had: it opened no window, and had not had 60 s.
-      const had = left();
-      try {
-        await guardBrowser(chrome, had);
-      } catch (err) {
-        if (!err.timedOut || (chrome.stalled && chrome.stalled())) throw err;
-        const stopped = chrome.watch ? await chrome.watch() : null;
-        if (stopped) throw stopped;
-        const s = Math.max(1, Math.round(Math.max(1_000, Math.min(had, timeLeft())) / 1000));
-        const said = `the browser did not take the order that holds its pages to the addresses the run opens in ${s} s`;
-        throw Object.assign(new Error(`${said.charAt(0).toUpperCase()}${said.slice(1)}. ${busy(wait.cut)}`), { reason: said, cut: wait.cut });
-      }
-    } else {
+    if (chrome.guard) await holdBrowser(chrome, left(), wait.cut);
+    else {
       // The guard has the browser tell of its tabs (see guardBrowser()); one
       // for the kit's own pages has none.
       await chrome.browser.send("Target.setDiscoverTargets", { discover: true }, left());
@@ -2501,10 +2536,13 @@ async function openTab(chrome, device, { lang = "", theme = "light", reducedMoti
     cdp = chrome.browser.session(sessionId);
     cdp.targetId = targetId;
     cdp.own = own;
-    // The addresses the run was given and the one the page landed on, whose
-    // user names and passwords what the page says is told without (see
+    // The addresses the run was given, those opened with a user name and a
+    // password (see signInFor()) and the one the page landed on, whose user
+    // names and passwords what the page says is told without (see
     // signedin.js saidBy()).
-    cdp.given = chrome.given || [];
+    cdp.given = chrome.given || (chrome.given = []);
+    chrome.signIns = chrome.signIns || signIns();
+    if (!own) cdp.signInFor = (url) => signInFor(chrome, url);
     cdp.guard = own ? null : chrome.guard || null;
     if (crashes.has(targetId)) crashed({ targetId });
     const tab = cdp;
@@ -3058,11 +3096,16 @@ const ERROR_PAGE_MS = 1_000;
 // another address, came after it, and a cookie the redirect set went with
 // it. A second failure of any kind ends as a first one does, in the same
 // words, and nothing is said of the first try.
-async function navigate(cdp, url) {
+//
+// A user name and a password in the address are given to the browser as the
+// site asks for them, on either try, and the address it opens, and so its
+// events and { url } here, have neither (see signInFor()).
+async function navigate(cdp, asked) {
+  const url = cdp.signInFor ? await cdp.signInFor(asked) : asked;
   const errorPage = cdp.own ? null : keepOut(cdp, url);
   try {
     for (let first = true; ; first = false) {
-      const dropped = await openOnce(cdp, url, first, first && errorPage ? errorPage.answered : null);
+      const dropped = await openOnce(cdp, url, cdp.own ? asked : shownAddress(asked), first, first && errorPage ? errorPage.answered : null);
       if (!dropped) break;
       await errorPage.wait();
     }
@@ -3162,20 +3205,20 @@ function keepOut(cdp, url) {
 // page's load event.
 //
 // The words name the address asked by its first 200 characters (shownUrl,
-// see shownAddress() in address.js), as they name one the site led to: a
-// tour's visit opens a page where a redirect landed it, and a run's later
-// window the address its first window landed on, so the address is often
-// one a site gave. Named whole, a tour's page that a redirect sent to a
-// path of 12,000 characters, answered with a download when the demo
-// visited it, made the demo's last line 12,135 characters long, and a page
-// a redirect sent to a query of 10,000 characters, answered with a download
-// in a later window, gave that window a note of 10,127 (Chrome 155). The
-// whole address is kept where it is compared, and in the words for a page
-// of the kit's own, a file of its run's folder, which no site gave.
-async function openOnce(cdp, url, first, onAnswer) {
+// the address navigate() was given, see shownAddress() in address.js), as
+// they name one the site led to: a tour's visit opens a page where a
+// redirect landed it, and a run's later window the address its first
+// window landed on, so the address is often one a site gave. Named whole,
+// a tour's page that a redirect sent to a path of 12,000 characters,
+// answered with a download when the demo visited it, made the demo's last
+// line 12,135 characters long, and a page a redirect sent to a query of
+// 10,000 characters, answered with a download in a later window, gave
+// that window a note of 10,127 (Chrome 155). The whole address is kept
+// where it is compared, and in the words for a page of the kit's own, a
+// file of its run's folder, which no site gave.
+async function openOnce(cdp, url, shownUrl, first, onAnswer) {
   const began = Date.now();
   cdp.stopped = null;
-  const shownUrl = cdp.own ? url : shownAddress(url);
   if (!cdp.own) {
     const why = cdp.guard ? await cdp.guard.refuses(url) : /^https?:$/i.test(protocolOf(url)) ? "" : NOT_WEB;
     if (why) throw Object.assign(new Error(`Could not open ${shownUrl}: it is ${why}.`), { refused: why });
