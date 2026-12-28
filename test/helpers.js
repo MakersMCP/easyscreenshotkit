@@ -556,7 +556,9 @@ async function urlsRead(body, which) {
 // for setTimeout and Date. The clock moves step ms at each turn of the event
 // loop while the call is under way, most ms at most, so each wait of the
 // kit's ends at the time it was set for, with no time taken and no load able
-// to move it, and the time a call took is exact.
+// to move it, and the time a call took is exact. While a file is read or
+// written the clock stands, as the disk's time is none of the clock's: the
+// most turns, all empty, took 31 ms on a machine whose disk was slower.
 async function onTestClock(t, call, { step = 10, most = 120_000 } = {}) {
   const turn = () => new Promise((resolve) => setImmediate(resolve));
   const started = Date.now();
@@ -565,10 +567,12 @@ async function onTestClock(t, call, { step = 10, most = 120_000 } = {}) {
     (value) => (end = { value }),
     (err) => (end = { err }),
   );
-  for (let moved = 0; moved <= most; moved += step) {
+  for (let moved = 0; moved <= most; ) {
     await turn();
     if (end) break;
+    if (process.getActiveResourcesInfo().some((what) => what.startsWith("FSReq"))) continue;
     t.mock.timers.tick(step);
+    moved += step;
   }
   if (!end) throw new Error(`the call was still under way ${most} ms in on the test's clock`);
   return { ...end, ms: Date.now() - started };
