@@ -21,6 +21,7 @@ const { takeShots, checkSite, DEVICES } = require("../skills/easyscreenshotkit/s
 const { makeDemo } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
+const { readSiteIndex, signedFor } = require("../skills/easyscreenshotkit/scripts/lib/pick");
 const { withUserOf, saidBy } = require("../skills/easyscreenshotkit/scripts/lib/signedin");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { ffmpeg } = require("./demo-helpers");
@@ -452,4 +453,75 @@ test("the manifest a page behind a sign-in links is read with both, at https too
     // A page shown that tells neither does not hide those of the address given.
     ["https://acme.example/b", ["https://acme.example/a", "https://ann:pw@acme.example/"], "https://ann:pw@acme.example/b"],
   ]) assert.equal(withUserOf(new URL(url), ...others).href, opened, url);
+});
+
+// robots.txt and the sitemaps are read by the kit itself (see readSiteIndex()
+// in pick.js). Read without the two, both answered 401 on a site that is
+// wholly behind the sign-in: a page robots.txt disallows was taken, and one
+// that only the sitemap names was never found.
+const map = (...urls) => (req, res) => res.writeHead(200, { "Content-Type": "application/xml" }).end(`<urlset>${urls.map((url) => `<url><loc>${url(req)}</loc></url>`).join("")}</urlset>`);
+const here = (at) => (req) => `http://${req.headers.host}${at}`;
+const hello = (name, links = '<a href="/">Home</a>') => (req, res) => res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><title>${name}</title><h1>${name}</h1><p>What ${name} says</p>${links}</html>`);
+
+test("robots.txt and the sitemaps of a site behind a sign-in are read with both, where the answer stays on its scheme, host and port, and no other origin gets them, by a redirect or by a sitemap named there", async (t) => {
+  const got = [];
+  const other = await serve((req, res) => {
+    got.push([req.url, req.headers.authorization]);
+    res.writeHead(200, { "Content-Type": "application/xml" }).end("<urlset></urlset>");
+  });
+  const elsewhere = (at) => `${other.origin}${at}`;
+  const site = await appSite({
+    "/robots.txt": (req, res) => res.writeHead(301, { Location: here("/robots/all.txt")(req) }).end(),
+    "/robots/all.txt": (req, res) => res.end(`User-agent: *\nDisallow: /secret\nSitemap: ${here("/index.xml")(req)}\nSitemap: ${elsewhere("/named.xml")}\n`),
+    "/index.xml": (req, res) => res.end(`<sitemapindex><sitemap><loc>${here("/page-map.xml")(req)}</loc></sitemap><sitemap><loc>${here("/away.xml")(req)}</loc></sitemap><sitemap><loc>${elsewhere("/listed.xml")}</loc></sitemap></sitemapindex>`),
+    "/page-map.xml": map(here("/pricing"), here("/secret")),
+    "/away.xml": (req, res) => res.writeHead(302, { Location: elsewhere("/led.xml") }).end(),
+  });
+  const dir = tempDir();
+  closing(t, dir, site.server, other.server);
+  // The run's rule opens both servers here, as it opens any two sites of the
+  // public internet.
+  const guard = { refuses: async () => "", lookupFor: () => undefined };
+  const read = (given) => readSiteIndex(site.origin, { guard, given, sitemapFiles: 6 });
+  const index = await read(`${withUser(site.origin)}/`);
+  assert.deepEqual(index.robots.rules.map((rule) => rule.path), ["/secret"]);
+  assert.deepEqual(index.urls, [`${site.origin}/pricing`, `${site.origin}/secret`]);
+  assert.deepEqual(got.map(([at]) => at).sort(), ["/led.xml", "/listed.xml", "/named.xml"]);
+  for (const [at, authorization] of got) assert.equal(authorization, undefined, at);
+  assert.ok(site.asked.every((one) => one.signed), JSON.stringify(site.asked));
+  // With none given, or those of another scheme, host or port, none go.
+  for (const given of ["", `${site.origin}/`, `${withUser(other.origin)}/`, `${withUser(site.origin.replace("http:", "https:"))}/`]) {
+    site.asked.length = 0;
+    assert.deepEqual((await read(given)).urls, [], given);
+    assert.ok(site.asked.length && site.asked.every((one) => one.bare), given);
+  }
+});
+
+// An http address can end at https on the same host, and the browser takes the
+// two along there (see openAs() in signin.js).
+test("the two of an http address go to that host at https as well, on the port it names or on 443, and those of an https one to no http address", () => {
+  const sent = (given, ...urls) => urls.map((url) => signedFor(given)(new URL(url)).authorization);
+  const two = `Basic ${Buffer.from("ann:p@ss").toString("base64")}`;
+  assert.deepEqual(sent("http://ann:p%40ss@acme.example/", "http://acme.example/robots.txt", "https://acme.example/robots.txt", "https://acme.example:8443/", "http://acme.example:8080/", "https://www.acme.example/"), [two, two, undefined, undefined, undefined]);
+  assert.deepEqual(sent("http://ann:p%40ss@acme.example:8080/", "http://acme.example:8080/", "https://acme.example:8080/", "https://acme.example/"), [two, two, undefined]);
+  assert.deepEqual(sent("https://ann:p%40ss@acme.example/", "https://acme.example/", "http://acme.example/"), [two, undefined]);
+  assert.deepEqual(sent("https://acme.example/", "https://acme.example/"), [undefined]);
+});
+
+test("a site behind a sign-in has the pages of its sitemap taken, and a page robots.txt disallows left out, by a run and by a demo's tour", { skip: noDemo, timeout: 280_000 }, async (t) => {
+  const site = await appSite({
+    "/": hello("Home", '<a href="/secret">Secret</a>'),
+    "/secret": hello("Secret"),
+    "/pricing": hello("Pricing"),
+    "/robots.txt": (req, res) => res.end("User-agent: *\nDisallow: /secret\n"),
+    "/sitemap.xml": map(here("/pricing"), here("/secret")),
+  });
+  const dir = tempDir();
+  closing(t, dir, site.server);
+  const { manifest } = await takeShots(`${withUser(site.origin)}/`, { dir: path.join(dir, "shots"), pages: 3, sizes: "desktop" });
+  assert.deepEqual(manifest.pages.map((page) => page.title), ["Home", "Pricing"]);
+  assert.deepEqual(manifest.skipped.map((skip) => skip.url), [`${site.origin}/secret`]);
+  const demo = await makeDemo(`${withUser(site.origin)}/`, { dir: path.join(dir, "demo"), pages: 3, gif: false });
+  assert.deepEqual(demo.manifest.pages.map((page) => page.title), ["Home", "Pricing"]);
+  assert.ok(!site.asked.some((one) => one.path === "/secret"), "asked for a page robots.txt disallows");
 });

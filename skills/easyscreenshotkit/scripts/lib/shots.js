@@ -2165,7 +2165,7 @@ async function takeSite(rawUrl, options) {
     // The home page, or only the address given when one page is asked for.
     const startUrl = wanted === 1 ? asked : home;
     log(`Opening ${startUrl}`);
-    const indexing = wanted > 1 ? readSiteIndex(new URL(home).origin, { guard: chrome.guard }).catch(() => ({ robots: null, urls: [] })) : Promise.resolve({ robots: null, urls: [] });
+    const indexing = wanted > 1 ? readSiteIndex(new URL(home).origin, { guard: chrome.guard, given: home }).catch(() => ({ robots: null, urls: [] })) : Promise.resolve({ robots: null, urls: [] });
     let start = newPage(startUrl, wanted === 1 && given ? "given" : "home", wanted === 1 && given ? "the address given" : "the home page");
     let begun = Date.now();
     let result = null;

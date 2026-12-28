@@ -1601,10 +1601,12 @@ async function guardFor(start) {
 // comes as Node.js reads a header, a byte a character, 16 KB at most, which
 // new URL() reads in a moment whatever it holds (0.2 ms for 16,000
 // characters past ASCII); the words name where it leads by its first
-// ADDRESS_SHOWN characters (see shownAddress()).
+// ADDRESS_SHOWN characters (see shownAddress()). headersFor(url): headers of
+// the one address alone, asked for each address on the way (see signedFor()
+// in pick.js).
 const REDIRECTS = 5;
 
-async function getChecked(raw, { guard, headers = {}, timeoutMs = 15_000, maxBytes = Infinity } = {}) {
+async function getChecked(raw, { guard, headers = {}, headersFor = () => ({}), timeoutMs = 15_000, maxBytes = Infinity } = {}) {
   const signal = AbortSignal.timeout(timeoutMs);
   if (!hostFits(raw)) throw new Error("its host is longer than DNS allows");
   let url = new URL(raw);
@@ -1614,7 +1616,7 @@ async function getChecked(raw, { guard, headers = {}, timeoutMs = 15_000, maxByt
       const reason = hop ? `it leads to ${shownAddress(url.href)}, which is ${why}` : `it is ${why}`;
       throw Object.assign(new Error(reason), { refused: reason, why, at: url.href });
     }
-    const res = await requestOf(url, { headers: { "accept-encoding": "gzip, deflate, br", ...headers }, lookup: guard.lookupFor(url.href), signal });
+    const res = await requestOf(url, { headers: { "accept-encoding": "gzip, deflate, br", ...headers, ...headersFor(url) }, lookup: guard.lookupFor(url.href), signal });
     const location = res.headers.location;
     if ([301, 302, 303, 307, 308].includes(res.statusCode) && location && hop < REDIRECTS) {
       res.resume();

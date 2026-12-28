@@ -19,6 +19,7 @@ const { TURN, pacer, timeLeft } = require("./time");
 const { UNSEEN } = require("./unseen");
 const { line } = require("./signed");
 const { withUserOf } = require("./signedin");
+const { signIns } = require("./signin");
 
 const fold = (text) =>
   String(text || "")
@@ -1621,9 +1622,9 @@ const FETCH_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit
 // robots.txt read as 500,000 bytes gave 2,000,000 bytes of text and 142,141
 // rules.
 // guard: the run's rule for the addresses it reads (see address.js), which
-// each redirect is held to as well.
-async function fetchText(url, { limit = 5_000_000, timeout = 8_000, guard } = {}) {
-  const res = await getChecked(url, { guard, headers: { "user-agent": FETCH_AGENT, accept: "*/*" }, timeoutMs: timeout, maxBytes: limit });
+// each redirect is held to as well. headersFor: see signedFor().
+async function fetchText(url, { limit = 5_000_000, timeout = 8_000, guard, headersFor } = {}) {
+  const res = await getChecked(url, { guard, headers: { "user-agent": FETCH_AGENT, accept: "*/*" }, headersFor, timeoutMs: timeout, maxBytes: limit });
   if (!res.ok) return "";
   let body = res.body;
   if (body[0] === 0x1f && body[1] === 0x8b) body = await gunzipStart(body, limit);
@@ -1662,18 +1663,39 @@ function gunzipStart(body, limit) {
   });
 }
 
+// The user name and the password of the address given for the files the kit
+// reads of that site itself, by the rule the browser gets them by (see
+// signin.js): a header for an address on its scheme, host and port, or on that
+// host at https where it is an http one, and none for any other, as one a
+// redirect leads to or a sitemap at another origin. In no address, so that no
+// word that names one can tell them. Read without them, robots.txt and the
+// sitemaps of a site that is wholly behind a sign-in both answered 401: a page
+// robots.txt disallows was taken, and one that only the sitemap names was not
+// found.
+function signedFor(given) {
+  const signs = signIns();
+  signs.openAs(given);
+  let asked = 0;
+  return ({ origin }) => {
+    const { username, password } = signs.answer({ requestId: asked++, authChallenge: { source: "Server", origin } });
+    return username === undefined ? {} : { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` };
+  };
+}
+
 // robots.txt and up to 500 addresses from the sitemaps, read with a time
 // limit; a site without them gives empty lists. guard: the run's rule for
 // the addresses it reads, the site's own by default: a sitemap robots.txt
 // names elsewhere is read only where the run may go. refused: the files it
 // did not read for that, each with where it was named and why, for the
-// run's notes (see indexNotes()).
-async function readSiteIndex(origin, { max = 500, sitemapFiles = 4, guard = null } = {}) {
+// run's notes (see indexNotes()). given: the address whose user name and
+// password go along to its own site (see signedFor()).
+async function readSiteIndex(origin, { max = 500, sitemapFiles = 4, guard = null, given = "" } = {}) {
   guard = guard || (await guardFor(origin));
+  const headersFor = signedFor(given);
   const refused = [];
   let robots = { sitemaps: [], rules: [] };
   try {
-    robots = parseRobots(await fetchText(`${origin}/robots.txt`, { limit: ROBOTS_BYTES, timeout: 6_000, guard }));
+    robots = parseRobots(await fetchText(`${origin}/robots.txt`, { limit: ROBOTS_BYTES, timeout: 6_000, guard, headersFor }));
   } catch (err) {
     // No robots.txt: nothing is off limits.
     if (err.refused) refused.push({ url: `${origin}/robots.txt`, from: "", reason: err.refused });
@@ -1691,7 +1713,7 @@ async function readSiteIndex(origin, { max = 500, sitemapFiles = 4, guard = null
     read++;
     let parsed;
     try {
-      parsed = parseSitemap(await fetchText(next, { timeout: 8_000, guard }));
+      parsed = parseSitemap(await fetchText(next, { timeout: 8_000, guard, headersFor }));
     } catch (err) {
       if (err.refused) refused.push({ url: next, from: from.get(next) || "", reason: err.refused });
       continue;
@@ -1777,6 +1799,6 @@ module.exports = {
   robotsAllows,
   parseSitemap,
   sitemapOrder,
-  readSiteIndex,
+  readSiteIndex, signedFor,
   indexNotes,
 };

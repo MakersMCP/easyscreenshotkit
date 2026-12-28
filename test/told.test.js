@@ -82,6 +82,18 @@ async function behindPassword(t, extra = {}) {
   return { origin, signed: origin.replace("//", `//${USER}@`), dir };
 }
 
+// robots.txt and a sitemap of that site, each read with the two (see
+// signedFor() in pick.js).
+const behindIndex = {
+  "/robots.txt": (res, host) => res.end(`User-agent: *\nDisallow: /none\nSitemap: http://${host}/sitemap.xml\nSitemap: http://${USER}@10.0.0.1/map.xml\nSitemap: http://${host}/moved.xml\n`),
+  "/sitemap.xml": (res, host) => res.end(`<urlset><url><loc>http://${host}/pricing</loc></url></urlset>`),
+  "/moved.xml": (res) => res.writeHead(302, { Location: `http://${USER}@10.0.0.1/moved` }).end(),
+};
+const INDEX_NOTES = (origin) => [
+  "The sitemap http://10.0.0.1/map.xml, which robots.txt names, was not read: it is not on the public internet, and not on the host and port given.",
+  `The sitemap ${origin}/moved.xml, which robots.txt names, was not read: it leads to http://10.0.0.1/moved, which is not on the public internet, and not on the host and port given.`,
+];
+
 // Every name and every text a run left in a folder, a picture's own among
 // them.
 function written(dir) {
@@ -296,9 +308,13 @@ test("an address whose host is longer than any the kit opens is not read to be t
 });
 
 test("a site behind a password is taken with the user name and the password of the address given, and no file, name or line of the run tells them, whatever its pages say of their own address", { skip: noBrowser, timeout: 200_000 }, async (t) => {
-  const { origin, signed, dir } = await behindPassword(t);
+  // robots.txt and the sitemaps are read with the two as well, and their
+  // notes say what was not read: a sitemap at an address the run does not
+  // open, which names the two itself, and one that leads there.
+  const { origin, signed, dir } = await behindPassword(t, behindIndex);
   const lines = [];
   const { manifest } = await takeShots(`${signed}/`, { dir: path.join(dir, "shots"), pages: 3, extra: ["/share"], sizes: "desktop", pwa: true, log: (said) => lines.push(said) });
+  assert.deepEqual(manifest.notes.filter((note) => /^The sitemap /.test(note)), INDEX_NOTES(origin));
   // The pages behind it were read, each by its own words.
   assert.deepEqual(manifest.pages.map((page) => page.url).sort(), [`${origin}/`, `${origin}/pricing`, `${origin}/share`]);
   const home = manifest.pages.find((page) => page.kind === "home");
@@ -351,7 +367,7 @@ test("the check of a manifest names each address of its report without a user na
 });
 
 test("a tour of a site behind a password tells neither in its files, and is recorded again from its demo.yaml with the address given beside it", { skip: noDemo, timeout: 280_000 }, async (t) => {
-  const { origin, signed, dir } = await behindPassword(t);
+  const { origin, signed, dir } = await behindPassword(t, behindIndex);
   const lines = [];
   const at = path.join(dir, "tour");
   const made = await makeDemo(`${signed}/`, { dir: at, pages: 1, extra: ["/share"], gif: false, log: (said) => lines.push(said) });
