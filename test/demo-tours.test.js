@@ -1289,6 +1289,41 @@ test("a demo never writes into a folder that holds someone else's files, and its
   }
 });
 
+// So Node 22.12 to 22.16, 24.0 and 24.1 look at a file on Windows 11: by its own
+// name it has no disk, by a link to it it has one.
+test("a steps file given by a link to a file the demo saves is refused on Windows where a look by its own name gives no disk too, and one by a link to another file is taken", () => {
+  const dir = tempDir();
+  const { statSync } = fs;
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    const [own, other] = ["steps.json", "flow.json"].map((name) => path.join(dir, "demo", name));
+    fs.mkdirSync(path.join(dir, "demo"));
+    fs.writeFileSync(own, JSON.stringify({ version: 1, kind: "demo", tool: "easyscreenshotkit 0.3.1" }));
+    const [link, away] = ["link.json", "away.json"].map((name) => path.join(dir, name));
+    fs.writeFileSync(path.join(dir, "flow.json"), "{}");
+    fs.symlinkSync(own, link);
+    fs.symlinkSync(path.join(dir, "flow.json"), away);
+    fs.statSync = (at, ...rest) => {
+      const s = statSync(at, ...rest);
+      return s && typeof s.dev === "bigint" && !fs.lstatSync(at).isSymbolicLink() ? Object.assign(s, { dev: 0n }) : s;
+    };
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    assert.throws(() => prepareDemoDir(path.join(dir, "demo"), { steps: link }), /link\.json is the steps file this demo follows, and the demo saves its own steps\.json in its place\./);
+    prepareDemoDir(path.join(dir, "demo"), { steps: away });
+    // One that is there under a name the demo does not save stays, and is no
+    // file of somebody else's.
+    fs.writeFileSync(other, "{}");
+    fs.rmSync(own);
+    fs.symlinkSync(other, path.join(dir, "flow-link.json"));
+    prepareDemoDir(path.join(dir, "demo"), { steps: path.join(dir, "flow-link.json") });
+    assert.throws(() => prepareDemoDir(path.join(dir, "demo"), { steps: away }), /holds no earlier easyscreenshotkit demo/);
+  } finally {
+    fs.statSync = statSync;
+    Object.defineProperty(process, "platform", platform);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function probe(video) {
   const ffprobe = path.join(path.dirname(ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
   const out = spawnSync(fs.existsSync(ffprobe) ? ffprobe : "ffprobe", ["-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=codec_name,width,height,r_frame_rate,pix_fmt,nb_read_frames", "-of", "json", video], { encoding: "utf8" });

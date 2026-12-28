@@ -18,7 +18,7 @@ const fs = require("fs");
 const path = require("path");
 const { launch, browserProblem, busy, storedWords, CRASHED } = require("./chrome");
 const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, folderFor, LOSS } = require("./shots");
-const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, startedIn, fromStart, shownPath, paramsText, ROUTE_ELSEWHERE } = require("./pick");
+const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, startedIn, fromStart, realOf, shownPath, paramsText, ROUTE_ELSEWHERE } = require("./pick");
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
 const { pickPages, tourSteps } = require("./tour");
@@ -233,10 +233,12 @@ const isFile = (at) => {
 // A file as the disk knows it, whatever path or name reaches it: on a disk
 // that ignores letter case (macOS, Windows) Steps.json is steps.json, and a
 // link or another spelling of the folder leads to the same file. "" when
-// nothing is there, or the disk numbers no files.
+// nothing is there, or the disk numbers no files. On Windows it is looked at by
+// its real path: Node 22.12 to 22.16, 24.0 and 24.1 give a file's disk there by
+// a link to it, and none by its own name.
 function fileId(at) {
   try {
-    const s = fs.statSync(at, { bigint: true });
+    const s = fs.statSync(process.platform === "win32" ? realOf(at) : at, { bigint: true });
     return s.ino ? `${s.dev}:${s.ino}` : "";
   } catch {
     return "";
