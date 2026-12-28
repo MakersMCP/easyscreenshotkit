@@ -403,10 +403,11 @@ test("a window after the first, a --page and the home page's version in the lang
 // A page's own style sheet, script, font or data that the site itself does
 // not give, as one whose connection it ends once asked over HTTP/1.1
 // (net::ERR_EMPTY_RESPONSE), leaves the page taken with a note, and so does
-// one on the host the kit opens nothing on, in the kit's words; one that
-// answers 404, which every visitor gets, leaves it taken with none. A
+// one on the host the kit opens nothing on, in the kit's words; a script
+// or data that answers 404, which every visitor gets, leaves it taken with
+// none, and a style sheet or a font with the note that it is missing. A
 // picture the site does not give so is what every visitor gets too: no note.
-test("a page whose own style sheet, script, font or data the site does not give, or that is on the host the kit opens nothing on, is taken with a note, and one answered 404, or a picture the site does not give, with none", { skip: noBrowser || noOpenssl || (process.platform === "win32" && "the browser's stand-in is a shell script"), timeout: 300_000 }, () =>
+test("a page whose own style sheet, script, font or data the site does not give, or that is on the host the kit opens nothing on, is taken with a note, and so is one whose style sheet or font answered 404, and a script or data answered 404, or a picture the site does not give, has none", { skip: noBrowser || noOpenssl || (process.platform === "win32" && "the browser's stand-in is a shell script"), timeout: 300_000 }, () =>
   takingFiles(async ({ site, shots, reset }) => {
     const maybe = { "style sheet": "lack styles it asks for", script: "lack what that script does", font: "show the page's text in another font", data: "lack what its script draws from that data" };
     for (const kind of ["style sheet", "script", "font", "data"]) {
@@ -420,14 +421,16 @@ test("a page whose own style sheet, script, font or data the site does not give,
     assert.deepEqual(endsPicture.manifest.pages[0].notes, []);
     reset({ sheet: "missing" });
     const missing = await shots("missing");
-    assert.deepEqual(missing.manifest.pages[0].notes, []);
+    const gone = (url) => `its style sheet ${url} is missing: it answered 404, and its pictures show the page without it`;
+    assert.deepEqual(missing.manifest.pages[0].notes, [gone(site.file())]);
     assert.ok(site.asked.includes("/s.css"), "the sheet was asked for");
     // From another origin the browser keeps such an answer from the page and
     // tells it as a failure, with the status apart.
     for (const kind of ["style sheet", "script", "font", "data"]) {
       reset({ kind, sheet: "missing", at: "other" });
       const other = await shots(`missing-other-${kind}`);
-      assert.deepEqual(other.manifest.pages[0].notes, [], kind);
+      const notes = { "style sheet": [gone(site.file())], font: [`its font "Kit" is missing: ${site.file()} answered 404, and words set in it stand in another font`] }[kind] || [];
+      assert.deepEqual(other.manifest.pages[0].notes, notes, kind);
       assert.ok(site.asked.some((url) => /^\/s\.(css|js|woff2|json)$/.test(url)), `the ${kind} was asked for`);
     }
     reset({ at: "kept" });

@@ -1061,6 +1061,84 @@ function fileNotes(lost = []) {
   return notes;
 }
 
+// A page's own style sheet or font that the site answered with an error
+// status (see missing() in page.js), as a note names it and says what it
+// does to the page: whose is "its " for a page's own notes, of names the
+// page in a demo's, and as the page whose note says the rest. A 404 and a
+// 410 say that no visitor gets the file. Any other status, as 401, 403, 429
+// or 503, says that the site refused it to the kit's browser, and a visitor's
+// own may get it. The names of the font's family are the site's words, and
+// stand in quotes.
+const isGone = (one) => one.status === 404 || one.status === 410;
+const FAMILIES_SHOWN = 3;
+function missingName(one) {
+  if (one.kind !== "font") return `style sheet ${shownAddress(one.url)}`;
+  const names = one.families.slice(0, FAMILIES_SHOWN).map((name) => quotedWords(shown(name)));
+  const more = one.families.length - names.length;
+  if (more) names.push(`${more} more`);
+  return `${one.families.length > 1 ? "fonts" : "font"} ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}`;
+}
+
+function missingNote(one, { whose = "", of = "", as = "", shows = "its pictures show" } = {}) {
+  const many = one.kind === "font" && one.families.length > 1;
+  const start = isGone(one) ? `${whose}${missingName(one)}${of} ${many ? "are" : "is"} missing` : `the site refused ${whose}${missingName(one)}${of} here`;
+  if (as) return `${start}, as on ${as}`;
+  const files = one.more ? ` (and ${one.more} more of ${many ? "their" : "its"} files an error too)` : "";
+  if (one.kind === "font") return `${start}: ${shownAddress(one.url)} answered ${one.status}${files}, and words set in ${many ? "them" : "it"} stand in another font`;
+  return `${start}: it answered ${one.status}, and ${shows} the page without it`;
+}
+
+// What a style sheet or a font is told apart from the others by: a font by
+// its family, as two pages can lack another weight of it.
+const missingKey = (one) => `${isGone(one)} ${one.kind} ${one.kind === "font" ? JSON.stringify(one.families) : one.url}`;
+
+// What to do about them, said once for a run or a demo.
+function missingAdvice(missing, what) {
+  const words = [`Tell the person before the ${what} used`];
+  if (missing.some(isGone)) words.push("a file that answered 404 or 410 is not at its address, or the address in the page or its style sheet is wrong");
+  if (missing.some((one) => !isGone(one))) words.push("a file the site refused here may come in a visitor's own browser");
+  return `${words[0]}: ${words.slice(1).join("; ")}.`;
+}
+
+// The notes of a run on such files: the page they are missing on first says
+// all of it, and each other page names the file and that first page, as one
+// font missing on five pages gave five notes alike, each with its address.
+// notes(page, missing): those a window of a page adds to the page's notes,
+// each file once for a page however many windows it was missing in,
+// BARRED_SHOWN of them at most, with how many more. runNote(count): the one
+// note for the run, of count pages, on what to do, or "".
+function missingFiles() {
+  const first = new Map();
+  const told = new Map();
+  return {
+    notes(page, missing = []) {
+      const mine = told.get(page) || new Set();
+      told.set(page, mine);
+      const fresh = missing.filter((one) => !mine.has(missingKey(one)));
+      const notes = [];
+      for (const one of fresh) {
+        const key = missingKey(one);
+        mine.add(key);
+        const at = first.get(key);
+        if (at) at.pages++;
+        else first.set(key, { one, page, pages: 1 });
+        if (notes.length < BARRED_SHOWN) notes.push(missingNote(one, { whose: "its ", as: at ? `${String(at.page.n).padStart(2, "0")} ${at.page.slug}` : "" }));
+      }
+      const more = fresh.length - notes.length + (missing.over ? 1 : 0);
+      if (more > 0) notes.push(`${missing.over ? "at least " : ""}${more} more of its style sheets and fonts answered with an error status`);
+      return notes;
+    },
+    runNote(count) {
+      if (!first.size) return "";
+      const all = [...first.values()];
+      const named = all.slice(0, BARRED_SHOWN).map(({ one, pages }) => `the ${missingName(one)} (${one.kind === "font" ? shownAddress(one.url) : "it"} answered ${one.status}) on ${pages} of ${count === 1 ? "1 page" : `${count} pages`}`);
+      const more = all.length - named.length;
+      if (more) named.push(`${more} more`);
+      return `The pictures lack ${named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}` : named[0]}. ${missingAdvice(all.map(({ one }) => one), "pictures are")}`;
+    },
+  };
+}
+
 // The notes on a page's own pictures lost while it was taken with one of
 // the browser's words for a connection closed under it (see watchFiles()):
 // the page is taken, as a picture leaves the rest of it as it is, and the
@@ -1306,9 +1384,13 @@ async function visit(chrome, page, group, theme, ctx, { check = null, links = fa
         }
         const filesLost = lostFiles(tab, lost);
         const picturesLost = got.shots && got.shots.length ? files.pictures() : [];
+        // Those the site answered with an error status, once the pictures
+        // are taken, as a whole page loads the fonts of its lower parts late.
+        if (got.shots && got.shots.length) await files.readMissing();
+        const missing = got.shots && got.shots.length ? files.missing() : [];
         // The moves the page's own guard cancelled (see HOLDS in chrome.js).
         if (await tellHeld(tab)) barred.over = true;
-        return { ...got, barred, unreached, downloads, filesLost, picturesLost, ...(movedFrom && movedOn(movedFrom, got.nav.url) ? { movedFrom } : {}) };
+        return { ...got, barred, unreached, downloads, filesLost, picturesLost, missing, ...(movedFrom && movedOn(movedFrom, got.nav.url) ? { movedFrom } : {}) };
       }
       movedFrom = movedFrom || seen.urls.get(taken) || nav.url;
       // The page it moved to is a new one: none of the waits, the clean-up
@@ -1994,6 +2076,8 @@ async function takeSite(rawUrl, options) {
   // named once in the notes (see visit()).
   const ctx = { lang, hide, reducedMotion, clean: tidy, pwaTheme: pwa ? themes[0] : "", captureMs: reserveOf(CAPTURE_MS, timeLimit), unread: new Set() };
   const notes = [...fragments];
+  // The style sheets and fonts the site answered with an error status.
+  const missing = missingFiles();
   // Pages opened and left out come first in the manifest's list, then the
   // links left out without opening.
   const rejected = [];
@@ -2072,7 +2156,7 @@ async function takeSite(rawUrl, options) {
               // once it had loaded: the page's own notes tell of its first
               // window.
               else {
-                for (const note of [...waitNotes(got), ...fileNotes(got.filesLost), ...pictureNotes(got.picturesLost)]) page.notes.push(`${label}: ${note}`);
+                for (const note of [...waitNotes(got), ...fileNotes(got.filesLost), ...missing.notes(page, got.missing), ...pictureNotes(got.picturesLost)]) page.notes.push(`${label}: ${note}`);
                 page.notes.push(...captureNotes(got.left, themeName));
                 if (movedOn(page.url, got.nav.url)) page.notes.push(`${label}: opened ${shownAddress(page.url)} and landed on ${shownAddress(got.nav.url)}`);
               }
@@ -2154,7 +2238,7 @@ async function takeSite(rawUrl, options) {
       // A page that moved on by itself once it had loaded is the page it
       // moved to (see visit()), and its note says so.
       if (movedOn(page.asked, result.nav.url)) page.notes.push(result.movedFrom ? `opened ${shownAddress(page.asked)}, which moved on to ${shownAddress(result.nav.url)} once it had loaded` : `opened ${shownAddress(page.asked)} and landed on ${shownAddress(result.nav.url)}`);
-      page.notes.push(...barredNotes(result.barred), ...unreachedNotes(result.unreached), ...downloadNotes(result.downloads), ...fileNotes(result.filesLost), ...pictureNotes(result.picturesLost));
+      page.notes.push(...barredNotes(result.barred), ...unreachedNotes(result.unreached), ...downloadNotes(result.downloads), ...fileNotes(result.filesLost), ...missing.notes(page, result.missing), ...pictureNotes(result.picturesLost));
       kept.push(page);
       saveShots(page, result, firstTheme, run, written);
       log(`${String(page.n).padStart(2, "0")} ${page.slug}  ${pathOf(result.nav.url)}`);
@@ -2517,6 +2601,7 @@ async function takeSite(rawUrl, options) {
     // links alone counted, such a run read as one that had left out 40.
     const left = await leftOut(rejected, routes, skipped, refusedMore);
     if (left.past) notes.push(`${left.past === 1 ? "1 more page or link was" : `${left.past} more pages and links were`} left out past the ${LEFT_OUT} listed.`);
+    if (missing.runNote(kept.length)) notes.push(missing.runNote(kept.length));
     for (const selector of ctx.unread) notes.push(unreadNote(selector));
     if (themes.includes("dark")) notes.push("Dark captures use the page's own dark theme, through prefers-color-scheme. A site without one looks the same in both.");
     if (pwa) pwaSaved = savePwa(kept, run);
@@ -2702,4 +2787,4 @@ async function othersToTake(queue, refuses, left = new Set()) {
   return { leftover, refused, more };
 }
 
-module.exports = { takeShots, folderFor, slugOf, PICTURE_NAME_MOST, unreachedNotes, othersToTake, watchFailedMoves, watchRefused, downloadNotes, unreadNote, schemeHint, parseSizes, addPwaShots, normalizeUrl, fragmentNotes, prepareDir, openShots, slugOf, identity, movedOn, pagesAsked, waitForView, leftOut, siteName, readInfo, readLinks, readHeadings, readSections, READ_INFO_MOST, READ_LINKS_MOST, rejectAtOnce, rejectReason, notOpened, alternateNote, barredNote, barredNotes, fileNotes, pictureNotes, captureNote, lostFile, lostFiles, moreOf, writeMarkdown, SITE_WORDS, DEVICES, LOSS, MAX_HEIGHT, LONG_WORDS, CUT_WORDS, MANY_LINKS, LINK_CHARACTERS, cutWords, watchDocuments, checkSite };
+module.exports = { takeShots, missingKey, missingNote, missingAdvice, missingFiles, folderFor, slugOf, PICTURE_NAME_MOST, unreachedNotes, othersToTake, watchFailedMoves, watchRefused, downloadNotes, unreadNote, schemeHint, parseSizes, addPwaShots, normalizeUrl, fragmentNotes, prepareDir, openShots, slugOf, identity, movedOn, pagesAsked, waitForView, leftOut, siteName, readInfo, readLinks, readHeadings, readSections, READ_INFO_MOST, READ_LINKS_MOST, rejectAtOnce, rejectReason, notOpened, alternateNote, barredNote, barredNotes, fileNotes, pictureNotes, captureNote, lostFile, lostFiles, moreOf, writeMarkdown, SITE_WORDS, DEVICES, LOSS, MAX_HEIGHT, LONG_WORDS, CUT_WORDS, MANY_LINKS, LINK_CHARACTERS, cutWords, watchDocuments, checkSite };

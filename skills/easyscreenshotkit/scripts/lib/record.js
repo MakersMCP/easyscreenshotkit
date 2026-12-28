@@ -621,7 +621,7 @@ class Recorder {
     // known to take input since (see inputReaches()).
     this.outside = "";
     this.cursor = { x: viewport.width * 0.64, y: viewport.height * 0.76 };
-    this.take = { start: { ...this.cursor }, shownAt: null, moves: [], clicks: [], typing: [], keys: [], scrolls: [], cuts: [], urls: [], refused: [], barred: [], unreached: [], stopped: [], lost: [], pictures: [] };
+    this.take = { start: { ...this.cursor }, shownAt: null, moves: [], clicks: [], typing: [], keys: [], scrolls: [], cuts: [], urls: [], refused: [], barred: [], unreached: [], stopped: [], lost: [], missing: [], pictures: [] };
     // The downloads the pages started, the documents they tried to open that
     // the run does not open and their requests for a document the demo
     // stopped, for steps.json's notes: each address once, cut to what the
@@ -1563,6 +1563,8 @@ class Recorder {
     }
     await this.eval(STEADY);
     await waitForFonts(tab);
+    // While the page is there to be asked (see readMissing() in page.js).
+    if (this.files) await this.files.readMissing();
     await this.eval(`window.scrollTo({ top: 0, left: 0, behavior: "instant" })`);
     await this.pointer(this.take.shownAt === null ? { x: this.viewport.width - 2, y: this.viewport.height - 2 } : this.cursor);
     resetPictureWait(tab);
@@ -2359,6 +2361,9 @@ class Recorder {
   // for the notes (see tellHeld() in chrome.js), read after each step, as a
   // page the next one leaves takes its own with it, and at the end.
   async readHeld() {
+    // The fonts of words this step brought, while their page is there to be
+    // asked: the next step can leave it.
+    if (this.files) await this.files.readMissing();
     if (await tellHeld(this.tab)) this.take.barred.over = true;
   }
 
@@ -2606,6 +2611,7 @@ class Recorder {
     const cut = lost.find((one) => CLOSED_UNDER.has(one.error));
     if (cut) throw new Error(`${cut.page} lost its ${cut.kind} ${cut.url} while it was recorded (${cut.error}), so no demo was recorded: recorded without it, the video would show ${LOSS[cut.kind].shown}. Try again, or check the page in a normal browser.`);
     this.take.lost = lostFiles(this.tab, lost);
+    this.take.missing = this.files ? this.files.missing(shown) : [];
     this.take.pictures = this.files ? this.files.pictures(shown) : [];
     this.frames.sort((a, b) => a.v - b.v);
     return { fps: this.fps, viewport: this.viewport, duration: this.v, frames: this.frames, pages: this.pages, lightness: this.lightness, slow: this.slow || false, ...this.take };

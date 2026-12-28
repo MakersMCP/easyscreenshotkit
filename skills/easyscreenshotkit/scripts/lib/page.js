@@ -265,11 +265,12 @@ function watchRequests(cdp) {
 // t, a time on Date.now()'s clock as a frame of the screencast tells when it
 // was drawn, each document taken as shown from when the tab heard it come; 0
 // before the first. One the site answered with a status of 400 or more is
-// not lost, as that answer is what every visitor gets; one answered 200
-// whose answer was then cut is. A request the browser canceled, as for a
-// document it left, one the run's proxy did not pass on, which the notes
-// name already (see watchProxy() in chrome.js), a frame's, and one of
-// another kind, as the page's icon, are not lost files of the page.
+// not lost, as that answer is what every visitor gets, and missing() tells
+// its style sheets and fonts; one answered 200 whose answer was then cut
+// is. A request the browser canceled, as for a document it left, one the
+// run's proxy did not pass on, which the notes name already (see
+// watchProxy() in chrome.js), a frame's, and one of another kind, as the
+// page's icon, are not lost files of the page.
 // pictures(): the same of the page's own pictures (an <img>, or one its
 // styles draw), kind "picture", but only one lost with one of the browser's
 // words for a connection closed under it (see CLOSED_UNDER in chrome.js):
@@ -382,6 +383,7 @@ function whereOf(url) {
 // a record keeps it, then by digest.
 const before = (a, b) => a.url < b.url || (a.url === b.url && a.key < b.key);
 const byAddress = (a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0);
+const byUrl = (a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0);
 
 // The records of a list past its KEPT_FILES least (see watchFiles()): a
 // heap in that order, the least first, each record knowing its place in it
@@ -433,6 +435,203 @@ function heapTake(heap, at) {
   return taken;
 }
 
+// The style sheets and the fonts of the page's own that the site answered
+// with an error status, for missing() (see watchFiles()): as many as a tab
+// keeps, its documents together, and the longest address of a font it keeps
+// whole, as the page's rules name it by (see FAILED_FONTS). A font at a
+// longer one is not told.
+const OWN_REFUSED = new Set(["style sheet", "font"]);
+const REFUSED_MOST = 1_000;
+const FONT_URL_MOST = 2_000;
+
+// Which of those fonts the page's words went without: called in the page
+// with the addresses of the fonts that answered an error status, it gives
+// { families, files } of each family that stands in another font for it,
+// files the places of its addresses in that list. The browser tells a face
+// that failed for good, none of its sources having come, by its status
+// "error" in document.fonts, and tells there no address. So a face is
+// brought together with the @font-face rule of its family, style, weight,
+// stretch and characters, and by its src with the addresses. The rules of a
+// style sheet of another origin that lets no page read them, and a face a
+// script made, are in no rule the page can read: the families left over so
+// are told together, with the addresses no rule names (seen on Chrome 155:
+// a font's request names the sheet that asked for it, and not the family).
+//
+// A face fails only where something asked for it, but that can be a script,
+// with document.fonts.load(), or words the clean-up hid since. So a family
+// counts only where words shown want one of its faces that did not come, the
+// words of a field, those a slot of a component draws, a first letter in a font
+// of its own, a list's numbers and what ::before and ::after write, as an icon
+// font's signs are, among them; past WORDS_LOOKED elements the rest are taken
+// to want it. Of a frame's fonts its own document tells.
+const WORDS_LOOKED = 20_000;
+const FAMILIES_MOST = REFUSED_MOST;
+const FAMILY_SHOWN = 60;
+const FAILED_FONTS = String.raw`(function (asked) {
+  // A family as a rule, a style or a face names it, without its quotes and
+  // its escapes.
+  var plain = function (name) {
+    return String(name).trim().replace(/^(["'])(.*)\1$/s, "$2").replace(/\\([0-9a-f]{1,6})\s?|\\(.)/gi, function (all, code, sign) {
+      return code ? String.fromCodePoint(Math.min(parseInt(code, 16), 0x10ffff)) : sign;
+    }).toLowerCase();
+  };
+  var signOf = function (family, face) { return [plain(family), face.style, face.weight, face.stretch, face.unicodeRange].join("|"); };
+  // Of a face declared twice, as by a theme's sheet and a plugin's, the one that
+  // came is drawn, and its words lack nothing.
+  var faces = Array.from(document.fonts);
+  var stands = new Set(faces.filter(function (face) { return face.status === "loaded"; }).map(function (face) { return signOf(face.family, face); }));
+  var failed = faces.filter(function (face) { return face.status === "error" && !stands.has(signOf(face.family, face)); });
+  if (!failed.length) return [];
+
+  // The families words shown went without.
+  var out = new Set(failed.map(function (face) { return plain(face.family); }));
+  var wanted = new Set();
+  var lists = new Map();
+  var namesOf = function (list) {
+    if (!lists.has(list)) lists.set(list, (list.match(/"[^"\\]*(?:\\.[^"\\]*)*"|[^,]+/g) || []).map(plain).filter(function (name) { return out.has(name); }));
+    return lists.get(list);
+  };
+  var look = function (el, pseudo, text) {
+    if (!text || !text.trim()) return;
+    var css = getComputedStyle(el, pseudo);
+    namesOf(css.fontFamily).forEach(function (name) {
+      if (wanted.has(name)) return;
+      var came = false;
+      try {
+        came = document.fonts.check(css.fontStyle + " " + css.fontWeight + ' 16px "' + name.replace(/["\\]/g, "\\$&") + '"', text.slice(0, 2000));
+      } catch (err) {}
+      if (!came) wanted.add(name);
+    });
+  };
+  var written = function (el, pseudo) {
+    var content = getComputedStyle(el, pseudo).content;
+    return content === "none" || content === "normal" ? "" : content.replace(/^"([^]*)"$/, "$1");
+  };
+  var looked = 0;
+  var roots = [document];
+  while (roots.length && looked < ${WORDS_LOOKED} && wanted.size < out.size) {
+    var walker = document.createTreeWalker(roots.pop(), NodeFilter.SHOW_ELEMENT);
+    for (var el = walker.nextNode(); el && looked < ${WORDS_LOOKED} && wanted.size < out.size; el = walker.nextNode()) {
+      looked++;
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+      // One without a box of its own, as a slot, is shown where the one
+      // around it is.
+      var seen = el;
+      while (seen && getComputedStyle(seen).display === "contents") seen = seen.parentElement || seen.getRootNode().host;
+      if (!seen || (seen.checkVisibility && !seen.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) continue;
+      var text = "";
+      var hint = "";
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        text = el.value;
+        hint = text ? "" : el.placeholder;
+      } else if (el instanceof HTMLSelectElement) text = el.selectedOptions.length ? el.selectedOptions[0].text : "";
+      else {
+        // The words a page gives a component stand in the font of the slot
+        // they are drawn in, not of the component.
+        var nodes = el instanceof HTMLSlotElement && el.assignedNodes().length ? el.assignedNodes() : el.shadowRoot ? [] : el.childNodes;
+        for (var i = 0; i < nodes.length && text.length < 2000; i++) if (nodes[i].nodeType === 3) text += nodes[i].data;
+      }
+      look(el, null, text);
+      look(el, "::placeholder", hint);
+      // A first letter or line in a font of its own, and a list's numbers.
+      var css = getComputedStyle(el);
+      ["::first-letter", "::first-line"].forEach(function (part) {
+        if (getComputedStyle(el, part).fontFamily !== css.fontFamily) look(el, part, el.textContent.slice(0, 200));
+      });
+      if (css.display === "list-item" && !/^(none|disc|circle|square)$/.test(css.listStyleType)) look(el, "::marker", "1");
+      look(el, "::before", written(el, "::before"));
+      look(el, "::after", written(el, "::after"));
+    }
+  }
+  if (looked >= ${WORDS_LOOKED}) wanted = out;
+  failed = failed.filter(function (face) { return wanted.has(plain(face.family)); });
+
+  // The addresses each rule of a font names, by the sign of its face.
+  var places = new Map(asked.map(function (url, at) { return [url, at]; }));
+  var bySign = new Map();
+  var named = new Set();
+  var read = function (sheet, base) {
+    var rules = [];
+    try {
+      rules = Array.from(sheet.cssRules);
+    } catch (err) {}
+    rules.forEach(function (rule) {
+      if (rule.styleSheet) read(rule.styleSheet, rule.styleSheet.href || base);
+      else if (rule instanceof CSSFontFaceRule) {
+        var given = function (name, other) { return rule.style.getPropertyValue(name) || other; };
+        var files = [];
+        for (var found of given("src", "").matchAll(/url\("([^"\\]*(?:\\.[^"\\]*)*)"\)/g)) {
+          if (/^data:/i.test(found[1])) continue;
+          var said = found[1].replace(/\\(.)/g, "$1");
+          try {
+            var url = new URL(said, base);
+            url.hash = "";
+            if (places.has(url.href)) {
+              files.push(places.get(url.href));
+              continue;
+            }
+          } catch (err) {}
+          // A style sheet a redirect led to reads its addresses from there,
+          // and tells where it was asked for alone: by the end of an address.
+          var tail = "/" + said.replace(/#.*$/s, "").replace(/^(?:\.{0,2}\/)+/, "");
+          if (tail !== "/") asked.forEach(function (one, at) { if (one.endsWith(tail)) files.push(at); });
+        }
+        try {
+          var face = new FontFace("x", "local(x)", { style: given("font-style", "normal"), weight: given("font-weight", "normal"), stretch: given("font-stretch", "normal"), unicodeRange: given("unicode-range", "U+0-10FFFF") });
+          var sign = signOf(given("font-family", ""), face);
+          bySign.set(sign, (bySign.get(sign) || []).concat(files));
+        } catch (err) {}
+        files.forEach(function (at) { named.add(at); });
+      } else if (rule.cssRules) read(rule, base);
+    });
+  };
+  Array.from(document.styleSheets).concat(Array.from(document.adoptedStyleSheets || [])).forEach(function (sheet) { read(sheet, sheet.href || document.baseURI); });
+
+  var families = new Map();
+  var loose = new Map();
+  failed.forEach(function (face) {
+    var files = bySign.get(signOf(face.family, face));
+    var name = plain(face.family);
+    var shown = String(face.family).trim().replace(/^(["'])(.*)\1$/s, "$2");
+    shown = Array.from(shown).slice(0, ${FAMILY_SHOWN}).join("");
+    if (!files) loose.set(name, shown);
+    else if (files.length) families.set(name, { families: [shown], files: Array.from(new Set((families.get(name) || { files: [] }).files.concat(files))) });
+  });
+  var rest = asked.map(function (url, at) { return at; }).filter(function (at) { return !named.has(at); });
+  var all = Array.from(families.values());
+  if (loose.size && rest.length) all.push({ families: Array.from(loose.values()).sort().slice(0, ${FAMILIES_MOST}), files: rest });
+  return all.slice(0, ${FAMILIES_MOST});
+})`;
+
+// The addresses of the style sheets the page asked for that its window has no
+// use for: one for print or for another width, an alternate one, one only
+// preloaded. The page looks the same without them. One with a script for its
+// coming, as a sheet is asked for late (media="print" until it has come), is
+// of use.
+const UNUSED_SHEETS = String.raw`(function () {
+  var fits = function (media) { return matchMedia(media || "all").matches; };
+  var all = Array.from(document.querySelectorAll("link[href]")).map(function (link) {
+    return { href: link.href, used: link.hasAttribute("onload") || (link.relList.contains("stylesheet") && !link.relList.contains("alternate") && fits(link.media)) };
+  });
+  var read = function (sheet, used) {
+    var rules = [];
+    try {
+      rules = Array.from(sheet.cssRules);
+    } catch (err) {}
+    rules.forEach(function (rule) {
+      if (!(rule instanceof CSSImportRule)) return;
+      var also = used && fits(rule.media.mediaText);
+      try {
+        all.push({ href: new URL(rule.href, sheet.href || document.baseURI).href, used: also });
+      } catch (err) {}
+      if (rule.styleSheet) read(rule.styleSheet, also);
+    });
+  };
+  Array.from(document.styleSheets).forEach(function (sheet) { read(sheet, fits(sheet.media.mediaText)); });
+  var used = new Set(all.filter(function (one) { return one.used; }).map(function (one) { return one.href; }));
+  return all.map(function (one) { return one.href; }).filter(function (href) { return !used.has(href); });
+})()`;
+
 function watchFiles(cdp) {
   // Each request of the page's own files and pictures, from its send until
   // it ends, by its id: an address longer than FILE_URL_KEPT as a cut copy
@@ -458,6 +657,19 @@ function watchFiles(cdp) {
   // (see SEEN_FILES).
   const byRequest = new Map();
   let known = 0;
+  // The style sheets and fonts the site answered with an error status, by
+  // their request, REFUSED_MOST at most: { kind, url, status, page, doc },
+  // and the families that went without a font of theirs (see
+  // readMissing()), by their document and their name.
+  const refused = new Map();
+  const unfonted = new Map();
+  let refusedOver = false;
+  const refuse = (requestId, status) => {
+    const one = asked.get(requestId) || byRequest.get(requestId);
+    if (!one || one.came || refused.has(requestId) || !OWN_REFUSED.has(one.kind)) return;
+    if (refused.size >= REFUSED_MOST) refusedOver = true;
+    else refused.set(requestId, { kind: one.kind, url: one.first || (one.kind === "font" ? "" : one.url), status, page: one.page, doc: one.doc });
+  };
   // Each document's coming, as the tab heard it: { at, doc }. One the
   // back/forward cache brings back takes the number it had, found by its
   // loader: Chrome 155 gave such a document the loaderId of its first load.
@@ -489,7 +701,12 @@ function watchFiles(cdp) {
     const kind = Object.hasOwn(OWN_FILES, p.type) ? OWN_FILES[p.type] : p.type === "Image" ? "picture" : "";
     if (!kind) return;
     const url = String(p.request.url);
-    asked.set(p.requestId, url.length > FILE_URL_KEPT ? { url: shownAddress(url), key: digestOf(url), where: whereOf(url), kind, doc, page: shown } : { url, key: "", where: null, kind, doc, page: shown });
+    // The address the page asked for, whatever a redirect led to since, as
+    // the style sheet names a font by it: whole, for a font of a length its
+    // rule is found by (see FAILED_FONTS).
+    const earlier = p.redirectResponse && asked.get(p.requestId);
+    const first = earlier ? earlier.first : url.length > (kind === "font" ? FONT_URL_MOST : FILE_URL_KEPT) ? "" : url;
+    asked.set(p.requestId, url.length > FILE_URL_KEPT ? { url: shownAddress(url), first, key: digestOf(url), where: whereOf(url), kind, doc, page: shown } : { url, first, key: "", where: null, kind, doc, page: shown });
   });
   cdp.on("Network.loadingFinished", ({ requestId }) => asked.delete(requestId));
   // One answered with an error status is what every visitor gets, also
@@ -513,6 +730,7 @@ function watchFiles(cdp) {
   // so had none of its 5 other lost scripts named (W46-2).
   const errorStatus = (requestId, status) => {
     if (!(status >= 400)) return;
+    refuse(requestId, status);
     asked.delete(requestId);
     const record = byRequest.get(requestId);
     if (!record) return;
@@ -526,7 +744,18 @@ function watchFiles(cdp) {
     }
     if (list.seen.delete(record.key)) known--;
   };
-  cdp.on("Network.responseReceived", ({ requestId, response }) => errorStatus(requestId, response && response.status));
+  cdp.on("Network.responseReceived", ({ requestId, response }) => {
+    const status = response && response.status;
+    // A file behind a sign-in is answered 401 first, and then comes, and a
+    // page can ask again for one it did not get.
+    if (status < 400) {
+      refused.delete(requestId);
+      const one = asked.get(requestId);
+      if (one) one.came = true;
+      if (one && one.first && OWN_REFUSED.has(one.kind)) for (const [id, other] of refused) if (other.doc === one.doc && other.url === one.first) refused.delete(id);
+    }
+    errorStatus(requestId, status);
+  });
   cdp.on("Network.responseReceivedExtraInfo", ({ requestId, statusCode }) => errorStatus(requestId, statusCode));
   cdp.on("Network.loadingFailed", (p) => {
     const request = asked.get(p.requestId);
@@ -555,7 +784,7 @@ function watchFiles(cdp) {
         out = keptOut(new URL(where));
       } catch {}
     }
-    const record = { url: request.url, kind: request.kind, error, page: request.page, out, tunnel: error === "net::ERR_TUNNEL_CONNECTION_FAILED" ? (long ? where.key : keyOfUrl(where)) : "", key, list, at: -1 };
+    const record = { url: request.url, first: request.first.length > FILE_URL_KEPT ? "" : request.first, doc: request.doc, kind: request.kind, error, page: request.page, out, tunnel: error === "net::ERR_TUNNEL_CONNECTION_FAILED" ? (long ? where.key : keyOfUrl(where)) : "", key, list, at: -1 };
     byRequest.set(p.requestId, record);
     // Among the least KEPT_FILES, its place found by halves, the greatest of
     // them then counted past them; or counted past them.
@@ -595,6 +824,43 @@ function watchFiles(cdp) {
   return {
     lost: (docs) => of(["cut", "other"], docs),
     pictures: (docs) => of(["pictures"], docs),
+    // Asks the page shown which of the style sheets the site answered with an
+    // error status it has no use for (see UNUSED_SHEETS), and which families
+    // its words went without for a font answered so (see FAILED_FONTS), for
+    // missing(). Called once the page's fonts are done; a page that lost
+    // neither is asked nothing.
+    readMissing: async () => {
+      const at = doc;
+      const sheets = [...refused.values()].filter((one) => one.doc === at && one.kind === "style sheet");
+      if (sheets.length) {
+        const { result } = await evaluateOwn(cdp, { expression: UNUSED_SHEETS, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
+        if (doc === at && result && Array.isArray(result.value)) for (const one of sheets) one.unused = result.value.includes(one.url);
+      }
+      const byAsked = new Map();
+      for (const one of refused.values()) if (one.doc === at && one.kind === "font" && one.url) byAsked.set(one.url, one);
+      const fonts = [...byAsked.values()];
+      if (!fonts.length) return;
+      const { result } = await evaluateOwn(cdp, { expression: `${FAILED_FONTS}(${JSON.stringify(fonts.map((one) => one.url))})`, returnByValue: true }, 5_000).catch(() => ({ result: {} }));
+      if (doc !== at || !result || !Array.isArray(result.value)) return;
+      if (!unfonted.has(at)) unfonted.set(at, new Map());
+      for (const { families, files } of result.value) {
+        // Told by the first of its addresses, and how many more there are.
+        const [one, ...others] = files.map((place) => fonts[place]).sort(byUrl);
+        unfonted.get(at).set(JSON.stringify(families), { kind: "font", families, url: one.url, status: one.status, page: one.page, more: others.length });
+      }
+    },
+    // The page's own style sheets the site answered with an error status,
+    // and the families its words went without for a font it answered so,
+    // each once: { kind, url, status, page }, a font's with families and
+    // more, how many of its other files were answered so. docs: as lost()
+    // takes them. over: the tab stopped keeping them, not enumerated.
+    missing: (docs) => {
+      const mine = (number) => (docs ? docs.has(number) : number === doc);
+      const sheets = new Map();
+      for (const one of refused.values()) if (one.kind === "style sheet" && !one.unused && mine(one.doc) && !sheets.has(`${one.doc} ${one.url}`)) sheets.set(`${one.doc} ${one.url}`, { kind: one.kind, url: one.url, status: one.status, page: one.page });
+      const fonts = [...unfonted].filter(([number]) => mine(number)).flatMap(([, found]) => [...found.values()]);
+      return hidden([...[...sheets.values()].sort(byUrl), ...fonts.sort((a, b) => (a.families[0] < b.families[0] ? -1 : a.families[0] > b.families[0] ? 1 : byUrl(a, b)))], { over: refusedOver });
+    },
     // A search by halves: a page that loads itself again and again makes a
     // document each time, and a long demo keeps tens of thousands of frames.
     docAt: (t) => {

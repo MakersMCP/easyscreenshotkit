@@ -17,7 +17,7 @@
 const fs = require("fs");
 const path = require("path");
 const { launch, browserProblem, busy, storedWords, CRASHED } = require("./chrome");
-const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, folderFor, LOSS } = require("./shots");
+const { normalizeUrl, fragmentNotes, siteName, unreadNote, schemeHint, moreOf, missingKey, missingNote, missingAdvice, folderFor, LOSS } = require("./shots");
 const { homeOf, routeOf, viewKey, viewOf, pathOf, readable, oneLine, HIDDEN, shown, jsonText, startedIn, fromStart, realOf, shownPath, paramsText, ROUTE_ELSEWHERE } = require("./pick");
 const { Recorder, DOC_WAIT_MS } = require("./record");
 const { loadSteps, toYaml, targetText, hideRefusal } = require("./steps");
@@ -348,7 +348,8 @@ function barredNote({ url, why, kind, handed = false }) {
 // does not open, on the downloads they started, on the pages they asked for
 // that gave no answer in time, which the demo stopped (see watchDocs() in
 // record.js), on their own style sheets,
-// scripts, fonts and data that did not load and on their own pictures lost
+// scripts, fonts and data that did not load, on those of their style sheets
+// and fonts the site answered with an error status and on their own pictures lost
 // to a connection closed under them: the pages' own moves first,
 // then their windows, then their frames, NOTED at most of each, and how
 // many more, at least that many where the pages asked for more addresses
@@ -358,7 +359,7 @@ function barredNote({ url, why, kind, handed = false }) {
 // had its own move left out of the notes.
 const NOTED = 5;
 
-function refusalNotes({ barred = [], refused = [], stopped = [], unreached = [], lost = [], pictures = [] }) {
+function refusalNotes({ barred = [], refused = [], stopped = [], unreached = [], lost = [], missing = [], pictures = [] }) {
   const rank = { page: 0, window: 1, frame: 2 };
   const sorted = [...barred].sort((a, b) => rank[a.kind] - rank[b.kind]);
   const notes = [];
@@ -390,6 +391,20 @@ function refusalNotes({ barred = [], refused = [], stopped = [], unreached = [],
   // gives (see watchFiles() in page.js).
   const files = moreOf(lost, NOTED);
   if (files.words) notes.push(`${files.words} more of the pages' style sheets, scripts, fonts and data did not load.`);
+  // The pages' own style sheets and fonts the site answered with an error
+  // status (see missing() in page.js), each once with the first page of the
+  // video it is missing on, and what to do about them.
+  const byKey = new Map();
+  for (const one of missing) byKey.set(missingKey(one), [...(byKey.get(missingKey(one)) || []), one]);
+  const absent = [...byKey.values()].slice(0, NOTED);
+  for (const [one, ...others] of absent) {
+    const more = new Set(others.map((other) => other.page).filter((page) => page !== one.page)).size;
+    const of = ` of ${shownAddress(one.page)}${more ? ` and ${more === 1 ? "1 more page" : `${more} more pages`}` : ""}`;
+    notes.push(`${missingNote(one, { whose: "the ", of, shows: "the video shows" })}.`.replace(/^t/, "T"));
+  }
+  const unnamed = byKey.size - absent.length + (missing.over ? 1 : 0);
+  if (unnamed > 0) notes.push(`${missing.over ? "At least " : ""}${unnamed} more of the pages' style sheets and fonts answered with an error status.`);
+  if (missing.length) notes.push(missingAdvice(missing, "video is"));
   // The pages' own pictures lost with one of the browser's words for a
   // connection closed under them (see watchFiles() in page.js): the demo is
   // made, and may show them missing where another run would have them.
