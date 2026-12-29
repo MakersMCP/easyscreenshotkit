@@ -6,6 +6,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -452,6 +453,44 @@ test("--pwa-check reads a manifest given as a named pipe to its end within --tim
   }
 });
 
+// macOS tells nobody who waits at a named pipe that a writer came or went: the
+// check waited its whole time there, and its writer with it. It looks by itself
+// on a Mac, which is what this process says it is, and waits at no pipe.
+test("on a Mac --pwa-check looks by itself whether the named pipe given as the manifest has ended: a writer that comes late, one that rests between two parts, one that writes too much and one that never comes", { skip: process.platform === "win32" && "no named pipes of that kind on Windows", timeout: 120_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-looks-"));
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const { Socket } = net;
+  t.after(() => {
+    Object.defineProperty(process, "platform", platform);
+    net.Socket = Socket;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const file = path.join(dir, "manifest.json");
+  fs.writeFileSync(file, JSON.stringify({ name: "Acme", description: "x".repeat(200_000), icons: [], screenshots: [] }));
+  const { spawn } = require("node:child_process");
+  const said = [];
+  for (const [ms, writes] of [
+    [10_000, 'sleep 0.3; cat "$2" > "$1"'],
+    [10_000, 'exec 3> "$1"; sleep 0.2; head -c 70000 "$2" >&3; sleep 0.3; tail -c +70001 "$2" >&3'],
+    [60_000, 'head -c 31457281 /dev/zero > "$1" 2> /dev/null'],
+    [1_000, null],
+  ]) {
+    const pipe = path.join(dir, `${said.length}.pipe`);
+    assert.equal(spawnSync("mkfifo", [pipe]).status, 0);
+    const writer = writes && spawn("sh", ["-c", writes, "sh", pipe, file], { stdio: "ignore" });
+    const gone = writer && new Promise((resolve) => writer.on("close", resolve));
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    net.Socket = function () {
+      throw new Error("waited for word of a pipe");
+    };
+    said.push(await checkManifest({ file: pipe }, { timeLimit: ms }).then((report) => report.name, (err) => err.message.replace(pipe, "the pipe")));
+    Object.defineProperty(process, "platform", platform);
+    net.Socket = Socket;
+    await gone;
+  }
+  assert.deepEqual(said, ["Acme", "Acme", "Could not read the pipe: over 30 MB.", "Could not read the pipe: it is a named pipe that did not end in 1 s; give more with --timeout."]);
+});
+
 // What is no regular file is named before it is opened, as opening a
 // device can do something of its own; and what is opened is looked at
 // again before it is read, as a named pipe can take a regular file's place
@@ -466,7 +505,7 @@ test("--pwa-check reads a manifest given as a named pipe to its end within --tim
 // kernel's lists of this machine's addresses included (see
 // checkManifest()).
 test("--pwa-check opens no screenshot's file that is no regular file, reads none that became one after it was looked at, and reads a manifest given as the regular file it opened", { skip: process.platform === "win32" && "no named pipes of that kind on Windows" }, () => {
-  const dir = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-open-"));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-pwa-open-")));
   try {
     const pipe = path.join(dir, "pipe.png");
     assert.equal(spawnSync("mkfifo", [pipe]).status, 0);
@@ -1263,7 +1302,7 @@ test("--pwa-check names a manifest's value that holds a character no screen show
 // Windows is full of them: the one of a picture that was not there came out as
 // C:\\Users\\ada, under a first line that names the manifest by its own path.
 // Here the reason is asked for as on Windows.
-test("a picture beside the manifest that is not there is named on Windows by its path with / in place of each backslash", () => {
+test("a picture beside the manifest that is not there is named on Windows by its path with / in place of each backslash", (t) => {
   const { sep } = path;
   let error;
   path.sep = "\\";
@@ -1274,8 +1313,13 @@ test("a picture beside the manifest that is not there is named on Windows by its
   }
   const { problems } = checkScreenshots([entry(1, "wide")], [{ error }]);
   assert.ok(problems.includes("Screenshot 1 (s/wide-1.png): could not be loaded (there is no file C:/Users/ada/site/s/wide-1.png)."), problems.join("\n"));
-  // And one on a share of the network that is not there.
-  assert.equal(reasonOf(Object.assign(new Error("UNKNOWN: unknown error, open '//nas.example/s/wide-1.png'"), { code: "UNKNOWN" })), "the drive or share it is on cannot be reached");
+  // And one on a share of the network that is not there. Of a disk that is there
+  // Windows can mean anything by it.
+  const unknown = () => reasonOf(Object.assign(new Error("UNKNOWN: unknown error, open '//nas.example/s/wide-1.png'"), { code: "UNKNOWN", path: "//nas.example/s/wide-1.png" }));
+  t.mock.method(fs, "existsSync", () => false);
+  assert.equal(unknown(), "the drive or share it is on cannot be reached");
+  t.mock.method(fs, "existsSync", () => true);
+  assert.equal(unknown(), "UNKNOWN");
 });
 
 // A manifest file from someone else, as in a cloned repository, can name any
@@ -1370,8 +1414,10 @@ test("links whose texts make a way longer than the system takes do not hold the 
   try {
     const site = path.join(root, "site");
     fs.mkdirSync(site);
+    // macOS follows 32 links on a way, and takes no text of 1024 bytes in one.
+    const [most, names] = process.platform === "darwin" ? [30, 500] : [40, 2000];
     for (let shot = 0; shot < 8; shot++) {
-      for (let i = 0; i < 40; i++) fs.symlinkSync(`${shot}-${i + 1}${"/b".repeat(2000)}`, path.join(site, `${shot}-${i}`));
+      for (let i = 0; i < most; i++) fs.symlinkSync(`${shot}-${i + 1}${"/b".repeat(names)}`, path.join(site, `${shot}-${i}`));
     }
     const file = path.join(site, "manifest.json");
     fs.writeFileSync(file, JSON.stringify({ screenshots: Array.from({ length: 8 }, (_, shot) => ({ src: `${shot}-0`, sizes: "1234x777", type: "image/png" })) }));

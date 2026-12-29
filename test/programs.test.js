@@ -203,11 +203,16 @@ test("on Windows an ffmpeg that only starts another is ended with that one, as t
   video.kill();
   assert.equal(at.ran().length, 3, "asked of one that has ended");
   for (const asked of at.ran()) assert.match(asked, /^\/pid \d+ \/T \/F$/);
-  // With no taskkill on PATH the program itself is ended.
-  process.env.PATH = at.start;
-  const alone = run(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
-  killChildren();
-  assert.equal((await alone).signal, "SIGKILL");
+  // Where taskkill fails, and with none on PATH, the program itself is ended.
+  const { forgetPrograms } = require(path.join(LIB, "program.js"));
+  fs.writeFileSync(path.join(at.bin, "taskkill.exe"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  for (const PATH of [process.env.PATH, at.start]) {
+    process.env.PATH = PATH;
+    forgetPrograms();
+    const alone = run(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
+    killChildren();
+    assert.equal((await alone).signal, "SIGKILL");
+  }
 });
 
 // What a program that did not start is, is read from the file itself, and by

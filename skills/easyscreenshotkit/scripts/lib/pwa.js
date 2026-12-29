@@ -414,8 +414,9 @@ function reasonOf(err) {
   // Said as the code alone, "ENAMETOOLONG" (see pathsOf() in options.js,
   // which holds such a manifest file before any work).
   if (err && err.code === "ENAMETOOLONG") return TOO_LONG;
-  // What Windows answers on a share that is not there.
-  if (err && err.code === "UNKNOWN") return "the drive or share it is on cannot be reached";
+  // What Windows answers on a share that is not there, and to whatever else Node.js
+  // has no name for.
+  if (err && err.code === "UNKNOWN" && err.path && !fs.existsSync(path.parse(path.resolve(err.path)).root)) return "the drive or share it is on cannot be reached";
   if (cause && cause.code) return cause.code;
   return (err && err.message) || String(err);
 }
@@ -456,6 +457,42 @@ function readRegular(file) {
   }
 }
 
+const PIPE_LOOK_MS = 20;
+const PIPE_LOOKS_AT_ONCE = 50;
+const overMost = () => new Error(`over ${MAX_BYTES / 1024 / 1024} MB`);
+const unended = (ms) => new Error(`it is a named pipe that did not end in ${Math.round(ms / 1000)} s; give more with --timeout`);
+
+// A named pipe opened without waiting, read to its end by looks: some at once, in
+// which a writer that goes on fills it again, then one every PIPE_LOOK_MS. One in a
+// folder that holds nothing may still be waiting for its writer, which one between two
+// programs has had from the start.
+async function readByLooks(fd, ms) {
+  const until = Date.now() + ms;
+  const chunk = Buffer.alloc(65536);
+  const chunks = [];
+  let size = 0;
+  let idle = 0;
+  let begun = fs.fstatSync(fd).nlink === 0;
+  while (Date.now() < until) {
+    let read = null;
+    try {
+      read = fs.readSync(fd, chunk, 0, chunk.length, null);
+    } catch (err) {
+      // A writer is there, and has written nothing more yet.
+      if (err.code !== "EAGAIN") throw err;
+    }
+    if (read) {
+      size += read;
+      if (size > MAX_BYTES) throw overMost();
+      chunks.push(Buffer.from(chunk.subarray(0, read)));
+    } else if (read === 0 && begun) return Buffer.concat(chunks);
+    begun = begun || read !== 0;
+    idle = read ? 0 : idle + 1;
+    if (idle) await new Promise((resolve) => (idle > PIPE_LOOKS_AT_ONCE ? setTimeout(resolve, PIPE_LOOK_MS) : setImmediate(resolve)));
+  }
+  throw unended(ms);
+}
+
 // The manifest file given to --pwa-check, read as readRegular() reads one,
 // but for a named pipe, as a shell's <(...) or /dev/stdin with a pipe
 // behind it gives one: that is read to its end, MAX_BYTES at most, within
@@ -481,6 +518,9 @@ function readGiven(file, ms) {
     fs.closeSync(fd);
     return readRegular(file);
   }
+  // macOS tells nobody who waits at such a pipe that a writer came or went, so a
+  // check there waited its whole time and then said that the pipe did not end.
+  if (process.platform === "darwin") return readByLooks(fd, ms).finally(() => fs.closeSync(fd));
   return new Promise((resolve, reject) => {
     const pipe = new net.Socket({ fd, readable: true, writable: false });
     const chunks = [];
@@ -494,10 +534,10 @@ function readGiven(file, ms) {
       if (err) reject(err);
       else resolve(body);
     };
-    const timer = setTimeout(() => end(new Error(`it is a named pipe that did not end in ${Math.round(ms / 1000)} s; give more with --timeout`)), ms);
+    const timer = setTimeout(() => end(unended(ms)), ms);
     pipe.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BYTES) return end(new Error(`over ${MAX_BYTES / 1024 / 1024} MB`));
+      if (size > MAX_BYTES) return end(overMost());
       chunks.push(chunk);
     });
     pipe.on("end", () => end(null, Buffer.concat(chunks)));
