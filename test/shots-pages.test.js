@@ -1534,8 +1534,9 @@ process.on("exit", note);
 // Where each script the kit sends to a tab runs: a tab's send() is wrapped
 // so that it writes a line to file for each Runtime.evaluate,
 // DOM.resolveNode and Runtime.callFunctionOn: "own" (and "own node", "own
-// call") for one in a world the tab made as easyscreenshotkit's own in its
-// main frame (Page.createIsolatedWorld) or on a node resolved there, "zero"
+// call") for one in a world the tab made as easyscreenshotkit's own, or its
+// guard's on macOS and Windows (see HOLDS in chrome.js), in its main frame
+// (Page.createIsolatedWorld) or on a node resolved there, "zero"
 // for the 0 quietNetwork() sends to a tab that has ended to fail at once
 // (see page.js), and "page" with its start for any other, which runs in the
 // page's own world. wrap(tab) for a tab of the test's own; preload(file,
@@ -1558,7 +1559,7 @@ function worldWrap(tab, out) {
     if (method === "Runtime.callFunctionOn") note(objects.has(params.objectId) ? "own call" : "page call");
     if (method === "Page.addScriptToEvaluateOnNewDocument") note("mark");
     const answer = await send.call(tab, method, params, ...rest);
-    if (method === "Page.createIsolatedWorld" && params.frameId === tab.targetId && params.worldName === "easyscreenshotkit" && answer) worlds.add(answer.executionContextId);
+    if (method === "Page.createIsolatedWorld" && params.frameId === tab.targetId && /^easyscreenshotkit(-guard)?$/.test(params.worldName) && answer) worlds.add(answer.executionContextId);
     if (method === "DOM.resolveNode" && worlds.has(params.executionContextId) && answer && answer.object) objects.add(answer.object.objectId);
     return answer;
   };
