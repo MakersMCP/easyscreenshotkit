@@ -1106,7 +1106,8 @@ test("a start's probes are asked once only when the proxy saw them all, when som
     ["unresolved", [{ send: ["http", "loopback"], words: { connect: "net::ERR_NAME_NOT_RESOLVED" } }, {}], PROBED_UNPROXIED, 1],
     ["empty", [{ send: ["connect", "loopback"], words: { http: "net::ERR_EMPTY_RESPONSE" } }, {}], PROBED_UNPROXIED, 1],
     ["tunnel", [{ send: ["http", "loopback"], words: { connect: "net::ERR_TUNNEL_CONNECTION_FAILED" } }, {}], PROBED_UNPROXIED, 1],
-    ["reset", [{ send: ["http", "loopback"], words: { connect: "net::ERR_CONNECTION_RESET" } }, {}], PROBED_UNPROXIED, 1],
+    // On macOS a reset is one of the words of a connection that was closed.
+    ["reset", [{ send: ["http", "loopback"], words: { connect: "net::ERR_CONNECTION_RESET" } }, {}], ...(process.platform === "darwin" ? ["", 2] : [PROBED_UNPROXIED, 1])],
     ["unsaid", [{ send: ["http", "loopback"] }, {}], PROBED_UNPROXIED, 1],
     ["mixed", [{ send: ["loopback"], words: { http: "net::ERR_CONNECTION_CLOSED", connect: "net::ERR_EMPTY_RESPONSE" } }, {}], PROBED_UNPROXIED, 1],
     ["loopback", [{ send: ["http", "connect"], words: { loopback: "net::ERR_ADDRESS_UNREACHABLE" } }, {}], PROBED_PAST, 1],
@@ -1138,13 +1139,30 @@ test("a start's second round of probes that fails ends with the words of one rou
   }
 });
 
-const FIVE = ["net::ERR_CONNECTION_CLOSED", "net::ERR_CONNECTION_ABORTED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED"];
+const RESET = "net::ERR_CONNECTION_RESET";
+const FIVE = ["net::ERR_CONNECTION_CLOSED", "net::ERR_CONNECTION_ABORTED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED", ...(process.platform === "darwin" ? [RESET] : [])];
+
+// Chrome on macOS 15 answered a page whose site closed the connection in its TLS
+// handshake with net::ERR_CONNECTION_RESET, which on Linux is the site's own
+// reset: such a page was not asked for again there, and one that lost its style
+// sheet so was taken without it.
+test("a reset is one of the words of a connection closed under a page on macOS and on no other system", () => {
+  const chrome = path.join(__dirname, "..", "skills", "easyscreenshotkit", "scripts", "lib", "chrome.js");
+  const words = (platform) => {
+    const r = spawnSync(process.execPath, ["-e", `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} }); console.log(JSON.stringify([...require(${JSON.stringify(chrome)}).CLOSED_UNDER]));`], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const five = FIVE.filter((word) => word !== RESET);
+  assert.deepEqual(["linux", "win32", "darwin"].map(words), [five, five, [...five, RESET]]);
+});
 
 // The browser closes its connections as it builds its certificate verifier
 // anew and as an address of the machine changes, and a page whose
 // connection was being made then is answered with one of four errors, or on
 // Windows, where a site closes it in its handshake, with a fifth,
-// net::ERR_CONNECTION_ABORTED, and a run with one try ends with "Could not
+// net::ERR_CONNECTION_ABORTED, as on macOS with net::ERR_CONNECTION_RESET, and
+// a run with one try ends with "Could not
 // open ...: net::ERR_CONNECTION_CLOSED" on a site that is up. Such a page is
 // asked for once more, once the browser's error page of the first try is in
 // the tab, and the run gets what a run that got the page at once gets: the
@@ -2701,7 +2719,7 @@ test("a second failure ends with the words of a first one, and any other failure
     assert.deepEqual(tab.sent, ["Page.navigate", "Page.navigate"], String(second));
   }
   // Any other first failure.
-  for (const errorText of ["net::ERR_NAME_NOT_RESOLVED", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_RESET", "net::ERR_EMPTY_RESPONSE", "net::ERR_ABORTED", "net::ERR_TIMED_OUT", "net::ERR_CERT_AUTHORITY_INVALID", "net::ERR_TUNNEL_CONNECTION_FAILED", "net::ERR_SSL_PROTOCOL_ERROR", "net::ERR_CONNECTION_FAILED"]) {
+  for (const errorText of ["net::ERR_NAME_NOT_RESOLVED", "net::ERR_CONNECTION_REFUSED", ...(process.platform === "darwin" ? [] : [RESET]), "net::ERR_EMPTY_RESPONSE", "net::ERR_ABORTED", "net::ERR_TIMED_OUT", "net::ERR_CERT_AUTHORITY_INVALID", "net::ERR_TUNNEL_CONNECTION_FAILED", "net::ERR_SSL_PROTOCOL_ERROR", "net::ERR_CONNECTION_FAILED"]) {
     const tab = navigating(address, { tries: 1 });
     await turn();
     await tab.answer(errorText);
@@ -2925,7 +2943,7 @@ test("a page's own style sheets, scripts, fonts and data that did not load are k
   failed("5", "https://refused.example/x.css", "net::ERR_TUNNEL_CONNECTION_FAILED");
   failed("6", "https://acme.example/frame.css", "net::ERR_CONNECTION_CLOSED", { frameId: "inner" });
   failed("7", "https://acme.example/p.png", "net::ERR_CONNECTION_ABORTED", { type: "Image" });
-  failed("8", "https://acme.example/z.css", "net::ERR_CONNECTION_RESET");
+  failed("8", "https://acme.example/z.css", "net::ERR_CONNECTION_REFUSED");
   failed("10", "https://acme.example/app.js", "net::ERR_CONNECTION_CLOSED", { type: "Script" });
   failed("11", "https://acme.example/m.woff2", "net::ERR_SOCKET_NOT_CONNECTED", { type: "Font" });
   failed("12", "https://acme.example/data.json", "net::ERR_CONNECTION_CLOSED", { type: "Fetch" });
@@ -2956,7 +2974,7 @@ test("a page's own style sheets, scripts, fonts and data that did not load are k
   // cut, but not one lost in other words, a frame's, one the browser
   // canceled, one the proxy refused, one answered 404 before or after its
   // failure, nor its icon.
-  failed("22", "https://acme.example/q.png", "net::ERR_CONNECTION_RESET", { type: "Image" });
+  failed("22", "https://acme.example/q.png", "net::ERR_CONNECTION_REFUSED", { type: "Image" });
   failed("23", "https://acme.example/inner.png", "net::ERR_CONNECTION_CLOSED", { type: "Image", frameId: "inner" });
   failed("24", "https://acme.example/gone.png", "net::ERR_ABORTED", { type: "Image", canceled: true });
   failed("25", "https://refused.example/r.png", "net::ERR_CONNECTION_CLOSED", { type: "Image" });

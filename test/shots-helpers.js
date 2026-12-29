@@ -820,10 +820,11 @@ async function closingSite(root) {
 }
 
 // What a run says or keeps of a connection the front above ended as it came,
-// and the words such a run ends with: on Windows the browser calls it
-// net::ERR_CONNECTION_ABORTED as often as net::ERR_CONNECTION_CLOSED, the word
-// the tests hold both against.
-const asClosed = (said) => (process.platform === "win32" ? JSON.parse(JSON.stringify(said).replaceAll("net::ERR_CONNECTION_ABORTED", "net::ERR_CONNECTION_CLOSED")) : said);
+// and the words such a run ends with: the browser calls it
+// net::ERR_CONNECTION_ABORTED on Windows and net::ERR_CONNECTION_RESET on macOS
+// as often as net::ERR_CONNECTION_CLOSED, the word the tests hold all against.
+const ENDED = { win32: "net::ERR_CONNECTION_ABORTED", darwin: "net::ERR_CONNECTION_RESET" }[process.platform];
+const asClosed = (said) => (ENDED ? JSON.parse(JSON.stringify(said).replaceAll(ENDED, "net::ERR_CONNECTION_CLOSED")) : said);
 const endsAsClosed = (run, message, what) => assert.rejects(run, (err) => {
   assert.equal(asClosed(err.message), message, what);
   return true;
