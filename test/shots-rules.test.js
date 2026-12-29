@@ -1814,7 +1814,7 @@ test("every program a run starts gets PATH's absolute folders alone, the browser
 // made each time by a browser started in its profile, in that temp folder.
 // It started in the folder the run started in; started in its profile with
 // the paths it is handed as they were, it lost its temp folder.
-test("the browser starts in its profile, never in the folder the run started in, a temp folder named from that folder too", { skip: noBrowser, timeout: 240_000 }, async () => {
+test("the browser starts in its profile, never in the folder the run started in, a temp folder named from that folder too", { skip: noBrowser || (process.platform === "win32" && "the launcher is a shell script"), timeout: 240_000 }, async () => {
   const root = tempDir();
   const work = path.join(root, "work");
   fs.mkdirSync(path.join(work, "t"), { recursive: true });
@@ -1859,7 +1859,7 @@ test("the browser starts in its profile, never in the folder the run started in,
 // the part folder, 4090 bytes as a whole path with a pid of 7 digits; and a
 // demo with its GIF saves in one of exactly 4031 bytes, where its frames'
 // page, frames/compose.html in the part folder, takes 4092. Both are saved.
-test("the screenshots save in a folder of 3916 bytes as a whole path, putting aside an earlier run's picture of the longest name, and a demo saves in one of 4031", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 300_000 }, async () => {
+test("the screenshots save in a folder of 3916 bytes as a whole path, putting aside an earlier run's picture of the longest name, and a demo saves in one of 4031", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed") || (process.platform === "win32" && "the browser opens no file by so long a path on Windows"), timeout: 300_000 }, async () => {
   const root = tempDir();
   const { server, origin } = await serve((req, res) => {
     if (req.url !== "/") return res.writeHead(404).end("not found");

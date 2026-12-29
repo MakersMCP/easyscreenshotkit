@@ -139,7 +139,7 @@ test("a folder whose name no disk takes, given by --out or named after a long ho
 // folder, at the folder of a demo's frames, or as it was made at 4096; a
 // steps file of 4096 bytes in Node's words within the kit's, a background
 // as "no such picture file" and a manifest file as "ENAMETOOLONG." alone.
-test("build() holds the folder a run saves in to 4095 bytes less the room the run writes in it, 3916 for the screenshots and 4031 for a demo, and a file it reads to 4095, as whole paths, and a name in each to 255 characters", () => {
+test("build() holds the folder a run saves in to 4095 bytes less the room the run writes in it, 3916 for the screenshots and 4031 for a demo, and a file it reads to 4095, as whole paths, and a name in each to 255 characters", { skip: process.platform === "win32" && "build() judges no whole path on Windows, where the run does" }, () => {
   const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
   const bytes = (text) => Buffer.byteLength(text);
   const taken = (object) => build(readObject(object));
@@ -191,7 +191,7 @@ test("build() holds the folder a run saves in to 4095 bytes less the room the ru
 // made; one at the bound goes on to the work, which stops at the browser,
 // at ffmpeg or at a file that is not there, as none is here, and leaves
 // nothing either.
-test("a path from the folder a run starts in, and the folder by default there, are judged as whole paths before any work, with flags and with --params-once, whose file is left where one is refused", () => {
+test("a path from the folder a run starts in, and the folder by default there, are judged as whole paths before any work, with flags and with --params-once, whose file is left where one is refused", { skip: process.platform === "win32" && "Windows starts no program in so deep a folder" }, () => {
   const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
   const bytes = (text) => Buffer.byteLength(text);
   const root = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-paths-"));
@@ -383,7 +383,8 @@ for (const name of Object.keys(real)) fs[name] = (file, ...rest) => {
     const run = (argv) => spawnSync(process.execPath, ["--require", mac, CLI, ...argv], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
     for (const [key, end, flags, goesOn, room] of [
       ["out", "", (v) => ["acme.com", "--out", v], /CHROME_PATH/, ROOM.screenshots],
-      ["out", "", (v) => ["demo", "acme.com", "--out", v], /FFMPEG_PATH/, ROOM.demo],
+      // Held to fewer characters on Windows (see the next test).
+      ...(process.platform === "win32" ? [] : [["out", "", (v) => ["demo", "acme.com", "--out", v], /FFMPEG_PATH/, ROOM.demo]]),
       ["steps", ".yaml", (v) => ["demo", "--steps", v], /no such file/, 0],
       ["pwa-check", ".json", (v) => ["--pwa-check", v], /there is no such file/, 0],
     ]) {
@@ -405,6 +406,50 @@ for (const name of Object.keys(real)) fs[name] = (file, ...rest) => {
     const long = run(["demo", "--steps", through(1024)]);
     assert.deepEqual([long.status, long.stderr], [1, `easyscreenshotkit demo: --steps is 1024 bytes as a whole path, longer than the system takes: ${cut(through(1024))}\n`]);
     assert.match(run(["demo", "--steps", through(1023)]).stderr, /no such file/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// On Windows the browser opens a file of a run's, as the page a demo's frames
+// are drawn on, by a whole path of 259 characters at most (see OPENED_MOST in
+// lib/pick.js), where Node.js writes far longer ones: a demo there was recorded
+// whole and then failed in the browser's words. How long that page's path gets
+// hangs on the run's process, whose number its part folder has. Here the kit
+// takes this system for Windows.
+test("on Windows a demo's folder, given, by default or for a steps file's site, whose whole path leaves the browser no room to open the demo's frames is refused before any work, and one that leaves it is taken", () => {
+  const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
+  // As the system names it, which is how it gives a run the folder it starts in.
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), "easyscreenshotkit-win-")));
+  try {
+    const windows = path.join(root, "windows.js");
+    fs.writeFileSync(windows, 'Object.defineProperty(process, "platform", { ...Object.getOwnPropertyDescriptor(process, "platform"), value: "win32" });\n');
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, "url: https://acme.com/\nsteps:\n  - visit: /\n");
+    const env = { ...process.env, CHROME_PATH: path.join(root, "no-browser"), FFMPEG_PATH: path.join(root, "no-ffmpeg") };
+    const run = (cwd, argv) => spawnSync(process.execPath, ["--require", windows, CLI, ...argv], { cwd, env, encoding: "utf8", timeout: 60_000 });
+    // A folder of n characters as a whole path, in letters of two bytes.
+    const at = (n) => {
+      const half = Math.floor((n - root.length) / 2);
+      return path.join(root, "é".repeat(half - 1), "é".repeat(n - root.length - half - 1));
+    };
+    const writes = "the demo writes paths up to 64 characters longer in it, past the 259 a path may have for the browser to open it on Windows: give a folder whose whole path takes 195 characters at most";
+    for (const n of [195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205]) {
+      const r = run(root, ["demo", "acme.com", "--out", at(n)]);
+      assert.equal(r.status, 1, r.stderr);
+      if (at(n).length + `/.easyscreenshotkit-part-${r.pid}-0123abcd/frames/compose.html`.length <= 259) assert.match(r.stderr, /FFMPEG_PATH/, `${n} characters`);
+      else assert.equal(r.stderr, `easyscreenshotkit demo: --out ${cut(at(n))} is ${n} characters as a whole path, and ${writes}\n`);
+    }
+    const start = at(210 - "/easyscreenshotkit-demo-acme.com".length);
+    fs.mkdirSync(start, { recursive: true });
+    const folder = path.join(start, "easyscreenshotkit-demo-acme.com");
+    for (const argv of [["demo", "acme.com"], ["demo", "--steps", steps]]) {
+      const r = run(start, argv);
+      assert.deepEqual([r.status, r.stderr], [1, `easyscreenshotkit demo: The demo's folder by default, ${cut(folder)}, is 210 characters as a whole path, and ${writes} with --out\n`]);
+    }
+    assert.deepEqual(fs.readdirSync(start), []);
+    // The screenshots lose their sheet alone there, which a note says.
+    assert.match(run(start, ["acme.com"]).stderr, /CHROME_PATH/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -455,7 +500,7 @@ test("on an NTFS disk a run started in a folder named in 99 Japanese letters, wi
 // said so in the kit's words, where a background was "no such picture
 // file", a steps file was Node's words, "ENAMETOOLONG: name too long, open
 // '...'", and a manifest file "ENAMETOOLONG." alone.
-test("the work says a path the system refuses as too long is too long, in the kit's words", async () => {
+test("the work says a path the system refuses as too long is too long, in the kit's words", { skip: process.platform === "win32" && "Windows says of so long a path that nothing is there" }, async () => {
   const { cut } = require("../skills/easyscreenshotkit/scripts/lib/params");
   const { backdropOf } = require("../skills/easyscreenshotkit/scripts/lib/compose");
   const { readSteps } = require("../skills/easyscreenshotkit/scripts/lib/steps");

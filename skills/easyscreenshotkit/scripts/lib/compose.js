@@ -15,7 +15,7 @@ const { openTab, closeTab, navigate, screenshot } = require("./chrome");
 const { ofFile, keepGiven, homeOf } = require("./given");
 const { planCamera, cameraAt, cursorAt, ringsAt, keyAt, ease, clamp } = require("./motion");
 const { toRgb } = require("./png");
-const { routeOf, readable, TOO_LONG, ADDRESS } = require("./pick");
+const { routeOf, readable, TOO_LONG, OPENED_MOST, ADDRESS } = require("./pick");
 const { cut: cutText } = require("./params");
 const { hostShown } = require("./readurl");
 const { standFor } = require("./stand");
@@ -131,6 +131,8 @@ async function checkBackdrop(chrome, value, dir) {
     }
     return;
   }
+  const long = path.resolve(file).length;
+  if (process.platform === "win32" && long > OPENED_MOST) throw new Error(`--background: the whole path of ${file} has ${long} characters, more than the ${OPENED_MOST} a path may have for the browser to open it on Windows. Move it to a shorter one.`);
   const page = path.join(dir, "picture.html");
   fs.writeFileSync(page, "<!doctype html><title>picture</title>");
   const tab = await openTab(chrome, { width: 64, height: 64, scale: 1, mobile: false, touch: false, agent: "desktop" }, { own: true });

@@ -408,10 +408,14 @@ function reasonOf(err) {
   if (err && err.refused) return err.refused;
   const cause = (err && err.cause) || err;
   if (cause && cause.code === "ENOTFOUND") return `${cause.hostname ? cutManifest(String(cause.hostname)) : "the host"} was not found`;
-  if (err && err.code === "ENOENT") return `there is no file ${shownPath(err.path)}`;
+  // On Windows with / for each backslash, which opens the file there as well:
+  // the report's lines write a backslash twice (see linePart()).
+  if (err && err.code === "ENOENT") return `there is no file ${shownPath(err.path).split(path.sep).join("/")}`;
   // Said as the code alone, "ENAMETOOLONG" (see pathsOf() in options.js,
   // which holds such a manifest file before any work).
   if (err && err.code === "ENAMETOOLONG") return TOO_LONG;
+  // What Windows answers on a share that is not there.
+  if (err && err.code === "UNKNOWN") return "the drive or share it is on cannot be reached";
   if (cause && cause.code) return cause.code;
   return (err && err.message) || String(err);
 }

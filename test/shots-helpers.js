@@ -819,6 +819,16 @@ async function closingSite(root) {
   return site;
 }
 
+// What a run says or keeps of a connection the front above ended as it came,
+// and the words such a run ends with: on Windows the browser calls it
+// net::ERR_CONNECTION_ABORTED as often as net::ERR_CONNECTION_CLOSED, the word
+// the tests hold both against.
+const asClosed = (said) => (process.platform === "win32" ? JSON.parse(JSON.stringify(said).replaceAll("net::ERR_CONNECTION_ABORTED", "net::ERR_CONNECTION_CLOSED")) : said);
+const endsAsClosed = (run, message, what) => assert.rejects(run, (err) => {
+  assert.equal(asClosed(err.message), message, what);
+  return true;
+});
+
 // The screenshots of closingSite()'s page through a relay of the browser
 // that takes the site's certificate: body({ site, shots, reset, cutAfter })
 // runs with them, shots(name, options) being a run of the address given
@@ -845,4 +855,4 @@ async function takingFiles(body) {
   }
 }
 
-module.exports = { CLI, RED, GREEN, ORANGE, BLUE, MAGENTA, WHITE, SKY, page, HOME, PRICING, simple, fixture, runCli, tempDir, css, preloadedRun, profilesOf, lockOf, browserOf, stopCli, standIns, endStandIns, turn, navigating, unreachedBy, filesTab, askedFor, asked, withNames, NOT_GIVEN, OTHER_PORT, openssl, noOpenssl, navigationsOf, closingSite, takingFiles };
+module.exports = { CLI, RED, GREEN, ORANGE, BLUE, MAGENTA, WHITE, SKY, page, HOME, PRICING, simple, fixture, runCli, tempDir, css, preloadedRun, profilesOf, lockOf, browserOf, stopCli, standIns, endStandIns, turn, navigating, unreachedBy, filesTab, askedFor, asked, withNames, NOT_GIVEN, OTHER_PORT, openssl, noOpenssl, navigationsOf, closingSite, asClosed, endsAsClosed, takingFiles };

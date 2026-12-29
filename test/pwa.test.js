@@ -10,7 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
-const { imageInfo, checkScreenshots, labelOf, planPwa, manifestLink, checkManifest, describeCheck } = require("../skills/easyscreenshotkit/scripts/lib/pwa");
+const { imageInfo, checkScreenshots, labelOf, planPwa, manifestLink, checkManifest, describeCheck, reasonOf } = require("../skills/easyscreenshotkit/scripts/lib/pwa");
 const { parseSizes, addPwaShots, openShots } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { parse } = require("../skills/easyscreenshotkit/scripts/easyscreenshotkit");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
@@ -56,6 +56,8 @@ function webpHead(width, height) {
 
 const WIDE = { format: "png", width: 1920, height: 1080 };
 const NARROW = { format: "png", width: 1080, height: 1920 };
+// A path of this system as the check names it, with / on Windows too.
+const told = (file) => file.split(path.sep).join("/");
 const entry = (n, form, size = form === "wide" ? "1920x1080" : "1080x1920") => ({ src: `s/${form}-${n}.png`, sizes: size, type: "image/png", form_factor: form, label: `Screen ${n}` });
 
 test("image files: format and size from their first bytes", () => {
@@ -866,7 +868,7 @@ test("--pwa-check counts a screenshot on a host that does not exist, or on this 
         [4, "it is on port 8443, not 80 or 443", ""],
         [5, "it is on port 8443, not 80 or 443", ""],
         [6, "", `it is ${HOST}`],
-        [7, "", `there is no file ${path.join(dir, "s", "moved.png")}`],
+        [7, "", `there is no file ${told(path.join(dir, "s", "moved.png"))}`],
       ],
     );
     assert.ok(fromFile.unchecked.includes("To have a screenshot on http://localhost:9 or https://cdn-other.example:8443 read, check the manifest at its own address on that host and port, as pwa-check: the host and port of the address it is given are the check's own."), fromFile.unchecked.join("\n"));
@@ -1034,7 +1036,7 @@ test("--pwa-check reads no manifest or screenshot on another port than 80 and 44
       }),
     );
     const fromFile = await checkManifest({ file });
-    assert.deepEqual(fromFile.screenshots.map((shot) => [shot.unread, shot.error]), [["it is on port 8443, not 80 or 443", ""], ["", `there is no file ${path.join(dir, "s", "missing.png")}`], ["it is at 93.184.215.99, an address MAKERSMCP_REFUSE_ADDRESSES refuses", ""]]);
+    assert.deepEqual(fromFile.screenshots.map((shot) => [shot.unread, shot.error]), [["it is on port 8443, not 80 or 443", ""], ["", `there is no file ${told(path.join(dir, "s", "missing.png"))}`], ["it is at 93.184.215.99, an address MAKERSMCP_REFUSE_ADDRESSES refuses", ""]]);
     // The ones not read leave desktops not known, and the address that
     // reads one on another port is named, not one for an address the
     // setting refuses; the one that could not be loaded is a problem still.
@@ -1242,7 +1244,7 @@ test("--pwa-check names a manifest's value that holds a character no screen show
       'form_factor "wide%E2%80%8B" is neither "wide" nor "narrow"',
       'type says "image/png%E2%81%A3" and the file is PNG',
       'sizes "1920x1080%C2%AD" is not WIDTHxHEIGHT',
-      `there is no file ${path.join(dir, `wi${encodeURIComponent(words)}de.png`)}`,
+      `there is no file ${told(path.join(dir, `wi${encodeURIComponent(words)}de.png`))}`,
     ]) {
       assert.ok(plain.stdout.includes(said), `${said}\n${plain.stdout}`);
     }
@@ -1255,6 +1257,25 @@ test("--pwa-check names a manifest's value that holds a character no screen show
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The lines of a report double each backslash, for Markdown, and a path on
+// Windows is full of them: the one of a picture that was not there came out as
+// C:\\Users\\ada, under a first line that names the manifest by its own path.
+// Here the reason is asked for as on Windows.
+test("a picture beside the manifest that is not there is named on Windows by its path with / in place of each backslash", () => {
+  const { sep } = path;
+  let error;
+  path.sep = "\\";
+  try {
+    error = reasonOf(Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT", path: "C:\\Users\\ada\\site\\s\\wide-1.png" }));
+  } finally {
+    path.sep = sep;
+  }
+  const { problems } = checkScreenshots([entry(1, "wide")], [{ error }]);
+  assert.ok(problems.includes("Screenshot 1 (s/wide-1.png): could not be loaded (there is no file C:/Users/ada/site/s/wide-1.png)."), problems.join("\n"));
+  // And one on a share of the network that is not there.
+  assert.equal(reasonOf(Object.assign(new Error("UNKNOWN: unknown error, open '//nas.example/s/wide-1.png'"), { code: "UNKNOWN" })), "the drive or share it is on cannot be reached");
 });
 
 // A manifest file from someone else, as in a cloned repository, can name any
@@ -1308,7 +1329,7 @@ test("a screenshot that a manifest file names outside its own folder is not read
     const { report } = check(["shots/wide.png", "/shots/wide.png", "./shots/../shots/wide.png", ...(links ? ["own.png"] : []), "shots/gone.png"], given);
     assert.deepEqual(report.desktop, links ? [1, 2, 3, 4] : [1, 2, 3]);
     assert.deepEqual(report.unchecked, []);
-    assert.ok(report.problems.includes(`Screenshot ${links ? 5 : 4} (shots/gone.png): could not be loaded (there is no file ${path.join(path.dirname(given), "shots", "gone.png").replace(/[\\`]/g, "\\$&")}).`), report.problems.join("\n"));
+    assert.ok(report.problems.includes(`Screenshot ${links ? 5 : 4} (shots/gone.png): could not be loaded (there is no file ${told(path.join(path.dirname(given), "shots", "gone.png"))}).`), report.problems.join("\n"));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -1458,9 +1479,9 @@ test("an error of --pwa-check names its file escaped, and with --json as u escap
     fs.writeFileSync(file, "no JSON here");
     const run = spawnSync(process.execPath, [CLI, "--pwa-check", file, "--json"], { encoding: "utf8", timeout: 30_000 });
     assert.equal(run.status, 1, run.stderr);
-    assert.equal(run.stderr, `easyscreenshotkit: ${dir}/app%E2%80%AE%C2%85%E2%80%A8.json is not JSON, so it is not a web app manifest.\n`);
+    assert.equal(run.stderr, `easyscreenshotkit: ${path.join(dir, "app%E2%80%AE%C2%85%E2%80%A8.json")} is not JSON, so it is not a web app manifest.\n`);
     assert.doesNotMatch(run.stdout, /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\udb40[\udc00-\udc7f]/);
-    assert.deepEqual(JSON.parse(run.stdout), { ok: false, error: `${dir}/app\u202e\u0085\u2028.json is not JSON, so it is not a web app manifest.` });
+    assert.deepEqual(JSON.parse(run.stdout), { ok: false, error: `${path.join(dir, "app\u202e\u0085\u2028.json")} is not JSON, so it is not a web app manifest.` });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

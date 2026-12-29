@@ -1206,6 +1206,65 @@ test("an out folder that the system makes nowhere, as one in /proc, is refused a
   assert.ok(!fs.existsSync(path.join(root, "started")), "a browser was started");
 });
 
+// A share of the network that is not there, as one behind a VPN that is off:
+// Windows answers UNKNOWN to a look at it and to a mkdir there, and the run
+// ended in that answer, with the user name and the password written in the path
+// of one: "UNKNOWN: unknown error, mkdir '\\ada:pw@nas\work\shots'". Here the
+// system answers so of such paths, and gives each the root it has on Windows,
+// the share itself.
+test("a folder to save in on a share that cannot be reached is told as that, with no user name and no password of it", (t) => {
+  const SHARE = /^[\\/]{1,2}(nas\.example|ada:)/;
+  const { realpathSync } = fs;
+  const { native } = realpathSync;
+  const { parse } = path;
+  const real = Object.fromEntries(["lstat", "stat", "mkdir", "rmdir", "exists"].map((name) => [`${name}Sync`, fs[`${name}Sync`]]));
+  t.after(() => {
+    Object.assign(fs, real);
+    Object.assign(realpathSync, { native });
+    Object.assign(path, { parse });
+  });
+  const unknown = (ask, name) => (at, ...rest) => {
+    if (!SHARE.test(String(at))) return ask(at, ...rest);
+    throw Object.assign(new Error(`UNKNOWN: unknown error, ${name} '${at}'`), { errno: -4094, code: "UNKNOWN", syscall: name, path: at });
+  };
+  for (const name of ["lstat", "stat", "mkdir", "rmdir"]) fs[`${name}Sync`] = unknown(fs[`${name}Sync`], name);
+  fs.existsSync = (at) => !SHARE.test(String(at)) && real.existsSync(at);
+  realpathSync.native = unknown(native, "realpath");
+  if (process.platform !== "win32") path.parse = (at) => (SHARE.test(at) ? { ...parse(at), root: path.win32.parse(path.win32.resolve(`/${at}`)).root } : parse(at));
+  for (const [given, told] of [
+    ["//nas.example/work/@acme", "//nas.example/work/@acme"],
+    ["//ada:PLANTED@files.example/work/shots", "//...@files.example/work/shots"],
+    ["//ada:PLAN/T@ED@files.example/work/shots", "//...@files.example/work/shots"],
+  ]) {
+    for (const open of [openShots, openDemo]) assert.throws(() => open(given), { message: `${told} cannot be made: the drive or share it is on cannot be reached. Check the connection to it, or pick another folder with --out.` });
+    // A folder that is not there yet, to the look that makes nothing.
+    prepareDir(given);
+    prepareDemoDir(given);
+  }
+});
+
+test("a folder to save in whose name holds a sign Windows takes in no name is told as that there", (t) => {
+  const root = inRoot(t);
+  const { mkdirSync } = fs;
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => {
+    fs.mkdirSync = mkdirSync;
+    Object.defineProperty(process, "platform", platform);
+  });
+  if (process.platform !== "win32") {
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    fs.mkdirSync = (at, ...rest) => {
+      if (/[<>:"|?*\u0001]/.test(at)) throw Object.assign(new Error(`EINVAL: invalid argument, mkdir '${at}'`), { errno: -4071, code: "EINVAL", syscall: "mkdir", path: at });
+      return mkdirSync(at, ...rest);
+    };
+  }
+  for (const [name, sign] of [["take ? one", "a ?"], ["a:b", "a :"], ['"shots"', 'a "'], ["x\u0001y", "a control character"]]) {
+    const given = path.join(root, name, "shots");
+    for (const open of [openShots, openDemo]) assert.throws(() => open(given), { message: `${given} cannot be made: it holds a name with ${sign} in it, which Windows takes in no name. Pick another folder with --out.` });
+  }
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
 // Node.js works fs.realpathSync out by itself, but for its native form: it
 // takes a ".." in a link's text back by the text, where the system goes up
 // from where the name before it leads, and on a link such as out to y/../out

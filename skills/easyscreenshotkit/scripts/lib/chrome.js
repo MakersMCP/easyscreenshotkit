@@ -3060,8 +3060,10 @@ const CAPTURE_MOVED = "The page moved on to another document as it was captured.
 // page's TLS handshake was under way). A site's own server that closes the
 // connection during the handshake is told the same way: Chrome 155 made
 // such a connection once more by itself and then gave
-// net::ERR_CONNECTION_CLOSED, so such a site gets more connections.
-const CLOSED_UNDER = new Set(["net::ERR_CONNECTION_CLOSED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED"]);
+// net::ERR_CONNECTION_CLOSED, so such a site gets more connections. On
+// Windows the end of the proxy's connection can reach the browser as a
+// reset, and it then says net::ERR_CONNECTION_ABORTED of such a site.
+const CLOSED_UNDER = new Set(["net::ERR_CONNECTION_CLOSED", "net::ERR_CONNECTION_ABORTED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED"]);
 // The browser's words for a request the run's proxy answered 400 as its head
 // passed what the proxy takes, a page's and a tunnel's (see openOnce()).
 const LONG_HEAD = new Set(["net::ERR_HTTP_RESPONSE_CODE_FAILURE", "net::ERR_TUNNEL_CONNECTION_FAILED"]);

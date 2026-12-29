@@ -1067,9 +1067,9 @@ const PROBED_LATE = "probing started but did not finish the run's checks of its 
 // of probes then refused a browser that goes through it (seen on Chrome 155
 // with an address added while a probe waited). Such a round is asked once
 // more, when the browser's own words for each probe the proxy did not see
-// are one of those four, and nothing reached the run past the proxy.
-test("a start whose probe the browser's own connection dropped, in any of the four words, is asked once more and the browser is used", { skip: (process.platform === "win32" && "the stand-in browser is a shell script") || noTemp, timeout: 180_000 }, async () => {
-  for (const words of ["net::ERR_CONNECTION_CLOSED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED"]) {
+// are one of those five, and nothing reached the run past the proxy.
+test("a start whose probe the browser's own connection dropped, in any of the five words, is asked once more and the browser is used", { skip: (process.platform === "win32" && "the stand-in browser is a shell script") || noTemp, timeout: 180_000 }, async () => {
+  for (const words of ["net::ERR_CONNECTION_CLOSED", "net::ERR_CONNECTION_ABORTED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED"]) {
     const { error, rounds } = await probingStart([{ send: ["http", "loopback"], words: { connect: words } }, {}]);
     assert.equal(error, "", words);
     assert.equal(rounds.length, 2, words);
@@ -1137,18 +1137,19 @@ test("a start's second round of probes that fails ends with the words of one rou
   }
 });
 
-const FOUR = ["net::ERR_CONNECTION_CLOSED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED"];
+const FIVE = ["net::ERR_CONNECTION_CLOSED", "net::ERR_CONNECTION_ABORTED", "net::ERR_SOCKET_NOT_CONNECTED", "net::ERR_CERT_VERIFIER_CHANGED", "net::ERR_NETWORK_CHANGED"];
 
 // The browser closes its connections as it builds its certificate verifier
 // anew and as an address of the machine changes, and a page whose
-// connection was being made then is answered with one of four errors, and
-// a run with one try ends with "Could not open ...:
-// net::ERR_CONNECTION_CLOSED" on a site that is up. Such a page is asked for
-// once more, once the browser's error page of the first try is in the tab,
-// and the run gets what a run that got the page at once gets: the same
-// result, the same calls after the second Page.navigate, and no event of the
-// first try's error page for the tab's listeners.
-test("a page answered with any of the four errors of a closed connection is asked for once more, after the first try's error page, which no listener of the tab hears, and gives what a page that came at once gives", { timeout: 30_000 }, async () => {
+// connection was being made then is answered with one of four errors, or on
+// Windows, where a site closes it in its handshake, with a fifth,
+// net::ERR_CONNECTION_ABORTED, and a run with one try ends with "Could not
+// open ...: net::ERR_CONNECTION_CLOSED" on a site that is up. Such a page is
+// asked for once more, once the browser's error page of the first try is in
+// the tab, and the run gets what a run that got the page at once gets: the
+// same result, the same calls after the second Page.navigate, and no event
+// of the first try's error page for the tab's listeners.
+test("a page answered with any of the five errors of a closed connection is asked for once more, after the first try's error page, which no listener of the tab hears, and gives what a page that came at once gives", { timeout: 30_000 }, async () => {
   setTimeLimit(300_000);
   const address = "https://acme.example/";
   const once = navigating(address, { tries: 1 });
@@ -1161,7 +1162,7 @@ test("a page answered with any of the four errors of a closed connection is aske
   assert.deepEqual(once.sent, ["Page.navigate", "Page.getNavigationHistory", "Page.createIsolatedWorld", "Runtime.evaluate"]);
   // A try that worked is heard whole: its commit shows no error page.
   assert.deepEqual(once.heard, ["Network.requestWillBeSent L1", "Network.requestWillBeSent L1.2", `Page.frameNavigated L1 ${address}`, "Page.domContentEventFired", "Page.loadEventFired"]);
-  for (const errorText of FOUR) {
+  for (const errorText of FIVE) {
     const tab = navigating(address);
     await turn();
     tab.asked();
@@ -1473,7 +1474,7 @@ test("navigate() tells the tab when the try's page has come, and a try whose pag
   assert.deepEqual(early.came, ["L1"]);
   early.tell("Page.loadEventFired");
   assert.deepEqual([await early.outcome, early.came], [loaded, ["L1"]]);
-  // A first try answered with one of the four, its error page, and the
+  // A first try answered with one of the five, its error page, and the
   // second try's page.
   const twice = opening();
   await turn();
@@ -2679,7 +2680,7 @@ test("a second failure ends with the words of a first one, and any other failure
     assert.ok(error, "navigate() did not fail");
     return { message: error.message, ...(error.reason ? { reason: error.reason } : {}), ...(error.refused ? { refused: error.refused } : {}) };
   };
-  // Twice, with one of the four again, with another error, and with no
+  // Twice, with one of the five again, with another error, and with no
   // answer in its time.
   for (const [second, said] of [
     ["net::ERR_CONNECTION_CLOSED", words("net::ERR_CONNECTION_CLOSED")],
@@ -2894,9 +2895,9 @@ test("a window that did not open, an order the browser did not take and a page t
 // one that came with an error status, one the browser canceled, one the
 // run's proxy did not pass on (the notes name it already), a frame's and
 // another kind, as the page's icon, are not lost files of the page. Its
-// pictures are kept apart, and only those lost with one of the four errors
+// pictures are kept apart, and only those lost with one of the five errors
 // of a connection closed under them.
-test("a page's own style sheets, scripts, fonts and data that did not load are kept with the browser's words, each once and the least address first, and none that came with an error status, was canceled, was refused by the proxy, is a frame's or is another kind, and its pictures apart, only those lost with one of the four, for the document shown or the documents a demo's video shows", async () => {
+test("a page's own style sheets, scripts, fonts and data that did not load are kept with the browser's words, each once and the least address first, and none that came with an error status, was canceled, was refused by the proxy, is a frame's or is another kind, and its pictures apart, only those lost with one of the five, for the document shown or the documents a demo's video shows", async () => {
   const listeners = new Map();
   const tab = {
     targetId: "main",
@@ -2921,7 +2922,7 @@ test("a page's own style sheets, scripts, fonts and data that did not load are k
   failed("4", "https://acme.example/gone.css", "net::ERR_ABORTED", { canceled: true });
   failed("5", "https://refused.example/x.css", "net::ERR_TUNNEL_CONNECTION_FAILED");
   failed("6", "https://acme.example/frame.css", "net::ERR_CONNECTION_CLOSED", { frameId: "inner" });
-  failed("7", "https://acme.example/p.png", "net::ERR_CONNECTION_CLOSED", { type: "Image" });
+  failed("7", "https://acme.example/p.png", "net::ERR_CONNECTION_ABORTED", { type: "Image" });
   failed("8", "https://acme.example/z.css", "net::ERR_CONNECTION_RESET");
   failed("10", "https://acme.example/app.js", "net::ERR_CONNECTION_CLOSED", { type: "Script" });
   failed("11", "https://acme.example/m.woff2", "net::ERR_SOCKET_NOT_CONNECTED", { type: "Font" });
@@ -2949,7 +2950,7 @@ test("a page's own style sheets, scripts, fonts and data that did not load are k
   tell("Network.responseReceived", { requestId: "20", response: { status: 404 } });
   tell("Network.loadingFailed", { requestId: "20", errorText: "net::ERR_FAILED", canceled: false });
   failed("21", "https://acme.example/aborted.json", "net::ERR_ABORTED", { type: "Fetch", canceled: true });
-  // Its pictures: one lost with one of the four, also answered 200 and then
+  // Its pictures: one lost with one of the five, also answered 200 and then
   // cut, but not one lost in other words, a frame's, one the browser
   // canceled, one the proxy refused, one answered 404 before or after its
   // failure, nor its icon.
@@ -2977,7 +2978,7 @@ test("a page's own style sheets, scripts, fonts and data that did not load are k
   ]);
   assert.deepEqual(files.pictures(), [
     { url: "https://acme.example/cut.png", kind: "picture", error: "net::ERR_CERT_VERIFIER_CHANGED", page: "https://acme.example/" },
-    { url: "https://acme.example/p.png", kind: "picture", error: "net::ERR_CONNECTION_CLOSED", page: "https://acme.example/" },
+    { url: "https://acme.example/p.png", kind: "picture", error: "net::ERR_CONNECTION_ABORTED", page: "https://acme.example/" },
   ]);
   // The next document has its own. A demo asks for those of the documents
   // its video shows, by their numbers, from 1 as they came, and for the
@@ -3142,7 +3143,7 @@ test("an answer of 400 or more that comes after a file failed takes it out of th
   edge.failed("e", script("e"));
   edge.status("e", 400);
   assert.deepEqual([edge.files.lost().length, edge.files.lost().more], [0, 0]);
-  // The same in the list of a document's files lost with one of the four
+  // The same in the list of a document's files lost with one of the five
   // errors, and in its pictures'.
   const cut = watch();
   for (let i = 0; i <= KEPT_FILES; i++) {
@@ -3159,15 +3160,15 @@ test("an answer of 400 or more that comes after a file failed takes it out of th
 // least KEPT_FILES files of a list out (see watchFiles()), the least of
 // those counted past them takes its place, as the watch keeps a record of
 // each. Round 46 kept no record of those counted: a page that lost 21 style
-// sheets with one of the four errors, the 20 least then told 404, held no
-// file of the four, so the screenshots, a tour and a demo took it with the
+// sheets with one of the five errors, the 20 least then told 404, held no
+// file of the five, so the screenshots, a tour and a demo took it with the
 // note "1 more of its style sheets, scripts, fonts and data did not load"
 // (W46-1); a page whose 20 least scripts went so had none of its 5 other
 // lost scripts named, and a file lost after such a status was named before
 // lesser ones that were only counted (W46-2). Then a model of the lists,
 // the least of the files still lost named and the others counted, against
 // the watch through failures and answers in a mixed order.
-test("an answer of 400 or more after a file failed lets the least of the files the watch counts take its place, so a page whose least files of the four went so is still stopped and the notes name the least files still lost", async () => {
+test("an answer of 400 or more after a file failed lets the least of the files the watch counts take its place, so a page whose least files of the five went so is still stopped and the notes name the least files still lost", async () => {
   const watch = () => {
     const { tab, tell } = filesTab();
     tab.send = () => Promise.resolve({});
@@ -3181,8 +3182,8 @@ test("an answer of 400 or more after a file failed lets the least of the files t
     return { tab, tell, files, failed, late };
   };
   const numbered = (i, type) => `https://acme.example/${String(i).padStart(2, "0")}.${type}`;
-  // 21 style sheets lost with one of the four errors, the 20 least told 404
-  // after: the 21st is the file of the four that stops the page, in the
+  // 21 style sheets lost with one of the five errors, the 20 least told 404
+  // after: the 21st is the file of the five that stops the page, in the
   // screenshots and a tour (visit() in shots.js, readWhole() in tour.js),
   // and in a demo (finish() in record.js); the same with 21 pictures, the
   // 21st named in the notes.
@@ -3351,7 +3352,7 @@ test("an answer of 400 or more after a file failed lets the least of the files t
 // which the kit opens nothing, and the host and port of a failed tunnel,
 // which the first 200 characters of the address do not hold here. Past
 // SEEN_FILES files a tab counts no more, and its notes say "at least"; a
-// document's first file lost with one of the four errors is kept all the
+// document's first file lost with one of the five errors is kept all the
 // same, and stops the page. A file the site answers with a status of 400
 // or more after its failure is no longer among the files the tab knows, so
 // a tab that knew SEEN_FILES counts one lost after it. The notes name the
@@ -3385,14 +3386,14 @@ test("the watch keeps a bounded part of each lost file's address, takes what its
   // The notes: three named and 1,997 more; a demo's five and 1,995 more.
   assert.equal(fileNotes(lostFiles(tab, lost)).at(-1), "1997 more of its style sheets, scripts, fonts and data did not load");
   assert.equal(refusalNotes({ lost: lostFiles(tab, lost) }).at(-1), "1995 more of the pages' style sheets, scripts, fonts and data did not load.");
-  // A file lost with one of the four errors after those 2,000 is in a list
+  // A file lost with one of the five errors after those 2,000 is in a list
   // of its own, among the least that lost() gives, and is the one that
   // stops the page.
   failed("cut", `https://acme.example/z.css?${pad}`, "net::ERR_CONNECTION_CLOSED", "Stylesheet");
   const cut = files.lost().find((one) => one.error === "net::ERR_CONNECTION_CLOSED");
   assert.equal(cut && cut.url, `https://acme.example/z.css?${pad}`.slice(0, FILE_URL_KEPT));
   // Each of the three lists of another document, the files it lost with one
-  // of the four errors, its other files and its pictures, full of addresses
+  // of the five errors, its other files and its pictures, full of addresses
   // of 1,000,000 characters: a part cut from each address that kept the
   // whole one would hold 60 MB.
   tell("Page.frameNavigated", { frame: { id: "main", url: "https://acme.example/second", loaderId: "S" } });
@@ -3427,7 +3428,7 @@ test("the watch keeps a bounded part of each lost file's address, takes what its
     [FILE_URL_KEPT, KEPT_OUT],
   ]);
   // Past SEEN_FILES files the tab counts no more: the notes say "at least",
-  // and a document's first file lost with one of the four is kept.
+  // and a document's first file lost with one of the five is kept.
   const many = filesTab();
   const counted = watchFiles(many.tab);
   many.tell("Page.frameNavigated", { frame: { id: "main", url: "https://acme.example/", loaderId: "M" } });
@@ -3603,9 +3604,9 @@ test("the watch keeps a bounded part of the address of each request it waits for
 // its own counts for the document shown when it is kept. A document the
 // back/forward cache brings back is the one it was, and a frame of it
 // counts for that one. Here the first document loses its style sheet and a
-// picture with one of the four errors of a connection closed under them,
+// picture with one of the five errors of a connection closed under them,
 // the second, at the same address, a style sheet in other words and a
-// picture with one of the four, and the third, at another address, a style
+// picture with one of the five, and the third, at another address, a style
 // sheet in other words; then, if asked, the first comes back.
 test("a demo answers for the files lost by the documents of which it keeps a frame, each frame counted for the document shown when it was drawn, and for none of a document that went before a frame of it was kept, one the back/forward cache brings back being the one it was", async () => {
   const root = tempDir();
@@ -4135,7 +4136,7 @@ test("a document a demo's tab gets with nothing announced, brought back by the b
 // net::ERR_NAME_NOT_RESOLVED, would say a name the DNS knows has none. The
 // screenshots' notes name three of a page's files and count the rest, and a
 // demo's name five and count the rest. Its pictures lost with one of the
-// four errors are named the same way, three and five, with the advice to
+// five errors are named the same way, three and five, with the advice to
 // run again, as another run may well have them.
 test("a page's own files that did not load are named in the notes in the words of the proxy's records or the kit's reason, three for a page and five for a demo, and the rest counted, and so are its pictures lost to a closed connection", () => {
   const page = "https://acme.example/";
@@ -4462,6 +4463,51 @@ test("a sheet that cannot be drawn, for a reason that is not the disk, is named 
       assert.deepEqual(manifest.notes, [`sheet.png could not be drawn: ${note}.`]);
       assert.deepEqual(fs.readdirSync(dir).sort(), ["01-home-desktop.png", "SCREENSHOTS.md", "manifest.json"]);
     }
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// On Windows the browser opens no file whose whole path has more than 259
+// characters (see OPENED_MOST in pick.js), and the sheet shows the pictures by
+// their paths in the run's part folder: it came with empty frames in their
+// place, and from a folder a little deeper not at all, in the browser's words.
+// Here the sheet is drawn as on Windows, first from such a folder and then from
+// one as long as the note gives: 195 characters on Windows, and 22 fewer where
+// a run builds its files in one more folder (WORK in outdir.js).
+test("on Windows a sheet whose pictures lie past the length the browser opens is not drawn, and the note names a folder's length that gives one", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const { server, origin } = await fixture();
+  const root = tempDir();
+  const preload = path.join(root, "windows-sheet.js");
+  fs.writeFileSync(
+    preload,
+    `const sheet = require(${JSON.stringify(path.resolve(__dirname, "../skills/easyscreenshotkit/scripts/lib/sheet"))});
+const { renderSheet } = sheet;
+const system = Object.getOwnPropertyDescriptor(process, "platform");
+sheet.renderSheet = async (...given) => {
+  Object.defineProperty(process, "platform", { ...system, value: "win32" });
+  try {
+    return await renderSheet(...given);
+  } finally {
+    Object.defineProperty(process, "platform", system);
+  }
+};
+`,
+  );
+  const shots = async (length) => {
+    const dir = path.join(root, "d".repeat(length - root.length - 1));
+    const run = await runCli([origin, "--pages", "1", "--sizes", "desktop", "--json", "--out", dir], { preload });
+    assert.equal(run.status, 0, run.stderr);
+    return { ...JSON.parse(run.stdout), files: fs.readdirSync(dir).sort() };
+  };
+  const most = process.platform === "win32" ? 195 : 173;
+  try {
+    const deep = await shots(230);
+    assert.match(deep.notes.join("\n"), new RegExp(`^sheet\\.png could not be drawn: the pictures it shows had whole paths of up to \\d+ characters while the run worked, past the 259 a path may have for the browser to open it on Windows: to have it, run again with a folder whose whole path takes ${most} characters at most\\.$`));
+    assert.deepEqual([deep.sheet, deep.files], [null, ["01-home-desktop.png", "SCREENSHOTS.md", "manifest.json"]]);
+    const fits = await shots(most);
+    assert.deepEqual([fits.notes, fits.sheet.file, fits.files], [[], "sheet.png", ["01-home-desktop.png", "SCREENSHOTS.md", "manifest.json", "sheet.png"]]);
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

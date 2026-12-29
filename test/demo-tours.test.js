@@ -754,6 +754,18 @@ test("a --background file is judged by the browser: what it draws is taken, what
   }
 });
 
+// The browser opens no file by a longer path on Windows, and a good picture was
+// told as none that it can draw.
+test("on Windows a --background picture whose whole path the browser cannot open is told as that, before a page is opened for it", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  const long = "p".repeat(260 - path.resolve("x.png").length + 1);
+  const at = `${long}.png`;
+  assert.equal(path.resolve(at).length, 260);
+  await assert.rejects(checkBackdrop(null, at, "."), { message: `--background: the whole path of ${at} has 260 characters, more than the 259 a path may have for the browser to open it on Windows. Move it to a shorter one.` });
+});
+
 // The browser and the run open the picture in turn, before anything is
 // recorded, and the run knows it from its first look at it. Here another one is
 // saved over it as the page that judges it opens, and as that page is closed,

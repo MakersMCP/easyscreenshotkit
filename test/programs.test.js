@@ -141,6 +141,75 @@ test("a bare name in CHROME_PATH or FFMPEG_PATH is looked up in PATH's absolute 
   }
 });
 
+// The ffmpeg.exe that Chocolatey puts on PATH only starts the real one, which
+// wrote on where Windows ended the first alone. Here both are Node.js, the
+// second writing to a file for as long as it runs, and off Windows a script
+// plays the taskkill that ends the two, by the numbers the second one wrote
+// down before it wrote anything else.
+test("on Windows an ffmpeg that only starts another is ended with that one, as the run is stopped, as it takes too long and as a video is given up, and one that has ended is left alone", { timeout: 120_000 }, async (t) => {
+  const { run, startVideo, killChildren } = require(path.join(LIB, "ffmpeg.js"));
+  const at = place();
+  const [first, pids, stopped, late, given] = ["first.js", "pids", "stopped", "late", "given"].map((name) => path.join(at.dir, name));
+  const second = `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(pids)}, process.ppid + " " + process.pid); setInterval(() => fs.appendFileSync(process.argv[1], "."), 50); setTimeout(() => process.exit(), 30_000);`;
+  fs.writeFileSync(first, `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(second)}, process.argv[2]], { stdio: "ignore" }).on("exit", () => process.exit());\n`);
+  if (!skip) {
+    fs.writeFileSync(path.join(at.bin, "taskkill.exe"), `#!/bin/sh\necho "$*" >> '${at.log}'\nkill -9 $(cat '${pids}')\n`, { mode: 0o755 });
+    const system = Object.getOwnPropertyDescriptor(process, "platform");
+    const { PATH } = process.env;
+    t.after(() => {
+      Object.defineProperty(process, "platform", system);
+      process.env.PATH = PATH;
+    });
+    Object.defineProperty(process, "platform", { ...system, value: "win32" });
+    process.env.PATH = `${at.bin}${path.delimiter}${PATH}`;
+  }
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const size = (file) => (fs.existsSync(file) ? fs.statSync(file).size : 0);
+  const writes = async (file) => {
+    while (!size(file)) await wait(50);
+  };
+  // The second one wrote, and does no more.
+  const stands = async (file) => {
+    await wait(500);
+    const was = size(file);
+    await wait(1_000);
+    assert.deepEqual([was > 0, size(file)], [true, was], path.basename(file));
+  };
+  const going = run(process.execPath, [first, stopped]);
+  await writes(stopped);
+  assert.equal(killChildren(), 1);
+  await going;
+  await stands(stopped);
+  // The time it may take is over once the second one writes, however slow the
+  // machine is.
+  const { setTimeout: later } = globalThis;
+  let over;
+  globalThis.setTimeout = (done) => void (over = done);
+  const long = run(process.execPath, [first, late]);
+  globalThis.setTimeout = later;
+  await writes(late);
+  over();
+  assert.equal((await long).late, true);
+  await stands(late);
+  if (skip) return;
+  const ffmpeg = path.join(at.dir, "ffmpeg");
+  fs.writeFileSync(ffmpeg, `#!/bin/sh\nexec '${process.execPath}' '${first}' '${given}'\n`, { mode: 0o755 });
+  const video = startVideo(ffmpeg, path.join(at.dir, "demo.mp4"), { fps: 30, encoder: { args: [] } });
+  await writes(given);
+  video.kill();
+  await assert.rejects(video.end(), /^Error: ffmpeg could not write demo\.mp4/);
+  await stands(given);
+  assert.equal(at.ran().length, 3, at.ran().join("\n"));
+  video.kill();
+  assert.equal(at.ran().length, 3, "asked of one that has ended");
+  for (const asked of at.ran()) assert.match(asked, /^\/pid \d+ \/T \/F$/);
+  // With no taskkill on PATH the program itself is ended.
+  process.env.PATH = at.start;
+  const alone = run(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
+  killChildren();
+  assert.equal((await alone).signal, "SIGKILL");
+});
+
 // What a program that did not start is, is read from the file itself, and by
 // then a named pipe can have the name a look found a file at: opened to be read
 // as a file is, one that nothing writes to holds the run for good, with no

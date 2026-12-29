@@ -9,7 +9,7 @@ const { pathToFileURL } = require("url");
 const { openTab, closeTab, navigate } = require("./chrome");
 const { metrics, capture, resetPictureWait } = require("./page");
 const { pngSize } = require("./png");
-const { pathOf } = require("./pick");
+const { pathOf, OPENED_MOST } = require("./pick");
 const { hostShown } = require("./readurl");
 const { monoFor, standFor } = require("./stand");
 
@@ -73,6 +73,15 @@ function sheetHtml(manifest, dir) {
 // picture to show; throws when it cannot be drawn or saved.
 async function renderSheet(chrome, manifest, run) {
   if (!manifest.pages.some((page) => picksFor(page).length)) return null;
+  if (process.platform === "win32") {
+    // The browser gives no word of a picture it cannot open, and drew a sheet
+    // of empty frames. A picture's name is longer than the page's own. The
+    // length told is for a part folder named by a process's number of 10
+    // digits, as in options.js, so it does for any run.
+    const longest = Math.max(...manifest.pages.flatMap(picksFor).map((shot) => path.resolve(run.work, shot.file).length));
+    const most = OPENED_MOST - (longest - run.target.length) - (10 - String(process.pid).length);
+    if (longest > OPENED_MOST) throw new Error(`the pictures it shows had whole paths of up to ${longest} characters while the run worked, past the ${OPENED_MOST} a path may have for the browser to open it on Windows: to have it, run again with a folder whose whole path takes ${most} characters at most`);
+  }
   run.write("sheet.html", sheetHtml(manifest, run.work));
   const tab = await openTab(chrome, SHEET, { own: true });
   try {

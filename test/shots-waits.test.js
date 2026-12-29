@@ -21,7 +21,7 @@ const { pickPages } = require("../skills/easyscreenshotkit/scripts/lib/tour");
 const { refusalNotes, pageEntries } = require("../skills/easyscreenshotkit/scripts/lib/demo");
 const { findFfmpeg } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
 const { readPng, pngOf, serve, near, tempProblem, missingOnCi, onTestClock } = require("./helpers");
-const { ORANGE, page, tempDir, noOpenssl, closingSite } = require("./shots-helpers");
+const { ORANGE, page, tempDir, noOpenssl, closingSite, asClosed, endsAsClosed } = require("./shots-helpers");
 
 // On CI a browser or an ffmpeg this machine lacks fails the file here.
 missingOnCi();
@@ -2245,7 +2245,7 @@ test("a demo's tour that loses a page's own style sheet, script, font or data to
     assert.deepEqual([kept.pages.map((p) => [p.url, p.why]), kept.skipped], [whole.pages.map((p) => [p.url, p.why]), []], "a file on the host the kit opens nothing on");
     for (const kind of ["style sheet", "script", "font", "data"]) {
       reset({ kind, cutting: cutAfter("/") });
-      await assert.rejects(pickPages(chrome, site.address, { pages: 1 }), { message: `${site.address} lost its ${kind} ${site.file()} while it was opened (net::ERR_CONNECTION_CLOSED), so no demo was recorded: the tour would have chosen its pages from what the page showed without it. Try again, or check the page in a normal browser.` }, kind);
+      await endsAsClosed(pickPages(chrome, site.address, { pages: 1 }), `${site.address} lost its ${kind} ${site.file()} while it was opened (net::ERR_CONNECTION_CLOSED), so no demo was recorded: the tour would have chosen its pages from what the page showed without it. Try again, or check the page in a normal browser.`, kind);
       assert.ok(site.ended >= 1, `the ${kind}'s connection was not ended`);
     }
     reset({ kind: "picture", cutting: cutAfter("/") });
@@ -2255,12 +2255,12 @@ test("a demo's tour that loses a page's own style sheet, script, font or data to
     reset({ cutting: cutAfter("/p2") });
     const cut = await pickPages(chrome, site.address, { pages: 1, extra: ["/p2"] });
     assert.deepEqual(cut.pages.map((p) => p.url), [site.address]);
-    assert.deepEqual(cut.skipped, [{ url: `${site.address}p2`, reason: `it lost its style sheet ${site.address}p2.css while it was opened (net::ERR_CONNECTION_CLOSED)` }]);
+    assert.deepEqual(asClosed(cut.skipped), [{ url: `${site.address}p2`, reason: `it lost its style sheet ${site.address}p2.css while it was opened (net::ERR_CONNECTION_CLOSED)` }]);
     reset({ h2: true, alternate: true, drops: "p2" });
     const turkish = await pickPages(chrome, site.address, { pages: 1, lang: "tr" });
     assert.ok(site.asked.includes("/p2.css"), `the server was asked for ${site.asked.join(" ")}`);
     assert.deepEqual(turkish.pages.map((p) => p.url), [site.address]);
-    assert.deepEqual(turkish.notes, [`The home page names its tr version at ${site.address}p2, which was left out (it lost its style sheet ${site.address}p2.css while it was opened (net::ERR_CONNECTION_CLOSED)), and the home page was taken with tr as the browser's language.`]);
+    assert.deepEqual(asClosed(turkish.notes), [`The home page names its tr version at ${site.address}p2, which was left out (it lost its style sheet ${site.address}p2.css while it was opened (net::ERR_CONNECTION_CLOSED)), and the home page was taken with tr as the browser's language.`]);
   } finally {
     if (chrome) await chrome.close();
     site.close();

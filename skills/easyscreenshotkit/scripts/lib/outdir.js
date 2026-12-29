@@ -58,12 +58,12 @@ const hasWork = (target) => Buffer.byteLength(target) <= (WORK_ROOM[process.plat
 const STALE = 30 * 60 * 1000;
 
 // What is at a path, or undefined when nothing is (a file where a folder of
-// the path should be included).
-const lstat = (at) => {
+// the path should be included). none: the answers that say so.
+const lstat = (at, none = ["ENOTDIR"]) => {
   try {
     return fs.lstatSync(at, { throwIfNoEntry: false });
   } catch (err) {
-    if (err.code === "ENOTDIR") return undefined;
+    if (none.includes(err.code)) return undefined;
     throw err;
   }
 };
@@ -403,6 +403,11 @@ const refused = (err) => REFUSED[err.errno === -122 ? "EDQUOT" : err.code];
 const OUT_OF_FILES = new Set(["EMFILE", "ENFILE"]);
 const worded = (dir, err) => (OUT_OF_FILES.has(err.code) ? new Error(`${dir} cannot be used: ${SHORT[err.code]}.`) : err);
 
+// A folder on a share of the network can be written with a user name and a
+// password in it, //ann:pw@nas/work, and is told without the two. A password
+// can hold a slash, so it ends at the last @, and "C:/" is a drive.
+const withoutLogin = (at) => at.replace(/^([\\/]{2})(?![a-z]:[\\/])[^\\/]*:.*@/is, "$1...@");
+
 // Makes the folder a run saves in, with the folders above it. The first of
 // them that is not there is made by itself: where the system answers ENOENT
 // for a folder in one that is there, as it does in /proc, Node.js's
@@ -423,6 +428,11 @@ function makeFolder(dir, target) {
   } catch (err) {
     const root = path.parse(target).root;
     if (err.code === "ENOENT" && root && !fs.existsSync(root)) throw new Error(`${dir} cannot be made: ${root} is not there. Check the drive, or pick another folder with --out.`);
+    // UNKNOWN is what Windows answers on a share that is not there.
+    if (err.code === "UNKNOWN" && root && !fs.existsSync(root)) throw new Error(`${withoutLogin(dir)} cannot be made: the drive or share it is on cannot be reached. Check the connection to it, or pick another folder with --out.`);
+    // And EINVAL for a sign that it takes in no name.
+    const odd = err.code === "EINVAL" && process.platform === "win32" && /[<>:"|?*\u0000-\u001f]/.exec(dir.slice(path.win32.parse(dir).root.length));
+    if (odd) throw new Error(`${dir} cannot be made: it holds a name with ${odd[0] < " " ? "a control character" : `a ${odd[0]}`} in it, which Windows takes in no name. Pick another folder with --out.`);
     // A link that leads nowhere fails as ENOENT.
     const file = ["EEXIST", "ENOTDIR", "ENOENT"].includes(err.code) && inTheWay(target);
     if (file) throw new Error(notAFolder(dir, target, file));
@@ -473,7 +483,8 @@ function inTheWay(target) {
     if (path.dirname(at) === at) break;
   }
   for (const at of way) {
-    const s = lstat(at);
+    // UNKNOWN as in makeFolder().
+    const s = lstat(at, ["ENOTDIR", "UNKNOWN"]);
     if (!s) return null;
     if (s.isDirectory()) continue;
     if (!s.isSymbolicLink()) return { at, what: "a file" };

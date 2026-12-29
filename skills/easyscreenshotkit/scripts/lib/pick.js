@@ -783,6 +783,13 @@ function realsOf(full) {
 // it (see pathsOf() in options.js).
 const WHOLE_MOST = 4095;
 
+// The most characters of a whole path by which the browser opens a file on
+// Windows (Windows Server 2025: a page at a path of 259 opened, and one at 260
+// was net::ERR_FILE_NOT_FOUND), where Node.js writes files at far longer ones.
+// Such files are a run's own, in its part folder: the pages it draws a demo's
+// frames and the sheet on, and the pictures they show.
+const OPENED_MOST = 259;
+
 // Why the system refused a path as too long, ENAMETOOLONG, in the kit's
 // words, for a failure that names the path: a name in it longer than its
 // disk takes, or the whole of it longer than WHOLE_MOST.
@@ -1744,6 +1751,7 @@ function indexNotes(refused = []) {
 
 module.exports = {
   WHOLE_MOST,
+  OPENED_MOST,
   TOO_LONG,
   ADDRESS,
   lineOf,

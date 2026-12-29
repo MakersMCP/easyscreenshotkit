@@ -15,7 +15,7 @@ const { cut, cutJson } = require("./params");
 const { unsigned, unsignedIn } = require("./signed");
 const { hideRefusal } = require("./steps");
 const { normalizeUrl, parseSizes, pagesAsked, folderFor, PICTURE_NAME_MOST } = require("./shots");
-const { homeOf, WHOLE_MOST, ADDRESS } = require("./pick");
+const { homeOf, WHOLE_MOST, OPENED_MOST, ADDRESS } = require("./pick");
 const { backdropOf, PICTURE_FILE } = require("./compose");
 
 // Each option by its flag's name without the two dashes, as the parameters
@@ -292,7 +292,8 @@ function namesOf(options) {
 // lock()) too. The folder in the part folder that a run builds its files in
 // (outdir.js WORK) is not counted, as a run makes none in a folder of a path
 // that long. So the folder takes WHOLE_MOST less that room as a whole
-// path at most: 3916 bytes for the screenshots, 4031 for a demo. Each path
+// path at most: 3916 bytes for the screenshots, 4031 for a demo, whose
+// folder is held to less on Windows (see pathsOf()). Each path
 // was held to 4096 bytes, as given, and failed once the work was under
 // way, in Node's words: a folder of exactly 4096 bytes as it was made,
 // "ENAMETOOLONG: name too long, mkdir '...'", and one of 4049 to 4095 at
@@ -355,11 +356,22 @@ function pathsOf(options, cwd) {
     return options;
   }
   const demo = options.command === "demo";
-  const [room, most] = [ROOM[options.command], OUT_MOST[options.command]];
-  const writes = `${demo ? "the demo writes" : "the screenshots write"} paths up to ${room} bytes longer in it, past the ${WHOLE_MOST} a path may have: give a folder whose whole path takes ${most} bytes at most`;
+  // On Windows the browser draws a demo from files in that folder, which it
+  // opens only by a far shorter path than Node.js writes them at (OPENED_MOST),
+  // counted in characters: a demo in a deeper folder was recorded whole and
+  // then failed. The room is for a process's number of 10 digits, so a folder
+  // of the length told does for any run; one past it is taken where this
+  // process's number is shorter by as much, as 0.3.3 made a demo there.
+  const drawn = demo && WINDOWS;
+  const room = ROOM[options.command];
+  const [unit, size] = drawn ? ["characters", (at) => at.length] : ["bytes", bytes];
+  const most = drawn ? OPENED_MOST - room : OUT_MOST[options.command];
+  const spare = drawn ? 10 - String(process.pid).length : 0;
+  const past = drawn ? `${OPENED_MOST} a path may have for the browser to open it on Windows` : `${WHOLE_MOST} a path may have`;
+  const writes = `${demo ? "the demo writes" : "the screenshots write"} paths up to ${room} ${unit} longer in it, past the ${past}: give a folder whose whole path takes ${most} ${unit} at most`;
   if (options.out !== undefined) {
     const at = whole(String(options.out));
-    if (at && bytes(at) > most) refuse(`--out ${cut(options.out)} is ${bytes(at)} bytes as a whole path, and ${writes}`);
+    if (at && size(at) > most + spare) refuse(`--out ${cut(options.out)} is ${size(at)} ${unit} as a whole path, and ${writes}`);
   } else if (options.url) {
     // A demo's address from its steps file is the work's (see demo.js).
     let asked = null;
@@ -369,7 +381,7 @@ function pathsOf(options, cwd) {
       // Refused by the work, in its words.
     }
     const at = asked && whole(folderFor(demo ? "easyscreenshotkit-demo" : "easyscreenshotkit", asked));
-    if (at && bytes(at) > most) refuse(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(at)}, is ${bytes(at)} bytes as a whole path, and ${writes} with --out`);
+    if (at && size(at) > most + spare) refuse(`The ${demo ? "demo's" : "screenshots'"} folder by default, ${cut(at)}, is ${size(at)} ${unit} as a whole path, and ${writes} with --out`);
   } else if (cwd === null) whole(".");
   for (const [option, file, what] of filesRead(options)) {
     const at = whole(file);

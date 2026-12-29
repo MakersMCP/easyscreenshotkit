@@ -6,9 +6,9 @@
 
 const fs = require("fs");
 const path = require("path");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const programs = require("./programs");
-const { wholePath } = require("./program");
+const { findProgram, wholePath } = require("./program");
 const { timeLeft } = require("./time");
 
 // Where package managers put it, for an agent or app whose PATH is short.
@@ -122,16 +122,23 @@ function track(child) {
   return child;
 }
 
+// Kills an ffmpeg, and on Windows all it started with it: the ffmpeg.exe that
+// Chocolatey puts on PATH starts the real one, which went on writing the video
+// without it. One that has ended is left, as its number can be another's by
+// then.
+function killChild(child) {
+  try {
+    const taskkill = process.platform === "win32" && child.exitCode === null && child.signalCode === null && child.pid && findProgram("taskkill");
+    if (!taskkill || spawnSync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5_000, env: wholePath(process.env) }).status !== 0) child.kill("SIGKILL");
+  } catch {
+    // Gone already.
+  }
+}
+
 // Kills every ffmpeg still going, at once. Returns how many there were.
 function killChildren() {
   const count = children.size;
-  for (const child of children) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // Gone already.
-    }
-  }
+  for (const child of children) killChild(child);
   children.clear();
   return count;
 }
@@ -183,7 +190,7 @@ function run(binary, args, { timeout = 600_000, cwd = undefined } = {}) {
     const timer = setTimeout(() => {
       if (ended) return done({ ...ended, stdout, stderr });
       late = true;
-      child.kill("SIGKILL");
+      killChild(child);
     }, timeout);
     child.on("error", (err) => {
       if (settled) return;
@@ -385,7 +392,7 @@ function startVideo(binary, file, { fps, encoder }) {
       if (mp4Frames(file) !== written) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${CUT_SHORT}`);
     },
     kill() {
-      child.kill("SIGKILL");
+      killChild(child);
     },
   };
 }

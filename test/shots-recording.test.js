@@ -25,7 +25,7 @@ const { layoutOf, stateAt } = require("../skills/easyscreenshotkit/scripts/lib/c
 const { planCamera } = require("../skills/easyscreenshotkit/scripts/lib/motion");
 const { toRgb } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { readPng, serve, near, tempProblem, missingOnCi, onTestClock } = require("./helpers");
-const { RED, BLUE, MAGENTA, SKY, page, tempDir, noOpenssl, navigationsOf, closingSite, takingFiles } = require("./shots-helpers");
+const { RED, BLUE, MAGENTA, SKY, page, tempDir, noOpenssl, navigationsOf, closingSite, asClosed, endsAsClosed, takingFiles } = require("./shots-helpers");
 
 // On CI a browser or an ffmpeg this machine lacks fails the file here.
 missingOnCi();
@@ -475,19 +475,19 @@ test("a demo that loses a page's own style sheet, script, font or data to a clos
     };
     for (const kind of ["style sheet", "script", "font", "data"]) {
       reset({ kind, cutting: cutAfterPage });
-      await record(`cut-${kind}`, [{ action: "visit", url: site.address }], (recorder) => assert.rejects(recorder.finish(), { message: `${site.address} lost its ${kind} ${site.file()} while it was recorded (net::ERR_CONNECTION_CLOSED), so no demo was recorded: recorded without it, the video would show ${shown[kind]}. Try again, or check the page in a normal browser.` }, kind));
+      await record(`cut-${kind}`, [{ action: "visit", url: site.address }], (recorder) => endsAsClosed(recorder.finish(), `${site.address} lost its ${kind} ${site.file()} while it was recorded (net::ERR_CONNECTION_CLOSED), so no demo was recorded: recorded without it, the video would show ${shown[kind]}. Try again, or check the page in a normal browser.`, kind));
       assert.ok(site.ended >= 1, `the ${kind}'s connection was not ended`);
     }
     reset({ kind: "picture", cutting: cutAfterPage });
     await record("cut-picture", [{ action: "visit", url: site.address }], async (recorder) => {
       const take = await recorder.finish();
-      assert.deepEqual([take.lost, take.pictures], [[], [{ url: site.file(), kind: "picture", error: "net::ERR_CONNECTION_CLOSED", page: site.address }]]);
-      assert.deepEqual(refusalNotes(take), [`${site.address} lost its picture ${site.file()} while it was recorded (net::ERR_CONNECTION_CLOSED): the video may show it missing. Run the demo again to have it.`]);
+      assert.deepEqual(asClosed([take.lost, take.pictures]), [[], [{ url: site.file(), kind: "picture", error: "net::ERR_CONNECTION_CLOSED", page: site.address }]]);
+      assert.deepEqual(asClosed(refusalNotes(take)), [`${site.address} lost its picture ${site.file()} while it was recorded (net::ERR_CONNECTION_CLOSED): the video may show it missing. Run the demo again to have it.`]);
     });
     assert.ok(site.ended >= 1, "the picture's connection was not ended");
     // A page that came whole after the one that lost its sheet.
     reset({ cutting: cutAfterPage });
-    await record("cut-then-plain", [{ action: "visit", url: site.address, after: () => (site.cutting = () => false) }, { action: "visit", url: `${site.address}plain` }], (recorder) => assert.rejects(recorder.finish(), { message: `${site.address} lost its style sheet ${site.file()} while it was recorded (net::ERR_CONNECTION_CLOSED), so no demo was recorded: recorded without it, the video would show the page without its styles. Try again, or check the page in a normal browser.` }));
+    await record("cut-then-plain", [{ action: "visit", url: site.address, after: () => (site.cutting = () => false) }, { action: "visit", url: `${site.address}plain` }], (recorder) => endsAsClosed(recorder.finish(), `${site.address} lost its style sheet ${site.file()} while it was recorded (net::ERR_CONNECTION_CLOSED), so no demo was recorded: recorded without it, the video would show the page without its styles. Try again, or check the page in a normal browser.`));
     assert.ok(site.asked.includes("/plain"), "the second page was not asked for");
     reset({ sheet: "ends" });
     await record("ends", [{ action: "visit", url: site.address }], async (recorder) => {
@@ -1538,16 +1538,17 @@ test("a page the tab's history brings back as a page is made ready, heard of onl
 // it had (performance.timeOrigin), so only the count of the times the cache
 // took it in (see docMark() in record.js) tells that the frame came while
 // the tab showed another. /x (red) links to /y (blue), whose Escape key runs
-// history.back(); once /x brought back is made ready again, the test sends
-// the tab forward to /y and waits for a frame of it, and as the recording is
-// about to ask the tab for its mark, sends it back to /x. The recorder's own
-// onDocument() for /y and /x runs only once the recording went on, with the
-// frame of /y it started with.
+// history.back() and which goes on drawing, as on Windows its one frame came
+// before the browser's word of it; once /x brought back is made ready again,
+// the test sends the tab forward to /y and waits for a frame of it, and as the
+// recording is about to ask the tab for its mark, sends it back to /x. The
+// recorder's own onDocument() for /y and /x runs only once the recording went
+// on, with the frame of /y it started with.
 test("a frame drawn while the tab showed another page is not kept as the page made ready when the back/forward cache brings that page back before the tab is asked", { skip: noBrowser || (!findFfmpeg() && "no ffmpeg installed"), timeout: 180_000 }, async () => {
   const html = { "Content-Type": "text/html; charset=utf-8" };
   const { server, origin } = await serve((req, res) => {
     if (req.url === "/x") return res.writeHead(200, html).end(page("X", '<div style="height:2000px;background:#c80000"><a id="to-y" href="/y" style="font-size:40px;color:#fff">To Y</a></div>'));
-    if (req.url === "/y") return res.writeHead(200, html).end(page("Y", '<div style="height:2000px;background:#0000dc"><h1 style="color:#fff">Y</h1></div><script>addEventListener("keydown", (e) => { if (e.key === "Escape") history.back(); });</script>'));
+    if (req.url === "/y") return res.writeHead(200, html).end(page("Y", '<div style="height:2000px;background:#0000dc"><h1 style="color:#fff">Y</h1></div><script>addEventListener("keydown", (e) => { if (e.key === "Escape") history.back(); }); setInterval(() => (document.querySelector("h1").style.opacity = performance.now() % 1000 < 500 ? 1 : 0.9), 100);</script>'));
     res.writeHead(404).end("not found");
   });
   const ffmpeg = findFfmpeg();
