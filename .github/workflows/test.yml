@@ -46,9 +46,16 @@ jobs:
       # file fails instead (see missingOnCi() in test/helpers.js). It takes
       # half a minute, and took 23 in a run that ended well, as Ubuntu's servers
       # can be slow.
+      # Where it crawls, the download is begun again after four minutes, as a new
+      # connection is mostly a quick one, and goes on from what is there; the third
+      # may take what is left of the step's time.
       - name: Install ffmpeg
         timeout-minutes: 30
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
+        run: |
+          sudo apt-get update
+          for i in 1 2; do sudo timeout 240 apt-get install -y --no-install-recommends --download-only ffmpeg && break; done
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -1
       - run: node --test --test-shard=${{ matrix.part }}/2 "test/*.test.js"
 
   # A machine with no browser: the tests that start one are skipped there, as
@@ -64,7 +71,11 @@ jobs:
     steps:
       - name: Install ffmpeg
         timeout-minutes: 30
-        run: apt-get update && apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
+        run: |
+          apt-get update
+          for i in 1 2; do timeout 240 apt-get install -y --no-install-recommends --download-only ffmpeg && break; done
+          apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

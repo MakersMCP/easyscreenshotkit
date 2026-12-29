@@ -560,7 +560,7 @@ test("the workflows test on Ubuntu 22.04, 24.04 and the latest on Node.js 22 and
     const text = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", name), "utf8");
     assert.match(text, /fail-fast: false\n\s+matrix:\n\s+os: \[ubuntu-22\.04, ubuntu-24\.04, ubuntu-latest\]\n\s+node: \[22, 24\]\n\s+# Two jobs share the test files, every second one by name each\.\n\s+part: \[1, 2\]\n\s+runs-on: \$\{\{ matrix\.os \}\}/, `${name} does not run the tests on each Ubuntu and each Node.js`);
     assert.match(text, /\n {2}test:\n[\s\S]*?node-version: \$\{\{ matrix\.node \}\}/, `${name} does not test on the matrix's Node.js`);
-    assert.match(text, /ffmpeg && ffmpeg -version \| head -1/, `${name} does not say which ffmpeg the tests ran on`);
+    assert.match(text, / apt-get install -y --no-install-recommends ffmpeg\n +ffmpeg -version \| head -1\n/, `${name} does not say which ffmpeg the tests ran on`);
     // 22.04 has no such setting, and sysctl fails on a key it does not have.
     const step = text.indexOf("if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi");
     assert.ok(step > 0, `${name} has no step that lets Chrome start`);
