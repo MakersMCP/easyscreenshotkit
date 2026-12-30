@@ -22,7 +22,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { takeShots, fileNotes, pictureNotes, lostFile, lostFiles, DEVICES } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { makeTemp } = require("../skills/easyscreenshotkit/scripts/lib/temp");
-const { findChrome, launch, startWait, openTab, closeTab, navigate, pipeTo, currentUrl, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, BARRED, CAME, HALTED, CLOSED_UNDER, CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { findChrome, launch, startWait, openTab, closeTab, navigate, pipeTo, currentUrl, killBrowsers, unwritten, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, BARRED, CAME, HALTED, CLOSED_UNDER, CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor, KEPT_OUT } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { keyOf } = require("../skills/easyscreenshotkit/scripts/lib/proxy");
 const { setTimeLimit, timeLeft, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
@@ -532,6 +532,17 @@ test("a browser that did not start with a nearly full temp folder says so", { sk
     if (before === undefined) delete process.env.CHROME_PATH;
     else process.env.CHROME_PATH = before;
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Until 0.4.0 the way out was TMPDIR on Windows too, which nothing reads there.
+test("a temp folder that cannot take the browser's profile is said with the setting that names it on each system", (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  for (const [system, setting] of [["win32", "TEMP"], ["darwin", "TMPDIR"], ["linux", "TMPDIR"]]) {
+    Object.defineProperty(process, "platform", { ...platform, value: system });
+    assert.equal(unwritten(Object.assign(new Error("EACCES: permission denied, mkdtemp 'x'"), { code: "EACCES", errno: -13, syscall: "mkdtemp" })), `the temp folder, ${os.tmpdir()}, cannot be written (permission denied). Point ${setting} at a folder this user can write to`);
+    assert.equal(unwritten({ code: "ENAMETOOLONG" }), `the temp folder's path, ${os.tmpdir()}, or a name in it, is too long for the browser's profile in it. Point ${setting} at a folder with a shorter path`);
   }
 });
 

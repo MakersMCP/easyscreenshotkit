@@ -539,7 +539,7 @@ async function launch({ args = [], guard = null } = {}) {
   if (tried.late) throw new Error(`${name} started but did not finish the run's checks of its proxy in ${Math.max(1, Math.round(tried.late.ms / 1000))} s. ${busy(tried.late.cut && wait.cut)}`);
   if (tried.tooDeep) throw new Error(`${name} did not start: the temp folder's path, ${os.tmpdir()}, is too long for the socket it opens there. Point TMPDIR at a folder with a shorter path.`);
   const free = freeInTemp();
-  if (free !== null && free < TEMP_NEEDED) throw new Error(`${name} did not start: the temp folder, ${os.tmpdir()}, has only ${Math.round(free / 1024)} KB free. Free some space there, or point TMPDIR at another disk.`);
+  if (free !== null && free < TEMP_NEEDED) throw new Error(`${name} did not start: the temp folder, ${os.tmpdir()}, has only ${Math.round(free / 1024)} KB free. Free some space there, or point ${tempSetting()} at another disk.`);
   if (tried.silent) throw new Error(`${name} started but did not answer in ${Math.round(wait.ms / 1000)} s. ${busy(wait.cut)}`);
   const said = saidWhy(tried.said);
   if (said) throw new Error(`${name} did not start: ${said}`);
@@ -841,7 +841,7 @@ async function start(binary, { args, own, wait = START_MS, proxy }) {
   } catch (err) {
     removeProfile(profile);
     if (err.code === "ENOSPC" || err.errno === -122) return { unstarted: `${unwritten(err)}.`, profile };
-    const why = FILES_SHORT.has(err.code) ? `: ${programs.SHORT[err.code]}.` : ` (${programs.worded(err)}). Point TMPDIR at a folder this user can write to.`;
+    const why = FILES_SHORT.has(err.code) ? `: ${programs.SHORT[err.code]}.` : ` (${programs.worded(err)}). Point ${tempSetting()} at a folder this user can write to.`;
     return { stateless: `easyscreenshotkit could not write the browser's Local State, which turns its own DNS over HTTPS off, in the temp folder, ${os.tmpdir()}${why}`, profile };
   }
   const { temp, aside } = tempFor(profile, own);
@@ -1633,6 +1633,10 @@ function usesProfile(profile) {
   }
 }
 
+// The setting that names the temp folder: on Windows Node reads TEMP, and TMPDIR
+// nowhere.
+const tempSetting = () => (process.platform === "win32" ? "TEMP" : "TMPDIR");
+
 // Why the temp folder could not take the browser's profile or its stand-ins
 // (see standIns), from the error the system gave, and what to do. A full
 // disk quota has no name in Node: errno -122 on Linux. A temp folder whose
@@ -1640,9 +1644,9 @@ function usesProfile(profile) {
 // bytes or more is, where a path takes 4095, was one this user could not
 // write to, "(name too long)".
 function unwritten(err) {
-  if (err.code === "ENAMETOOLONG") return `the temp folder's path, ${os.tmpdir()}, or a name in it, is too long for the browser's profile in it. Point TMPDIR at a folder with a shorter path`;
+  if (err.code === "ENAMETOOLONG") return `the temp folder's path, ${os.tmpdir()}, or a name in it, is too long for the browser's profile in it. Point ${tempSetting()} at a folder with a shorter path`;
   const why = err.errno === -122 ? "your disk quota is full" : programs.worded(err);
-  return `the temp folder, ${os.tmpdir()}, cannot be written (${why}). Point TMPDIR at a folder this user can write to`;
+  return `the temp folder, ${os.tmpdir()}, cannot be written (${why}). Point ${tempSetting()} at a folder this user can write to`;
 }
 
 // Removes a browser's profile, trying again while a helper of the browser
@@ -3795,4 +3799,4 @@ function removeProfiles(browsers, until = Date.now() + 1_000) {
   }
 }
 
-module.exports = { HOLDS, tellHeld, CLOSED_UNDER, PAGE_SILENT, URL_KEPT, watchProxy, keepUnreached, keptOnce, pipeTo, findChrome, browserProblem, onPath, launch, startWait, folderSize, storedWords, STORED_MOST, STORED_FILES, STORED_EVERY_MS, openTab, closeTab, sendInput, guardBrowser, navigate, screenshot, failedWords, drawnSoFar, currentUrl, evaluateOwn, callOwn, ownWorld, forgetWorld, resolveOwn, markOwnWorld, OWN_WORLD, OWN_VALUE, OWN_CACHED, OWN_MOST, killBrowsers, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, lockFolderOf, userAgentFor, proxySaid, busy, CRASHED, TAB_ENDED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, outside };
+module.exports = { HOLDS, tellHeld, CLOSED_UNDER, PAGE_SILENT, URL_KEPT, watchProxy, keepUnreached, keptOnce, pipeTo, findChrome, browserProblem, onPath, launch, startWait, folderSize, storedWords, STORED_MOST, STORED_FILES, STORED_EVERY_MS, openTab, closeTab, sendInput, guardBrowser, navigate, screenshot, failedWords, drawnSoFar, currentUrl, evaluateOwn, callOwn, ownWorld, forgetWorld, resolveOwn, markOwnWorld, OWN_WORLD, OWN_VALUE, OWN_CACHED, OWN_MOST, killBrowsers, unwritten, removeProfiles, removeStrayLocks, removeFetchFolders, fetchFolders, roomIn, lockFolderOf, userAgentFor, proxySaid, busy, CRASHED, TAB_ENDED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, outside };
