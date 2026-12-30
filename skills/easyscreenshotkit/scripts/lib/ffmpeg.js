@@ -10,6 +10,8 @@ const { spawn, spawnSync } = require("child_process");
 const programs = require("./programs");
 const { findProgram, wholePath } = require("./program");
 const { timeLeft } = require("./time");
+const { chunksOf } = require("./chunks");
+const { fitGif, gifFile, rateText } = require("./gifsize");
 
 // Where package managers put it, for an agent or app whose PATH is short.
 const PLACES = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg", "/snap/bin/ffmpeg"];
@@ -340,7 +342,9 @@ const byWhole = (binary) => process.platform === "win32" || Boolean(programs.kin
 const nameFor = (binary, file, dir) => (byWhole(binary) ? file : path.relative(dir, file));
 
 // An MP4 written from JPEG frames piped in one after the other. The frames
-// are sRGB; the video is tagged BT.709, which players expect of HD. It has
+// are sRGB; the video is tagged BT.709, which players expect of HD. The flags
+// have ffmpeg turn one into the other exactly: without them a cream ground of
+// 250, 247, 243 was 247, 246, 239 in the video, and white 253, 255, 255. It has
 // no title: until 0.2.0 the site's name was its title, given to ffmpeg as
 // -metadata title=<name> demo, where every user of the machine could read
 // what the site wrote in its og:site_name or its title in /proc (the
@@ -356,7 +360,7 @@ function startVideo(binary, file, { fps, encoder }) {
     [
       "-hide_banner", "-loglevel", "error", "-xerror", "-n",
       "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "-",
-      "-vf", "scale=in_range=full:in_color_matrix=bt601:out_range=tv:out_color_matrix=bt709,format=yuv420p",
+      "-vf", "scale=in_range=full:in_color_matrix=bt601:out_range=tv:out_color_matrix=bt709:flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp,format=yuv420p",
       ...encoder.args,
       "-r", String(fps),
       "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
@@ -397,68 +401,107 @@ function startVideo(binary, file, { fps, encoder }) {
   };
 }
 
-// The GIF: the MP4 made smaller step by step (width, then frames a second)
-// until it fits the budget, 8 MB by default: GitHub shows bigger ones, but
-// a README loads slowly with them. One palette for the whole video, a fine
-// ordered dither (a gradient does not band, and it compresses better than
-// error diffusion), and only the part of each frame that changed stored.
-const GIF_TRIES = [
-  { width: 960, fps: 12 },
-  { width: 800, fps: 12 },
-  { width: 800, fps: 10 },
-  { width: 720, fps: 10 },
-  { width: 640, fps: 10 },
-  { width: 560, fps: 8 },
-  { width: 480, fps: 8 },
-];
+// The GIF, for a README: as wide and as smooth as GIF_MOST bytes take (see
+// gifsize.js), drawn from the finished MP4. At 8.3 frames a second (GIF_SLOWEST,
+// in hundredths of a second) it is 480 pixels wide at least, where the words of a
+// page can still be read: a long or busy demo's that weighs more even so is made
+// all the same, and the run says how large it is.
+const GIF_MOST = 5_000_000;
+const GIF_SLOWEST = 12;
 
-// The palette is a PNG file of its own, written as one picture and read
-// back as one, palette.png in `dir`, which both passes are started in and
-// given it as ./palette.png, never with the folder's path, which is only
-// the folder ffmpeg starts in; ffmpeg itself is started by its whole path,
-// as the run found it, so no program in `dir` is taken for it. ffmpeg
-// reads a % in a picture's path as a frame number (frame%03d.png), so a
-// folder named like "run%dx", with a d or a digit after its %, failed the
-// GIF with any ffmpeg, and ffmpeg 4 failed under any % ("Q3 100%") and
-// wrote the palette outside the folder, at the path cut short at its %.
-// And ffmpeg 4.4 to 7 hold the path of a picture their image2 muxer writes
-// in 1024 bytes, and cut a longer one there: 4.4.2 wrote a palette meant
-// for a path of 1033 bytes as p, its first 1023 bytes, in the same folder,
-// and one meant for a path of 1100 bytes, cut inside a folder's name, into
-// the folder above as a file of that cut name, each ending with 0, and the
-// GIF's pass then found no palette, so a demo into an out folder of 1000
-// or 1100 bytes failed at its end and left that file behind, where 8.0.1
-// and 9.0.2 wrote each whole. The video and the GIF go as nameFor() gives
-// them: no version cut a whole path of theirs, about 1150 bytes in such a
-// demo. Each pass decodes the video with GIF_THREADS threads: given none,
-// ffmpeg takes one more than the cores it counts, each with frames of its
-// own. With ffmpeg 8.0.1 on 24 cores, on that video of noise (see
-// ENCODE_THREADS), the palette's pass at 960 pixels took 427 MB at most and
-// the GIF's 315 MB, and with 2 threads 289 MB and 179 MB, each about a
-// second longer.
-const GIF_THREADS = 2;
-
-async function makeGif(binary, video, file, { budget = 8 * 1024 * 1024, dir }) {
-  const palette = "./palette.png";
-  const input = ["-threads", String(GIF_THREADS), "-i", nameFor(binary, video, dir)];
-  let last = null;
-  try {
-    for (const { width, fps } of GIF_TRIES) {
-      const scale = `fps=${fps},scale=${width}:-2:flags=lanczos`;
-      const made = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-y", ...input, "-vf", `${scale},palettegen=max_colors=256:stats_mode=full`, "-update", "1", palette], { cwd: dir });
-      if (made.code !== 0) throw new Error(`ffmpeg could not make the GIF's palette: ${lastLine(made.stderr)}`);
-      fs.rmSync(file, { force: true });
-      const gif = await run(binary, ["-hide_banner", "-loglevel", "error", "-xerror", "-n", ...input, "-f", "png_pipe", "-i", palette, "-lavfi", `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, "-loop", "0", nameFor(binary, file, dir)], { cwd: dir });
-      if (gif.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${lastLine(gif.stderr)}`);
-      const data = fs.readFileSync(file);
-      if (!gifIsWhole(data)) throw new Error(`ffmpeg could not write ${path.basename(file)}: ${CUT_SHORT}`);
-      last = { width: data.readUInt16LE(6), height: data.readUInt16LE(8), fps, bytes: data.length };
-      if (last.bytes <= budget) return last;
-    }
-    return { ...last, overBudget: true };
-  } finally {
-    fs.rmSync(path.join(dir, palette), { force: true });
-  }
+async function makeGif(binary, video, { dir, width, height, seconds, most = GIF_MOST, log }) {
+  // The first reading looks for the colors, in a picture every fifth of a second at
+  // most: a video of one picture can have none there. Any later one has some.
+  let readings = 0;
+  const frames = async (size, each) => {
+    let some = readings++ === 0;
+    await readFrames(binary, video, { ...size, dir }, (frame) => {
+      some = true;
+      return each(frame);
+    });
+    if (!some) throw new Error(`ffmpeg could not read ${path.basename(video)} for its GIF: it gave no picture`);
+  };
+  const made = await fitGif({ width, height, seconds, most, slowest: GIF_SLOWEST, whole: true, frames, log });
+  const data = gifFile(made);
+  return { data, width: made.width, height: made.height, fps: Number(rateText(made.delay)), bytes: data.length, overBudget: made.over };
 }
 
-module.exports = { findFfmpeg, ffmpegReady, pickEncoder, startVideo, makeGif, gifIsWhole, mp4Frames, run, killChildren, MISSING, GIF_TRIES, VERSION_MS, ENCODE_THREADS, GIF_THREADS };
+// Reads `video` for its GIF: each(frame) gets a picture for every `delay`
+// hundredths of a second, `width` by `height`, red, green and blue in a buffer
+// that stays as it is until two more have come, and answers false once it needs
+// no more. What it answers is waited for, and ffmpeg waits with it, so that a
+// picture that takes long to draw is drawn in pieces, between which a signal is
+// heard. The colors are read as startVideo() writes them, whatever the file
+// says of them. The video is decoded with GIF_THREADS threads: given none,
+// ffmpeg takes one more than the cores it counts, each with frames of its own.
+// An ffmpeg that hands nothing over for `silent` ms is stopped, and one that has
+// ended while a program it left running holds its output is not waited for, as in
+// run().
+const GIF_THREADS = 2;
+
+function readFrames(binary, video, { width, height, delay, dir, silent = VERSION_MS }, each) {
+  const what = `ffmpeg could not read ${path.basename(video)} for its GIF`;
+  const filter = `fps=100/${delay},scale=${width}:${height}:flags=lanczos+accurate_rnd+full_chroma_int:in_color_matrix=bt709:in_range=tv,format=rgb24`;
+  const args = ["-hide_banner", "-loglevel", "error", "-xerror", "-threads", String(GIF_THREADS), "-i", nameFor(binary, video, dir), "-vf", filter, "-f", "rawvideo", "pipe:1"];
+  return new Promise((resolve, reject) => {
+    const child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: itsEnv(), ...(byWhole(binary) ? {} : { cwd: dir }) }));
+    const size = 3 * width * height;
+    const ring = [0, 1, 2].map(() => Buffer.allocUnsafe(size));
+    let at = 0;
+    let have = 0;
+    let stderr = "";
+    // { code } once the program itself has ended.
+    let ended = null;
+    let timer = null;
+    // While a picture is with `each`, when nothing is waited for.
+    let busy = false;
+    let settled = false;
+    const settle = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!ended) killChild(child);
+      for (const stream of [child.stdout, child.stderr]) if (stream) stream.destroy();
+      if (err) reject(err);
+      else resolve();
+    };
+    const over = () => settle(ended.code !== 0 ? new Error(`${what}: ${lastLine(stderr)}`) : have ? new Error(`${what}: its last picture came cut short`) : null);
+    const wait = () => {
+      clearTimeout(timer);
+      if (!settled && !busy) timer = setTimeout(() => (ended ? over() : settle(new Error(`${what}: it gave no picture in ${silent / 1000} s`))), ended ? EXIT_GRACE_MS : silent);
+    };
+    const take = async () => {
+      for await (const chunk of chunksOf(child.stdout)) {
+        busy = true;
+        clearTimeout(timer);
+        for (let from = 0; from < chunk.length && !settled; ) {
+          const some = Math.min(size - have, chunk.length - from);
+          chunk.copy(ring[at], have, from, from + some);
+          have += some;
+          from += some;
+          if (have < size) break;
+          have = 0;
+          if ((await each(ring[at])) === false) return settle();
+          at = (at + 1) % ring.length;
+        }
+        busy = false;
+        wait();
+      }
+    };
+    const taken = (child.stdout ? take() : Promise.resolve()).catch(settle);
+    if (child.stderr) child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-20_000)));
+    child.on("error", (err) => settle(new Error(`${what}: ${err.message}`)));
+    child.on("exit", (code) => {
+      ended = { code };
+      wait();
+    });
+    child.on("close", (code) => {
+      ended = ended || { code };
+      // The last pictures can still be with `each`.
+      taken.then(over);
+    });
+    wait();
+  });
+}
+
+module.exports = { findFfmpeg, ffmpegReady, pickEncoder, startVideo, makeGif, readFrames, gifIsWhole, mp4Frames, run, killChildren, MISSING, VERSION_MS, ENCODE_THREADS, GIF_THREADS };

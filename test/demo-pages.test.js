@@ -626,30 +626,18 @@ test("a demo that fails or is stopped leaves an earlier demo as it was and adds 
     await assert.rejects(makeDemo(origin, { dir, steps: bad, gif: false, timeLimit: 100_000 }), /step 2 \(click\): nothing on the page matches/);
     assert.deepEqual(snapshot(dir), before);
 
-    // An ffmpeg that exits with 0 and leaves a GIF cut short, as ffmpeg 4
-    // does on a full disk.
-    const cutting = path.join(root, "ffmpeg-that-cuts");
-    fs.writeFileSync(cutting, `#!${process.execPath}\nconst { spawnSync } = require("child_process");\nconst fs = require("fs");\nconst args = process.argv.slice(2);\nconst done = spawnSync(${JSON.stringify(ffmpeg)}, args, { stdio: "inherit" });\nconst last = args[args.length - 1];\nif (last.endsWith(".gif")) fs.truncateSync(last, fs.statSync(last).size - 99);\nprocess.exit(done.status);\n`, { mode: 0o755 });
-    const realFfmpeg = process.env.FFMPEG_PATH;
-    process.env.FFMPEG_PATH = cutting;
-    try {
-      await assert.rejects(makeDemo(origin, { dir, steps: good, timeLimit: 100_000 }), /ffmpeg could not write demo\.gif: the file came out cut short/);
-    } finally {
-      if (realFfmpeg === undefined) delete process.env.FFMPEG_PATH;
-      else process.env.FFMPEG_PATH = realFfmpeg;
+    // A GIF or a poster that reached the disk cut short does not take the
+    // place of the earlier one.
+    for (const name of ["demo.gif", "poster.png"]) {
+      const write = fs.writeFileSync;
+      fs.writeFileSync = (file, data, ...rest) => write(file, path.basename(String(file)) === name ? data.subarray(0, data.length - 7) : data, ...rest);
+      try {
+        await assert.rejects(makeDemo(origin, { dir, steps: good, gif: name === "demo.gif", timeLimit: 100_000 }), { message: `${name} came out cut short (the disk, or your disk quota, may be full), so no demo was saved.` });
+      } finally {
+        fs.writeFileSync = write;
+      }
+      assert.deepEqual(snapshot(dir), before);
     }
-    assert.deepEqual(snapshot(dir), before);
-
-    // A poster that reached the disk cut short does not take the place of
-    // the earlier one.
-    const write = fs.writeFileSync;
-    fs.writeFileSync = (file, data, ...rest) => write(file, /poster\.png$/.test(String(file)) ? data.subarray(0, data.length - 7) : data, ...rest);
-    try {
-      await assert.rejects(makeDemo(origin, { dir, steps: good, gif: false, timeLimit: 100_000 }), /^Error: poster\.png came out cut short \(the disk, or your disk quota, may be full\), so no demo was saved\.$/);
-    } finally {
-      fs.writeFileSync = write;
-    }
-    assert.deepEqual(snapshot(dir), before);
 
     // Stopped with SIGTERM to its whole process group while the video is
     // drawn, as a supervisor stops a job: the partial demo.mp4, the frames

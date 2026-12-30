@@ -308,11 +308,11 @@ test("frames that cannot be saved are told by the folder the demo saves in, not 
   }
 });
 
-// ffmpeg reads a % in the path of a picture as a frame number: the GIF's
-// palette, made in the run's folder, failed under a folder named like
-// these, "Q3 100%" with ffmpeg 4 only, and ffmpeg 4 wrote it outside, at
-// the path cut short at its %.
-test("demo.gif is made in a folder whose path holds a %, and nothing is written outside it", { skip: !ffmpeg && "no ffmpeg installed", timeout: 120_000 }, async () => {
+// ffmpeg reads a % in the path of a picture as a frame number, and until 0.3.4
+// the GIF's palette was one, made in the run's folder: it failed under a folder
+// named like these, "Q3 100%" with ffmpeg 4 only, which wrote it outside, at the
+// path cut short at its %. No picture is written on the way to a GIF now.
+test("demo.gif is made from a folder whose path holds a %, and nothing is written there or outside it", { skip: !ffmpeg && "no ffmpeg installed", timeout: 120_000 }, async () => {
   const root = tempDir();
   try {
     for (const name of ["Q3 100%", "run%dx", "a%20b%dx"]) {
@@ -322,10 +322,10 @@ test("demo.gif is made in a folder whose path holds a %, and nothing is written 
       const made = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10:duration=1", "-pix_fmt", "yuv420p", video], { encoding: "utf8" });
       assert.equal(made.status, 0, made.stderr);
       const before = fs.readdirSync(root).sort();
-      const gif = await makeGif(ffmpeg, video, path.join(root, name, "demo.gif"), { dir: frames });
-      assert.equal(fs.readFileSync(path.join(root, name, "demo.gif")).subarray(0, 6).toString(), "GIF89a", name);
-      assert.deepEqual([gif.width, gif.height], [960, 540], name);
-      assert.deepEqual(fs.readdirSync(frames), [], `${name}: the palette is gone`);
+      const gif = await makeGif(ffmpeg, video, { dir: frames, width: 320, height: 180, seconds: 1 });
+      assert.ok(gifIsWhole(gif.data), name);
+      assert.deepEqual([gif.width, gif.height, gif.fps, gif.bytes, gif.overBudget], [320, 180, 25, gif.data.length, false], name);
+      assert.deepEqual(fs.readdirSync(frames), [], `${name}: nothing was written in the folder`);
       assert.deepEqual(fs.readdirSync(root).sort(), before, `${name}: nothing was written next to the folder`);
     }
   } finally {
@@ -334,14 +334,11 @@ test("demo.gif is made in a folder whose path holds a %, and nothing is written 
 });
 
 // ffmpeg 4.4 to 7 cut the path of a picture their image2 muxer writes past
-// 1023 bytes (lib/ffmpeg.js makeGif): 4.4.2 wrote a palette meant for a
-// path of 1033 bytes to another name in its folder, and one meant for a
-// path of 1100 bytes into the folder above, each with exit 0, and the GIF
-// then failed, so a demo into an out folder of 1000 or 1100 bytes failed at
-// its end and left that file behind. The palette goes to ffmpeg as
-// ./palette.png, both passes started in its folder. The recorder stands in for
-// ffmpeg and notes, for each run, the longest word it was given that names
-// a picture, and the folder it was started in.
+// 1023 bytes, and until 0.3.4 a demo wrote its GIF's palette so: into an out
+// folder of 1000 or 1100 bytes it failed at its end and left a file of a cut
+// name behind. ffmpeg is given no picture to write now. The recorder stands in
+// for ffmpeg and notes, for each run, the longest word it was given that names a
+// picture, and the folder it was started in.
 
 // A folder under `from` whose whole path is `bytes` long, made.
 function deepFolder(from, bytes) {
@@ -373,48 +370,17 @@ function pictureRecorder(root) {
   return { file, runs };
 }
 
-test("demo.gif is made in a folder whose palette's path passes 1023 bytes, which ffmpeg 4.4 to 7 cut, the palette given as ./palette.png from its folder, and nothing is written outside it", { skip: (!ffmpeg && "no ffmpeg installed") || (process.platform === "win32" && "the recorder is a shell script"), timeout: 120_000 }, async () => {
-  const root = tempDir();
-  try {
-    const video = path.join(root, "demo.mp4");
-    const made = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10:duration=1", "-pix_fmt", "yuv420p", video], { encoding: "utf8" });
-    assert.equal(made.status, 0, made.stderr);
-    const tools = pictureRecorder(root);
-    const started = [];
-    // Past the bound inside the palette's name, and inside a folder's name.
-    for (const bytes of [1033, 1100]) {
-      const base = path.join(root, String(bytes));
-      const frames = deepFolder(base, bytes - Buffer.byteLength("/palette.png"));
-      assert.equal(Buffer.byteLength(path.join(frames, "palette.png")), bytes);
-      started.push(fs.realpathSync(frames), fs.realpathSync(frames));
-      const gif = path.join(root, `demo-${bytes}.gif`);
-      const told = await makeGif(tools.file, video, gif, { dir: frames });
-      assert.deepEqual([told.width, told.height], [960, 540], String(bytes));
-      assert.ok(gifIsWhole(fs.readFileSync(gif)), `${bytes}: the GIF is whole`);
-      // The palette is gone, and no file of a cut name is anywhere.
-      assert.deepEqual(filesUnder(base), [], `${bytes}: nothing is left under the folder`);
-    }
-    // Each pass of each GIF named the palette ./palette.png, 13 bytes,
-    // started in its folder.
-    assert.deepEqual(tools.runs(), started.map((at) => [13, at]));
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its GIF's palette given to ffmpeg as ./palette.png from its folder, and writes nothing outside it", { skip: missing || (process.platform === "win32" && "the recorder is a shell script"), timeout: 300_000 }, async () => {
+test("a demo into an out folder of 1000 or 1100 bytes saves its files there, names no picture to ffmpeg, and writes nothing outside it", { skip: missing || (process.platform === "win32" && "the recorder is a shell script"), timeout: 300_000 }, async () => {
   const { server, origin } = await fixture();
   const root = tempDir();
   const steps = path.join(root, "steps.yaml");
   fs.writeFileSync(steps, "steps:\n  - visit: /\n  - wait: 0.5\n");
   const tools = pictureRecorder(root);
-  const outs = [];
   try {
     for (const bytes of [1000, 1100]) {
       const base = path.join(root, String(bytes));
       const out = deepFolder(base, bytes);
       assert.equal(Buffer.byteLength(out), bytes);
-      outs.push(fs.realpathSync(out));
       const run = await runUntilOver(CLI, ["demo", origin, "--steps", steps, "--json", "--out", out], { env: { ...process.env, FFMPEG_PATH: tools.file } });
       assert.equal(run.held, undefined, `${bytes}: the demo printed steps.json and had not exited 20 s later\n${run.stderr}`);
       assert.equal(run.status, 0, `${bytes}: ${run.stderr}\nleft: ${filesUnder(base).map((file) => path.relative(base, file).replace(/d{2,}/g, (m) => `d{${m.length}}`)).join(", ")}`);
@@ -422,23 +388,9 @@ test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its
       assert.ok(gifIsWhole(fs.readFileSync(path.join(out, "demo.gif"))), `${bytes}: the GIF is whole`);
       assert.ok(mp4Frames(path.join(out, "demo.mp4")) > 0, `${bytes}: the video is whole`);
     }
-    // Every run of ffmpeg that named a picture named the palette
-    // ./palette.png, started in the frames folder of the folder the demo
-    // builds its files in, in its part folder in the out folder; the others
-    // named none.
-    const named = tools.runs().filter(([n]) => n > 0);
-    assert.ok(named.length >= 4, `${named.length} runs named a picture`);
-    for (const [n, at] of named) {
-      assert.equal(n, 13, `ffmpeg was given a picture's path of ${n} bytes`);
-      assert.equal(path.basename(at), "frames");
-      // On macOS a path this long leaves no room for that folder, and the
-      // files are in the part folder itself (see WORK in outdir.js).
-      const work = path.dirname(at);
-      const part = process.platform === "linux" ? path.dirname(work) : work;
-      if (part !== work) assert.match(path.basename(work), /^work-[0-9a-f]{16}$/);
-      assert.match(path.basename(part), /^\.easyscreenshotkit-part-/);
-      assert.ok(outs.includes(path.dirname(part)), "in an out folder");
-    }
+    const runs = tools.runs();
+    assert.ok(runs.length >= 8, `${runs.length} runs of ffmpeg`);
+    assert.deepEqual(runs.filter(([n]) => n > 0), [], "a run of ffmpeg named a picture");
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -447,8 +399,8 @@ test("a demo into an out folder of 1000 or 1100 bytes saves its files there, its
 
 // Every user of the machine can read a command line, and in 0.2.0 ffmpeg's
 // held the whole path of the folder a demo builds its files in. Here the
-// video goes to ffmpeg through a named pipe, so each pass of the GIF waits
-// until its command line has been read.
+// video goes to ffmpeg through a named pipe, so each reading of it for the GIF
+// waits until its command line has been read.
 test("ffmpeg's command line, which every user of the machine can read, names a demo's files without the folder they are built in, and ffmpeg writes no video over a file that is there", { skip: (!ffmpeg && "no ffmpeg installed") || (process.platform !== "linux" && "a command line is read from /proc") || (kindOf(ffmpeg).script && "a script is given whole paths"), timeout: 120_000 }, async () => {
   const root = tempDir();
   // The command lines of the ffmpegs this process has going.
@@ -458,7 +410,7 @@ test("ffmpeg's command line, which every user of the machine can read, names a d
         const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
         if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) !== process.pid) return [];
         const words = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").slice(0, -1);
-        return words[0] === ffmpeg ? [words] : [];
+        return words[0] === ffmpeg ? [Object.assign(words, { pid })] : [];
       } catch {
         return [];
       }
@@ -486,15 +438,16 @@ test("ffmpeg's command line, which every user of the machine can read, names a d
 
     const pipe = path.join(dir, "piped.mp4");
     assert.equal(spawnSync("mkfifo", [pipe]).status, 0);
-    const gif = makeGif(ffmpeg, pipe, path.join(dir, "demo.gif"), { dir: frames });
-    const passes = [];
-    for (const last of ["./palette.png", "../demo.gif"]) {
-      passes.push(await seen((words) => words[words.length - 1] === last));
+    // Read for its colors, small, and as large as the GIF is drawn.
+    const gif = makeGif(ffmpeg, pipe, { dir: frames, width: 320, height: 180, seconds: 1 });
+    const reads = [];
+    while (reads.length < 3) {
+      reads.push(await seen(({ pid }) => !reads.some((read) => read.pid === pid)));
       await fs.promises.writeFile(pipe, fs.readFileSync(whole));
     }
-    assert.equal((await gif).width, 960);
-    for (const line of [encode, ...passes]) assert.deepEqual(line.filter((word) => word.includes(root) || word.includes("hidden-")), [], line.join(" "));
-    assert.ok(passes.every((line) => line.includes("../piped.mp4")));
+    assert.equal((await gif).width, 320);
+    for (const line of [encode, ...reads]) assert.deepEqual(line.filter((word) => word.includes(root) || word.includes("hidden-")), [], line.join(" "));
+    assert.ok(reads.every((line) => line.includes("../piped.mp4") && line[line.length - 1] === "pipe:1"));
 
     fs.writeFileSync(path.join(dir, "demo.mp4"), "something of the user's");
     const over = startVideo(ffmpeg, path.join(dir, "demo.mp4"), { fps: 10, encoder: { args: ["-c:v", "mpeg4"] } });
@@ -541,37 +494,42 @@ test("a GIF or a video cut short is told from a whole one, by its blocks and by 
 // ffmpeg 4, on a full disk, only logs that it could not write the end of the
 // file and exits with 0, and a GIF or a video cut short replaced the earlier
 // demo. Here a stand-in that does the same: every call asks it to fail, and
-// what it leaves is read and refused.
-test("a GIF or a video that ffmpeg cut short while exiting with 0 is no output", { skip: process.platform === "win32" && "the stand-in for ffmpeg is a shell script", timeout: 30_000 }, async () => {
+// what it leaves is read and refused. The GIF is drawn here since 0.4.0, from
+// the pictures ffmpeg reads, and the last one of them can come cut short.
+test("a video that ffmpeg cut short while exiting with 0 is no output, and no GIF is drawn from a reading of one that ended in the middle of a picture", { skip: process.platform === "win32" && "the stand-in for ffmpeg is a shell script", timeout: 30_000 }, async () => {
   const root = tempDir();
   const log = path.join(root, "args.txt");
   const fake = path.join(root, "ffmpeg");
-  fs.writeFileSync(fake, `#!/bin/sh\necho "$*" >> ${sh(log)}\nfor last; do :; done\nprintf 'GIF89a\\001\\000\\001\\000\\000\\000\\000' > "$last"\ncat > /dev/null\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\necho "$*" >> ${sh(log)}\nfor last; do :; done\nif [ "$last" = pipe:1 ]; then printf 'a few bytes'; exit 0; fi\nprintf 'a few bytes' > "$last"\ncat > /dev/null\nexit 0\n`, { mode: 0o755 });
   try {
-    await assert.rejects(makeGif(fake, path.join(root, "in.mp4"), path.join(root, "out.gif"), { dir: root }), /^Error: ffmpeg could not write out\.gif: the file came out cut short \(the disk, or your disk quota, may be full\)$/);
+    await assert.rejects(makeGif(fake, path.join(root, "in.mp4"), { dir: root, width: 320, height: 180, seconds: 1 }), /^Error: ffmpeg could not read in\.mp4 for its GIF: its last picture came cut short$/);
     const sink = startVideo(fake, path.join(root, "out.mp4"), { fps: 30, encoder: { name: "x", args: [] } });
     await sink.write(Buffer.from("a frame"));
     await assert.rejects(sink.end(), /^Error: ffmpeg could not write out\.mp4: the file came out cut short/);
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
-    assert.equal(calls.length, 3, calls.join("\n"));
+    assert.equal(calls.length, 2, calls.join("\n"));
     for (const call of calls) assert.match(call, /(^| )-xerror( |$)/, call);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-// The encoder and the GIF's passes are given their threads, so their memory
-// does not grow with the cores ffmpeg sees (ECOST-4, kit-lessons 5.20 and
-// 5.21): x264 4, and each pass of the GIF 2 to decode the video. Given none,
+// The encoder and each reading of the video for the GIF are given their threads,
+// so their memory does not grow with the cores ffmpeg sees (ECOST-4, kit-lessons
+// 5.20 and 5.21): x264 4, and each reading 2 to decode the video. Given none,
 // the encode of 10 s of 1920x1080 noise took 1,211 MB on 24 cores, 554 MB
-// with 4 threads. A stand-in ffmpeg writes each call's arguments, one a line.
-test("the H.264 encoder gets 4 threads and each pass of the GIF 2 to decode the video", { skip: process.platform === "win32" && "the stand-in for ffmpeg is a shell script", timeout: 30_000 }, async () => {
+// with 4 threads. A stand-in ffmpeg writes each call's arguments, one a line,
+// and hands over three gray pictures of the size its last filter asks for.
+test("the H.264 encoder gets 4 threads and each reading of the video for the GIF 2 to decode it", { skip: process.platform === "win32" && "the stand-in for ffmpeg is a shell script", timeout: 30_000 }, async () => {
   const { pickEncoder, ENCODE_THREADS, GIF_THREADS } = require("../skills/easyscreenshotkit/scripts/lib/ffmpeg");
   const root = tempDir();
   const log = path.join(root, "args.txt");
   const fake = path.join(root, "ffmpeg");
-  const gif = "GIF89a\\001\\000\\001\\000\\200\\000\\000\\000\\000\\000\\377\\377\\377!\\371\\004\\001\\000\\000\\000\\000,\\000\\000\\000\\000\\001\\000\\001\\000\\000\\002\\002D\\001\\000;";
-  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> ${sh(log)}\nprintf -- '--\\n' >> ${sh(log)}\ncase "$*" in *-encoders*) printf ' V....D libx264              libx264 H.264\\n'; exit 0;; esac\nfor last; do :; done\nprintf '${gif}' > "$last"\ncat > /dev/null\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(
+    fake,
+    `#!${process.execPath}\nconst args = process.argv.slice(2);\nrequire("fs").appendFileSync(${JSON.stringify(log)}, args.concat("--", "").join("\\n"));\nif (args.includes("-encoders")) console.log(" V....D libx264              libx264 H.264");\nelse if (args.at(-1) === "pipe:1") {\n  const [, w, h] = args.join(" ").match(/scale=(\\d+):(\\d+)/);\n  process.stdout.write(Buffer.alloc(9 * w * h, 128));\n} else process.stdin.resume();\n`,
+    { mode: 0o755 },
+  );
   const calls = () => fs.readFileSync(log, "utf8").split("--\n").filter(Boolean).map((call) => call.split("\n").slice(0, -1));
   const at = (list, run) => list.findIndex((_, i) => run.every((one, k) => list[i + k] === one));
   try {
@@ -583,18 +541,18 @@ test("the H.264 encoder gets 4 threads and each pass of the GIF 2 to decode the 
     await sink.write(Buffer.from("a frame"));
     await assert.rejects(sink.end(), /cut short/);
     const video = path.join(root, "in.mp4");
-    const made = await makeGif(fake, video, path.join(root, "out.gif"), { dir: root });
-    assert.equal(made.fps, 12);
-    const [list, encode, palette, pass] = calls();
+    const made = await makeGif(fake, video, { dir: root, width: 320, height: 180, seconds: 0.12 });
+    assert.ok(gifIsWhole(made.data) && made.fps === 25);
+    const [list, encode, ...reads] = calls();
     assert.deepEqual(list, ["-hide_banner", "-encoders"]);
     assert.ok(at(encode, ["-c:v", "libx264", "-threads", "4"]) > encode.indexOf("-i"), encode.join(" "));
     assert.equal(encode.filter((arg) => arg === "-threads").length, 1, encode.join(" "));
-    // The GIF's two passes: 2 threads to decode the video, given before it.
-    for (const one of [palette, pass]) {
+    // Each reading: 2 threads to decode the video, given before it.
+    assert.equal(reads.length, 3);
+    for (const one of reads) {
       assert.ok(at(one, ["-threads", "2", "-i", video]) > 0, one.join(" "));
       assert.equal(one.filter((arg) => arg === "-threads").length, 1, one.join(" "));
     }
-    assert.ok(palette.some((arg) => arg.includes("palettegen")) && pass.some((arg) => arg.includes("paletteuse")));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -609,7 +567,7 @@ test("what ffmpeg said of why it stopped is told, when its last line ends with n
   fs.writeFileSync(fake, `#!/bin/sh\necho '${WHY}' >&2\necho 'Error initializing output stream 0:0 -- ' >&2\nexit 1\n`, { mode: 0o755 });
   const told = (text) => new RegExp(`^Error: ${text}${WHY.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&")}$`);
   try {
-    await assert.rejects(makeGif(fake, path.join(root, "in.mp4"), path.join(root, "out.gif"), { dir: root }), told("ffmpeg could not make the GIF's palette: "));
+    await assert.rejects(makeGif(fake, path.join(root, "in.mp4"), { dir: root, width: 320, height: 180, seconds: 1 }), told("ffmpeg could not read in\\.mp4 for its GIF: "));
     const ended = startVideo(fake, path.join(root, "out.mp4"), { fps: 30, encoder: { name: "x", args: [] } });
     await assert.rejects(ended.end(), told("ffmpeg could not write out\\.mp4: "));
     const stopped = startVideo(fake, path.join(root, "out.mp4"), { fps: 30, encoder: { name: "x", args: [] } });
@@ -631,7 +589,7 @@ test("what ffmpeg said of why it stopped is told without its colours, on a machi
   fs.writeFileSync(video, "no video\n".repeat(40));
   const said = async () => {
     const words = [];
-    await makeGif(ffmpeg, video, path.join(root, "out.gif"), { dir: root }).catch((err) => words.push(err.message));
+    await makeGif(ffmpeg, video, { dir: root, width: 320, height: 180, seconds: 1 }).catch((err) => words.push(err.message));
     const sink = startVideo(ffmpeg, path.join(root, "out.mp4"), { fps: 30, encoder: { args: ["-c:v", "no-such-encoder"] } });
     await sink.end().catch((err) => words.push(err.message));
     return words.map((text) => text.replace(/0x[0-9a-f]+/g, "0x"));
@@ -640,7 +598,7 @@ test("what ffmpeg said of why it stopped is told without its colours, on a machi
     const plain = await said();
     for (const name of names) process.env[name] = "1";
     assert.deepEqual(await said(), plain);
-    assert.match(plain[0], /^ffmpeg could not make the GIF's palette: .*Invalid data found when processing input$/);
+    assert.match(plain[0], /^ffmpeg could not read in\.mp4 for its GIF: .*Invalid data found when processing input$/);
     assert.match(plain[1], /^ffmpeg could not write out\.mp4: \w/);
     assert.doesNotMatch(plain.join(""), /\x1b/);
   } finally {
@@ -1429,7 +1387,8 @@ test("a scripted demo: scroll, click, type and a form sent with Enter, in an MP4
     const gif = fs.readFileSync(path.join(dir, "demo.gif"));
     assert.equal(gif.toString("latin1", 0, 6), "GIF89a");
     assert.equal(gif.readUInt16LE(6), manifest.gif.width);
-    assert.ok(manifest.gif.bytes <= 8 * 1024 * 1024);
+    assert.equal(manifest.gif.bytes, gif.length);
+    assert.ok(gifIsWhole(gif) && gif.length <= 5_000_000 && manifest.gif.width >= 480, JSON.stringify(manifest.gif));
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });

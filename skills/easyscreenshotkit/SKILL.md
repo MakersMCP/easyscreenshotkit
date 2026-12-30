@@ -70,7 +70,7 @@ The actions are visit, scroll, click, type, key, hover and wait. A target is a C
 
 What comes back:
 
-1. `demo.mp4` (1920x1080, H.264), `demo.gif` (made smaller, down to 480 px wide, until it is 8 MB at most; a long or busy demo's can be larger, and the notes say so) and `poster.png`. Show the user the poster or the GIF before you build on the video.
+1. `demo.mp4` (1920x1080, H.264), `demo.gif` (for a README, 5 MB at most: up to 1700 px wide at 25 frames a second, down to 480 px at 8 where the demo is long or busy; one that is larger even then is saved all the same, and the notes say so) and `poster.png`. Show the user the poster or the GIF before you build on the video.
 2. `steps.json`: every step's start and end in seconds and in frames, and for a click the frame and the pixel where it lands. Time narration, captions, music cuts and click sounds from it instead of guessing.
 3. After a tour, `demo.yaml` holds the steps it took. To change the tour (other pages, a longer pause, one more click), edit that file with your own file tool and record again with the parameters the summary and the file's first lines give, `{"command": "demo", "url": "https://acme.com/", "steps": "./demo/<name>/demo.yaml", "out": "./demo/<name>"}`, written to a new parameters file and run from the folder the demo was started in. Where the address holds a user name and a password or a query, they name none, as the summary goes into logs: add the one you gave as `url`; `demo.yaml` holds no user name and no password.
 

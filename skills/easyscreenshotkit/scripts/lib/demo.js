@@ -8,7 +8,7 @@
 //   demo.mp4     1920x1080, H.264: the page in a browser window on a
 //                backdrop, with a pointer, smooth scrolling and a zoom on
 //                each click
-//   demo.gif     the same, small enough for a README
+//   demo.gif     the same for a README, 5 MB at most
 //   poster.png   a still of the first page, for a video's cover
 //   steps.json   every step with where it starts and ends, in seconds and in
 //                frames, for narration, music or captions laid over it
@@ -25,7 +25,7 @@ const { pickPages, tourSteps } = require("./tour");
 const { layoutOf, LOOKS, backdropOf, samePicture, checkBackdrop, renderVideo, renderStill } = require("./compose");
 const givenFiles = require("./given");
 const { cameraAt } = require("./motion");
-const { ffmpegReady, pickEncoder, startVideo, makeGif } = require("./ffmpeg");
+const { ffmpegReady, pickEncoder, startVideo, makeGif, gifIsWhole } = require("./ffmpeg");
 const { tagPng, pngSize, pngFileIsWhole } = require("./png");
 const { setTimeLimit, timeLeft } = require("./time");
 const { line, withoutUser, told, runWith } = require("./signed");
@@ -934,8 +934,10 @@ async function recordDemo(rawUrl, options, know) {
     if (!pngFileIsWhole(run.file("poster.png"))) throw new Error("poster.png came out cut short (the disk, or your disk quota, may be full), so no demo was saved.");
     if (gif) {
       log("Making demo.gif");
-      gifInfo = await makeGif(ffmpeg, video, run.file("demo.gif"), { dir: frames });
-      if (gifInfo.overBudget) notes.push(`demo.gif is ${(gifInfo.bytes / 1048576).toFixed(1)} MB even at ${gifInfo.width} px wide; a shorter demo makes a smaller GIF.`);
+      gifInfo = await makeGif(ffmpeg, video, { dir: frames, width: layout.width, height: layout.height, seconds: drawn.frames / fps, log });
+      run.write("demo.gif", gifInfo.data);
+      if (!gifIsWhole(fs.readFileSync(run.file("demo.gif")))) throw new Error("demo.gif came out cut short (the disk, or your disk quota, may be full), so no demo was saved.");
+      if (gifNote(gifInfo)) notes.push(gifNote(gifInfo));
     }
 
     // Where each step lands in the video.
@@ -1010,6 +1012,13 @@ function againWords(dir, url) {
   return withoutUser(given) !== given || new URL(given).search ? `${paramsText(rest)} and the address you gave this demo as "url"` : paramsText(againWith(dir, url));
 }
 
+// A file's size in words, a million bytes to the MB, as the GIF's most is
+// counted.
+const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+
+// The note on a GIF that weighs more than a README's should even at its smallest.
+const gifNote = ({ overBudget, bytes, width }) => (overBudget ? `demo.gif is ${mb(bytes)} even at ${width} px wide; a shorter demo makes a smaller GIF.` : "");
+
 // The files a run saved, and what it did. tour: whether it was a tour,
 // which writes demo.yaml; a run from a steps file leaves an earlier tour's
 // demo.yaml in the folder as it was, and it is not this run's. again: the
@@ -1017,7 +1026,6 @@ function againWords(dir, url) {
 // given, as the manifest's own no longer says whether that held a user name
 // and a password.
 function summary({ dir, manifest, tour = false, again = "" }) {
-  const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
   const size = (file) => {
     try {
       return mb(fs.statSync(path.join(dir, file)).size);
@@ -1038,4 +1046,4 @@ function summary({ dir, manifest, tour = false, again = "" }) {
   return lines.map(oneLine).join("\n");
 }
 
-module.exports = { makeDemo, parseDemo, againWith, DEFAULTS, ledNote, prepareDemoDir, openDemo, routesNote, tourNotes, barredNote, refusalNotes, what, frameAt, stepEntries, pageEntries, summary, USAGE };
+module.exports = { makeDemo, gifNote, parseDemo, againWith, DEFAULTS, ledNote, prepareDemoDir, openDemo, routesNote, tourNotes, barredNote, refusalNotes, what, frameAt, stepEntries, pageEntries, summary, USAGE };
