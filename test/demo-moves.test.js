@@ -470,6 +470,7 @@ let last = 0;
 Recorder.prototype.ready = async function (depth = 0) {
   if (depth !== 2) return ready.call(this, depth);
   if (++last > 6) throw new Error("ready() made the page ready at its last depth a seventh time");
+  tell("begun");
   const page = await ready.call(this, depth);
   tell("last depth: " + this.replaced + " running, " + this.frames.length + " frames kept");
   return page;
@@ -491,8 +492,12 @@ Recorder.prototype.ready = async function (depth = 0) {
     const words = `${origin}/ moved on or reloaded as it was made ready for the video, each time it was made ready anew, so it cannot be recorded.`;
     assert.ok([`easyscreenshotkit demo: step 1 (visit): ${words}`, `easyscreenshotkit demo: step 2 (wait): ${words}`].includes(end), why);
     // The runs at the last depth that ended, each but the one that stopped
-    // the demo: one at least, as the first such round goes to back().
-    assert.ok(lines.length >= READY_TRIES - 1 && lines.length <= 5, why);
+    // the demo: one at least, as the first such round goes to back(). Where
+    // the browser refuses a read in each of them (see replacedAsReady()) none
+    // ends, and as many have begun as it takes to stop the demo: seen in one
+    // run of many on GitHub's machines (Chrome 155).
+    const ended = lines.filter((line) => line !== "begun").length;
+    assert.ok((ended >= READY_TRIES - 1 || lines.length >= READY_TRIES) && ended <= 5, why);
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
