@@ -442,10 +442,12 @@ const UNREADY = {
     let cleanups = 0;
     new MutationObserver(() => { if (document.getElementById("easyscreenshotkit-hide") && ++cleanups === 2) view.innerHTML = "<h1>Two is drawn</h1>"; }).observe(document.head, { childList: true });
   </script>`,
-  // Words and a heading, but no link, no picture and nothing below the first screen.
-  "/words/": `<main><h1>Plants</h1><p>The plants of the house, by the room they stand in.</p></main>${LATE}`,
-  // The same, with a link that comes as the clean-up starts.
-  "/link/": `<main id="view"><h1>Plants</h1><p>The plants of the house, by the room they stand in.</p></main>${LATE}${CLEANED_UP('if (!document.querySelector("a")) document.getElementById("view").insertAdjacentHTML("beforeend", \'<a href="#/two">Two</a>\');')}`,
+  // A heading of one word, but no link, no picture and nothing below the first screen.
+  "/words/": `<main><h1>Plants</h1></main>${LATE}`,
+  // Words enough to read under it, the same from the start on.
+  "/said/": `<main><h1>Plants</h1><p>The plants of the house, by the room they stand in.</p></main>${LATE}`,
+  // The one word, with a link that comes as the clean-up starts.
+  "/link/": `<main id="view"><h1>Plants</h1></main>${LATE}${CLEANED_UP('if (!document.querySelector("a")) document.getElementById("view").insertAdjacentHTML("beforeend", \'<a href="#/two">Two</a>\');')}`,
 };
 
 async function unreadyFixture() {
@@ -496,8 +498,8 @@ test("a #route view still waiting for its data is left out for --pwa when it is 
 // that went to another route is judged by what that route shows, and a box
 // the clean-up hid before it went there is no sign hidden. In a run short
 // of time, a view the wait for a page's content has not seen drawn counts
-// as not ready while a request is out, whatever words it has, and as drawn
-// once a link has come.
+// as not ready while a request is out, and as drawn once a link has come, or
+// where it has words enough to read.
 test("a #route view whose sign has gone is kept, one that moved on is judged by the route it went to, and one short of time by what it has drawn", { skip: noBrowser, timeout: 280_000 }, async () => {
   const { origin, take, done } = await unreadyFixture();
   try {
@@ -525,9 +527,11 @@ test("a #route view whose sign has gone is kept, one that moved on is judged by 
     const forData = [UNREADY_LEFT_OUT[1].reason, "taken before its data had come: time ran short; give more with --timeout"];
     assert.ok(words.pwa.leftOut.slice(1).every((item) => item.form_factor === "narrow" && forData.includes(item.reason)), JSON.stringify(words.pwa.leftOut));
     assert.deepEqual(words.pwa.screenshots, []);
-    const link = await take("link", { timeLimit: 40_000 });
-    assert.deepEqual(link.pages[0].notes.slice(0, 1), ["a request was still open after 10 s"]);
-    assert.deepEqual(link.pwa.leftOut, []);
+    for (const name of ["link", "said"]) {
+      const drawn = await take(name, { timeLimit: 40_000 });
+      assert.deepEqual(drawn.pages[0].notes.slice(0, 1), ["a request was still open after 10 s"], name);
+      assert.deepEqual(drawn.pwa.leftOut, [], name);
+    }
   } finally {
     done();
   }

@@ -1194,7 +1194,9 @@ test("the headings, sections, a demo's target, a frame set aside and the boxes h
     });
     return (await clean(tab, { hide: [], viewport: { width: 1200, height: 800 } })).signs;
   };
-  assert.equal(await signing(() => ({ value: true })), 1);
+  assert.equal(await signing(() => ({ value: [true, false] })), 1);
+  // One pinned to a part of the page stays, whatever it shows; what is no list of two booleans says nothing.
+  for (const value of [[false, false], [true, true], ["yes", false], true]) assert.equal(await signing(() => ({ value })), 0, JSON.stringify(value));
   assert.equal(await signing((tab) => ({ type: "string", value: `${tab.ownKey} elsewhere` })), 0);
   // The boxes hidden: two counts, the selectors given that the browser
   // could not read, and a boolean, its answer read up to its own most. The
@@ -2803,7 +2805,7 @@ test("--pwa: screenshots for a web app manifest, cleaned like the rest, and the 
 // like a bare loading screen to the wait for a page's content, and its notes say so, as
 // they did. Its captures for a manifest stay: only those of a #route view taken
 // before its data had come are left out, where both of these were.
-const CLOCK = page("World clock", `<main><h1><svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#1f6f4a"/></svg> 12:45</h1><p>Istanbul</p></main>`);
+const CLOCK = page("World clock", `<main><h1><svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#1f6f4a"/></svg> World clock</h1><p>12:45</p><p>Istanbul</p></main>`);
 
 test("--pwa keeps the captures of a page drawn with no link and no picture", { skip: noBrowser, timeout: 150_000 }, async () => {
   const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(CLOCK) : res.writeHead(404).end("not found")));

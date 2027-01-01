@@ -1482,6 +1482,11 @@ const WATCH = `(function () {
     if (kept.changes.length > 5000) kept.changes.splice(0, kept.changes.length - 5000);
   });
   kept.observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  // While deaf, the page's own listeners hear of no scroll of the page.
+  kept.hush = function (event) {
+    if (kept.deaf && event.target === document) event.stopImmediatePropagation();
+  };
+  ["scroll", "scrollend"].forEach(function (type) { addEventListener(type, kept.hush, true); });
   kept.moving = function (clip) {
     var seen = new Set();
     for (var i = kept.changes.length - 1; i >= 0; i--) {
@@ -1819,11 +1824,15 @@ const MOVED = `(function (mind, W, H, moved) {
     return all;
   }, []).slice(0, 200);
 })`;
+const DEAF = `(function (deaf) {
+  if (window.__easyscreenshotkit) window.__easyscreenshotkit.deaf = deaf;
+})`;
 const PUT_BACK = `(function () {
   var kept = window.__easyscreenshotkit;
   window.__easyscreenshotkit = null;
   if (kept) {
     kept.observer.disconnect();
+    ["scroll", "scrollend"].forEach(function (type) { removeEventListener(type, kept.hush, true); });
     kept.held.forEach(function (rate, one) {
       if (one.tagName) one.playbackRate = rate;
       else one.play();
@@ -1883,12 +1892,18 @@ function watch(cdp) {
 //
 // And a page can scroll itself: to the nearest section once nobody scrolls, or
 // to a slide on a timer. One that stands elsewhere right before its picture is
-// scrolled back with its scripts stopped, as a script that hears of this turn
-// too would move it on again, or pin once more what is set aside. Where it has
-// moved on by the picture's end, its scripts are stopped for the next try, and
-// for those of the screens that follow. One that still goes on by less than
-// SCROLLS_LEAST of a screen scrolls no further, and no page gets more than
-// SCREENS_MOST times the screens its height needs.
+// scrolled back. It hears of that once, for what it shows by its scroll to be that
+// of this place; from then on its listeners hear of no scroll until the picture is
+// taken, as a script that does would move it on again, or pin once more what is set
+// aside, and where a timer it had set still moves it, it is brought back. One that
+// goes on all the same, as with a loop of its own that sets its place at each frame,
+// or that has moved on by the picture's end, has its scripts stopped. That ends such
+// a loop for good: a page whose sections a loop shows while they are on the screen
+// was empty from its second screen on when its scripts were stopped at once, so only
+// a page nothing else holds is held so. Each holds for the screens that follow too.
+// A page that still goes on by less than SCROLLS_LEAST of a screen scrolls no
+// further, and no page gets more than SCREENS_MOST times the screens its height
+// needs.
 const SCREEN_WAIT_MS = 3_000;
 const PAGE_SCREEN_STEP = 0.75;
 const JOIN_MARGIN = 0.035;
@@ -1928,7 +1943,9 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   let height = Math.min(whole, maxHeight);
   let moved = 0;
   let elements = 0;
-  let held = false;
+  // How a page that scrolls itself is held for its pictures: 0, not at all; 1, its
+  // listeners hear of no scroll; 2, its scripts are stopped.
+  let held = 0;
   const view = m.viewportHeight;
   const part = (share) => Math.max(1, Math.round(view * share));
   const step = part(PAGE_SCREEN_STEP);
@@ -1987,25 +2004,35 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     }
     const off = () => Math.abs(at.top - Math.max(0, Math.min(y - moved, at.now.height - view))) > 1;
     let shot;
-    for (let tries = 0; tries < 3; tries++) {
+    for (let tries = 0; tries < 4; tries++) {
       at = await stands();
-      const stop = held || off();
-      let after;
+      if (off()) held = Math.max(held, 1);
+      const hold = held;
+      let still = false;
       try {
-        if (stop) await cdp.send("Emulation.setScriptExecutionDisabled", { value: true });
-        // A turn under way as its scripts were stopped can still move it.
+        // Heard once, for what it shows by its scroll to be that of this place.
+        if (hold === 1 && off()) {
+          await to(y);
+          await sleep(60);
+        }
+        if (hold) await evaluate(`${DEAF}(true)`);
+        if (hold > 1) await cdp.send("Emulation.setScriptExecutionDisabled", { value: true });
+        // A turn under way can still move it, and a timer it set as it heard.
         for (let turns = 0; off() && turns < 5; turns++) {
           await to(y);
-          await sleep(40);
+          await sleep(hold > 1 ? 40 : STEP_PAUSE_MS);
           at = await stands();
         }
-        shot = await capture(cdp, 0, at.top, m.width, at.tall, scale, false);
-        after = await stands();
+        if (hold > 1 || !off()) {
+          shot = await capture(cdp, 0, at.top, m.width, at.tall, scale, false);
+          still = Math.abs((await stands()).top - at.top) <= 1;
+        }
       } finally {
-        if (stop) await cdp.send("Emulation.setScriptExecutionDisabled", { value: false }).catch(() => {});
+        if (hold > 1) await cdp.send("Emulation.setScriptExecutionDisabled", { value: false }).catch(() => {});
+        if (hold) await evaluate(`${DEAF}(false)`).catch(() => {});
       }
-      if (Math.abs(after.top - at.top) <= 1) break;
-      held = true;
+      if (still) break;
+      held = Math.min(2, hold + 1);
     }
     taken++;
     for (const [top, bottom] of valueOf(await evaluate(`${MOVED}(true, ${m.width}, ${view}, ${moved})`)) || []) others.push({ taken, top, bottom });

@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { tempProblem, missingOnCi } = require("./helpers");
-const { wholeOf, blocks, sameColor, BLUE, YELLOW, RED, GREY, box, span, blocksAt } = require("./whole-helpers");
+const { wholeOf, BLOCK, blocks, sameColor, BLUE, YELLOW, RED, GREY, box, span, blocksAt } = require("./whole-helpers");
 
 // On CI a browser this machine lacks fails the file here.
 missingOnCi();
@@ -64,6 +64,31 @@ test("a page that scrolls itself is taken whole: to its nearest section, to a sl
     assert.equal(png.height, 4200, what);
     blocksAt(png, what, 0, 42);
     assert.ok(Date.now() - started < 60_000, `${what}: ${Date.now() - started} ms`);
+  }
+});
+
+test("a page that goes on to its nearest section has every section it shows only while it is on the screen, by a loop of its own or as it hears of the scroll", { skip: noBrowser, timeout: 240_000 }, async () => {
+  const part = (from) => `<section style="opacity:0">${Array.from({ length: 7 }, (_, i) => `<div style="height:100px;background:rgb(${BLOCK(from + i)})"></div>`).join("")}</section>`;
+  const body = Array.from({ length: 6 }, (_, i) => part(i * 7)).join("");
+  for (const [what, runs] of [
+    ["by a loop", "const again = () => { shown(); requestAnimationFrame(again); }; again();"],
+    ["as it hears of the scroll", 'shown(); addEventListener("scroll", shown);'],
+  ]) {
+    const png = await wholeOf(`${body}<script>
+      const all = [...document.querySelectorAll("section")];
+      const shown = () => all.forEach((one) => { const r = one.getBoundingClientRect(); one.style.opacity = r.top < 540 && r.bottom > 60 ? 1 : 0; });
+      ${runs}
+      let t;
+      addEventListener("scroll", () => {
+        clearTimeout(t);
+        t = setTimeout(() => {
+          const by = all.map((one) => one.getBoundingClientRect().top).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+          if (Math.abs(by) > 2) scrollBy({ top: by, behavior: "smooth" });
+        }, 150);
+      });
+    </script>`);
+    assert.equal(png.height, 4200, what);
+    blocksAt(png, what, 0, 42);
   }
 });
 
