@@ -55,10 +55,11 @@ test("a page that moves what is on it as it is scrolled comes out whole: a heade
   }
 });
 
-test("a page that scrolls itself is taken whole: to its nearest section, to a slide on a timer, and by a few px alone", { skip: noBrowser, timeout: 240_000 }, async () => {
+test("a page that scrolls itself is taken whole: to its nearest section, to a slide on a timer, by a loop of its own, and by a few px alone", { skip: noBrowser, timeout: 240_000 }, async () => {
   for (const [what, script] of [
     ["to its nearest section", 'let t; const at = [0, 760, 1860, 2760, 3600]; addEventListener("scroll", () => { clearTimeout(t); t = setTimeout(() => { const to = at.reduce((a, b) => (Math.abs(b - scrollY) < Math.abs(a - scrollY) ? b : a)); if (Math.abs(to - scrollY) > 2) scrollTo({ top: to, behavior: "smooth" }); }, 150); });'],
     ["to a slide on a timer", 'setInterval(() => document.querySelectorAll("div")[11].scrollIntoView({ behavior: "smooth", block: "nearest" }), 700);'],
+    ["by a loop that sets its place at each frame", 'let to = 0, at = 0; addEventListener("wheel", (event) => { event.preventDefault(); to += event.deltaY; }, { passive: false }); (function step() { at += (to - at) * 0.1; scrollTo(0, at); requestAnimationFrame(step); })();'],
     ["by 30 px alone", 'let at = 0; addEventListener("scroll", () => { if (scrollY > at + 30) { at += 30; scrollTo({ top: at, behavior: "instant" }); } else if (scrollY < at) at = scrollY; });'],
   ]) {
     const started = Date.now();
@@ -106,6 +107,28 @@ test("a hero pinned behind the page that slides over it is on the first screen, 
   // The hero to its end, and through the gap in the page.
   for (const y of [70, 300, 590, 1510, 1700, 1890]) assert.ok([YELLOW, BLUE].some((color) => sameColor(png.pixel(780, y), color)), `row ${y}: ${png.pixel(780, y)}`);
   for (let y = 62; y < 600; y++) assert.ok(!sameColor(png.pixel(780, y), BLUE), `its first line once more at row ${y}`);
+});
+
+test("a bar that comes up pinned at the screen's foot and docks in its place lower down is there once, in that place", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const png = await wholeOf(
+    `${blocks(20)}<div style="height:50px"><nav id="dock" style="display:none;width:100%;height:50px;background:rgb(${RED})"></nav></div>${blocks(4)}
+    <script>addEventListener("scroll", () => { const on = scrollY > 300, pinned = on && scrollY < 1500; dock.style.display = on ? "" : "none"; dock.style.position = pinned ? "fixed" : ""; dock.style.bottom = pinned ? "0" : ""; });</script>`,
+  );
+  assert.deepEqual([png.height, span(png, RED)], [2450, [2000, 2050, 50]]);
+});
+
+// Taken for a wall that lies over the page, it was gone from the second screen on.
+test("a page that stands pinned for its first stretch, over the box that gives it room, is there to its end once its script lets it go", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const pins = (id, until) => `<script>addEventListener("scroll", () => { const on = scrollY < ${until}; ${id}.style.position = on ? "fixed" : "absolute"; ${id}.style.top = on ? "0" : "${until}px"; });</script>`;
+  const all = await wholeOf(`<div style="height:3700px"></div><main id="all" style="position:fixed;top:0;left:0;right:0"><b style="position:absolute;left:10px;top:10px">Coffee</b>${blocks(30)}</main>${pins("all", 700)}`);
+  assert.equal(all.height, 3700);
+  blocksAt(all, "after its first stretch", 1200, 25, { from: 5 });
+  for (let y = 0; y < 3700; y += 10) assert.ok(!sameColor(all.pixel(400, y), [255, 255, 255]), `row ${y} is empty`);
+
+  const hero = await wholeOf(`<div style="height:1300px"></div><section id="hero" style="position:fixed;top:0;left:0;right:0;height:600px;background:rgb(${YELLOW})"><b style="position:absolute;left:10px;top:10px">Coffee</b></section>${blocks(12)}${pins("hero", 700)}`);
+  assert.equal(hero.height, 2500);
+  assert.ok([1100, 1200, 1290].every((y) => sameColor(hero.pixel(400, y), YELLOW)), `a first screen let go at 700 px: ${hero.pixel(400, 1200)} at row 1200`);
+  blocksAt(hero, "below it", 1300, 12);
 });
 
 test("what is pinned to a box of the page that is moved or scaled scrolls with that box, and a menu whose script writes its own style is at the top alone", { skip: noBrowser, timeout: 120_000 }, async () => {

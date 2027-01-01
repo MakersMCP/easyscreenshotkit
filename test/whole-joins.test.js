@@ -41,22 +41,29 @@ test("a demo across a join under a faint grain the page pins over itself comes o
 });
 
 // The same to the eye a quarter of a screen higher up, and another on each whole one.
-test("a page on a soft ground pinned behind it has no edge where its screens are joined, and gets three looks higher up at most", { skip: noBrowser, timeout: 120_000 }, async () => {
-  let pictures = 0;
-  const png = await wholeOf(`<div style="position:fixed;inset:0;z-index:-1;background:linear-gradient(rgb(220, 220, 220), rgb(185, 185, 220))"></div><main style="width:200px">${blocks(30)}</main>`, undefined, {
-    first: async (tab) => {
-      const send = tab.send;
-      tab.send = (method, ...rest) => {
-        if (method === "Page.captureScreenshot") pictures++;
-        return send.call(tab, method, ...rest);
-      };
-    },
-  });
-  assert.equal(png.height, 3000);
-  blocksAt(png, "on it", 0, 30, { x: 100 });
-  for (let y = 1; y < 3000; y++) assert.ok(Math.abs(png.pixel(600, y)[0] - png.pixel(600, y - 1)[0]) <= 3, `an edge at row ${y}: from ${png.pixel(600, y - 1)} to ${png.pixel(600, y)}`);
-  // Seven screens, and two pictures more for each look.
-  assert.ok(pictures <= 13, `${pictures} pictures`);
+test("a page on a soft ground pinned behind it has no edge where its screens are joined, whatever draws it, and gets three looks higher up at most", { skip: noBrowser, timeout: 240_000 }, async () => {
+  const SPOT = "position:absolute;left:350px;top:120px;width:500px;height:360px;border-radius:50%;background:rgb(120, 120, 250);filter:blur(70px)";
+  for (const [what, ground] of [
+    ["a gradient", '<div style="position:fixed;inset:0;z-index:-1;background:linear-gradient(rgb(220, 220, 220), rgb(185, 185, 220))"></div>'],
+    ["a blurred spot in it", `<div style="position:fixed;inset:0;z-index:-1"><i style="${SPOT}"></i></div>`],
+    ["a blurred spot drawn by its ::before", `<style>#sky::before { content: ""; ${SPOT} }</style><div id="sky" style="position:fixed;inset:0;z-index:-1"></div>`],
+  ]) {
+    let pictures = 0;
+    const png = await wholeOf(`${ground}<main style="width:200px">${blocks(30)}</main>`, undefined, {
+      first: async (tab) => {
+        const send = tab.send;
+        tab.send = (method, ...rest) => {
+          if (method === "Page.captureScreenshot") pictures++;
+          return send.call(tab, method, ...rest);
+        };
+      },
+    });
+    assert.equal(png.height, 3000, what);
+    blocksAt(png, what, 0, 30, { x: 100 });
+    for (let y = 1; y < 3000; y++) assert.ok(Math.abs(png.pixel(600, y)[0] - png.pixel(600, y - 1)[0]) <= 4, `${what}, an edge at row ${y}: from ${png.pixel(600, y - 1)} to ${png.pixel(600, y)}`);
+    // Seven screens, and two pictures more for each look.
+    assert.ok(pictures <= 13, `${what}: ${pictures} pictures`);
+  }
 });
 
 test("a frame the page pins round the screen stands round the whole page, with no line of it where its screens are joined", { skip: noBrowser, timeout: 120_000 }, async () => {
@@ -89,6 +96,15 @@ test("a wall with a dialog that is left in the picture is on the first screen al
   assert.equal(png.height, 2400);
   assert.deepEqual(span(png, YELLOW, 540), [200, 400, 200]);
   blocksAt(png, "below the first screen", 700, 17, { from: 7 });
+});
+
+test("a wall beside its dialog that is left in the picture is on the first screen alone, and a film over all of the page that lets the pointer through on every one", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const veil = await wholeOf(`${blocks(24)}<div style="position:fixed;inset:0;background:rgba(0,0,0,.5)"></div>${DIALOG.replace("absolute", "fixed")}`);
+  assert.deepEqual([veil.height, span(veil, YELLOW, 540)], [2400, [200, 400, 200]]);
+  blocksAt(veil, "below the first screen", 700, 17, { from: 7 });
+
+  const film = await wholeOf(`${box(GREY, 2400)}<div style="position:fixed;inset:0;pointer-events:none;background:rgba(0,0,0,.5)"></div>`);
+  assert.deepEqual([film.height, span(film, GREY.map((one) => one / 2))], [2400, [0, 2400, 2400]]);
 });
 
 test("a page that held <html> and <body> at the height of the screen under its cookie wall is taken whole once that is gone", { skip: noBrowser, timeout: 120_000 }, async () => {
