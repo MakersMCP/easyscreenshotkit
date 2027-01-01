@@ -1507,13 +1507,16 @@ async function captureScreen(cdp) {
 // full of them, every screen waited its whole three seconds.
 const WATCH = `(function () {
   if (window.__easyscreenshotkit) return;
-  var kept = window.__easyscreenshotkit = { places: new Map(), hid: new Map(), held: new Map(), was: new WeakMap(), back: new Map(), near: [], said: new Map(), undo: [], changes: [], lastMove: 0, streaks: new Map() };
+  var kept = window.__easyscreenshotkit = { places: new Map(), hid: new Map(), held: new Map(), was: new WeakMap(), back: new Map(), near: [], said: new Map(), undo: [], changes: [], restyled: new Set(), lastMove: 0, streaks: new Map() };
   var root = document.documentElement;
   kept.undo.push([root, "scroll-snap-type", root.style.getPropertyValue("scroll-snap-type"), root.style.getPropertyPriority("scroll-snap-type")]);
   root.style.setProperty("scroll-snap-type", "none", "important");
   kept.observer = new MutationObserver(function (records) {
     var now = performance.now();
     records.forEach(function (r) {
+      // Only an attribute and an element that came can pin something, a style its own element.
+      if (r.attributeName === "style") kept.restyled.add(r.target);
+      else if (r.type === "attributes" || Array.from(r.addedNodes).some(function (node) { return node.nodeType === 1; })) kept.touched = true;
       if (r.type !== "attributes" || !/^(data|aria)-/.test(r.attributeName)) kept.changes.push([r.target, now]);
     });
     if (kept.changes.length > 5000) kept.changes.splice(0, kept.changes.length - 5000);
@@ -1590,16 +1593,49 @@ const OF_THE_PAGE = `function () {
 // buttons, is on the first alone. The same goes for
 // what ::before and ::after of the page's own frame draw, which came back on
 // each screen. Scroll snapping is off. All is put back afterwards. Tells
-// whether such a ground draws something. last: whether the page ends with this
-// screen. At a limit it does not, and its bar at the foot is on none.
+// whether such a ground draws something (ground), and how many things it set
+// aside or showed again that were not so before (did). last: whether the page ends
+// with this screen. At a limit it does not, and its bar at the foot is on none.
+//
+// A page's script that pins its header at each turn of the wheel writes the
+// style the kit wrote over, and it was on the next screen again. So what goes back
+// to its place or is see-through is so by a rule of a sheet of the kit's too, which
+// no style a script writes on the element gets past. And what a script pins a moment
+// after the scroll is set aside right before and looked for right after each picture:
+// again, where the page has changed something of itself since that can pin a box
+// (kept.touched, kept.restyled), ends with this screen after all, or has parts in a
+// shadow root, whose changes the record does not hear of. On a page of 20,000 elements
+// each look through all of them takes a tenth of a second.
 //
 // All is read before anything is written. Asked for the next element after
 // each write, the page is laid out anew each time, and a table of some
 // thousand rows whose first column sticks took longer than a call may.
-const SET_ASIDE = `(function (first, last, W, H) {
+const SET_ASIDE = `(function (first, last, W, H, again) {
   var kept = window.__easyscreenshotkit;
-  if (!kept) return false;
-  var ground = false;
+  if (!kept) return { ground: false, did: 0 };
+  var changed = kept.touched || kept.shadows || kept.last !== last || Array.from(kept.restyled).some(function (el) {
+    return kept.hid.has(el) || /^(fixed|sticky)$/.test(getComputedStyle(el).position);
+  });
+  kept.restyled.clear();
+  if (again && !changed) return { ground: kept.ground, did: 0 };
+  var ground = false, did = 0;
+  // An element's mark, for the rules of the kit's sheet, in the page and in its shadow roots.
+  var mark = function (el, key, value) {
+    if (!kept.sheet) {
+      kept.sheet = new CSSStyleSheet();
+      kept.sheet.replaceSync('[data-easyscreenshotkit-before]::before, [data-easyscreenshotkit-after]::after, [data-easyscreenshotkit-off]:not(#a#a#a) { opacity: 0 !important; transition: none !important }');
+      kept.marked = new Set();
+      kept.roots = new Set();
+    }
+    var root = el.getRootNode();
+    if (!kept.roots.has(root)) {
+      root.adoptedStyleSheets = root.adoptedStyleSheets.concat([kept.sheet]);
+      kept.roots.add(root);
+    }
+    kept.marked.add(el);
+    el.setAttribute("data-easyscreenshotkit-" + key, value || "");
+  };
+  var unmark = function (el, key) { el.removeAttribute("data-easyscreenshotkit-" + key); };
   var put = function (el, name, value) {
     kept.undo.push([el, name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]);
     el.style.setProperty(name, value, "important");
@@ -1624,8 +1660,10 @@ const SET_ASIDE = `(function (first, last, W, H) {
     }));
     el.style.setProperty("transition", "none", "important");
     el.style.setProperty("opacity", "0", "important");
+    mark(el, "off");
   };
   kept.show = function (el) {
+    unmark(el, "off");
     (kept.hid.get(el) || []).forEach(function (was) {
       if (was[1]) el.style.setProperty(was[0], was[1], was[2]);
       else el.style.removeProperty(was[0]);
@@ -1694,23 +1732,21 @@ const SET_ASIDE = `(function (first, last, W, H) {
       kept.places.set(el, mine);
     }
     if (mine[key] === "ground" && Number(style.opacity) > 0) ground = ground || style.backgroundImage !== "none";
-    var mark = "data-easyscreenshotkit-" + key;
-    if (shows(mine[key])) return el.removeAttribute(mark);
-    if (!kept.sheet) {
-      kept.sheet = new CSSStyleSheet();
-      kept.sheet.replaceSync('[data-easyscreenshotkit-before]::before, [data-easyscreenshotkit-after]::after { opacity: 0 !important; transition: none !important }');
-      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([kept.sheet]);
-      kept.marked = new Set();
-    }
-    kept.marked.add(el);
-    el.setAttribute(mark, "");
+    var off = el.hasAttribute("data-easyscreenshotkit-" + key);
+    if (shows(mine[key]) === !off) return;
+    did++;
+    if (off) unmark(el, key);
+    else mark(el, key);
   };
   var SIDES = ["top", "right", "bottom", "left"];
   var PLACED = SIDES.concat(["position", "transform"]);
   var sticky = [], pinned = [], attached = [], frames = [], off = [];
   var read = function (scope) {
     scope.querySelectorAll("*").forEach(function (el) {
-      if (el.shadowRoot) read(el.shadowRoot);
+      if (el.shadowRoot) {
+        kept.shadows = true;
+        read(el.shadowRoot);
+      }
       if (!el.style) return;
       var style = getComputedStyle(el), at = style.position;
       if (at === "sticky") sticky.push(el);
@@ -1728,14 +1764,23 @@ const SET_ASIDE = `(function (first, last, W, H) {
   var putBack = function (el) {
     var was = kept.back.get(el);
     PLACED.forEach(function (name) { put(el, name, was[name]); });
+    did++;
+    if (el.hasAttribute("data-easyscreenshotkit-back")) return;
+    mark(el, "back", String(kept.back.size));
+    kept.sheet.insertRule('[data-easyscreenshotkit-back="' + kept.back.size + '"]:not(#a#a#a) {' + PLACED.map(function (name) { return name + ":" + was[name] + " !important"; }).join(";") + "}");
   };
   sticky.forEach(function (el) {
     SIDES.forEach(function (side) { put(el, side, "auto"); });
     put(el, "position", "relative");
   });
   attached.forEach(function (el) { put(el, "background-attachment", "scroll"); });
+  did += sticky.length + attached.length;
   // No longer pinned, it is in its own place again.
-  off.forEach(function (el) { if ((kept.places.get(el) || {}).box === "later") kept.show(el); });
+  off.forEach(function (el) {
+    if ((kept.places.get(el) || {}).box !== "later") return;
+    kept.show(el);
+    did++;
+  });
   pinned.forEach(function (one) {
     var el = one.el, r = one.r;
     if (!r) return one.back && putBack(el);
@@ -1748,8 +1793,14 @@ const SET_ASIDE = `(function (first, last, W, H) {
     if (!mine.box) mine.box = first && one.seen ? placeOf(r.left, r.top, r.right, r.bottom) : "later";
     if (mine.box === "ground" && first) mine.held = heldIn(el);
     if (mine.box === "later" && last && placeOf(r.left, r.top, r.right, r.bottom) === "foot" && (r.height > H * 0.25 || el.matches("footer, [role=contentinfo]") || el.querySelector("footer, [role=contentinfo]"))) mine.box = "foot";
-    if (!shows(mine.box) || (mine.box === "ground" && !first && !through(el, mine.held || []))) return hide(el);
-    if (kept.hid.has(el)) kept.show(el);
+    if (!shows(mine.box) || (mine.box === "ground" && !first && !through(el, mine.held || []))) {
+      if (one.seen) did++;
+      return hide(el);
+    }
+    if (kept.hid.has(el)) {
+      kept.show(el);
+      did++;
+    }
     if (mine.box === "ground" && !ground && seen(el)) ground = drawn(el);
   });
   frames.forEach(function (el) {
@@ -1758,7 +1809,10 @@ const SET_ASIDE = `(function (first, last, W, H) {
   });
   // These changes are ours, not the page's.
   kept.observer.takeRecords();
-  return ground;
+  kept.touched = false;
+  kept.last = last;
+  kept.ground = ground;
+  return { ground: ground, did: did };
 })`;
 
 // What moves by itself and lies across the row y of the screen, where the
@@ -1862,6 +1916,24 @@ const MOVED = `(function (mind, W, H, moved) {
     return all;
   }, []).slice(0, 200) };
 })`;
+// Scrolls the page to a place and, with hear, waits until it has heard of that, a second
+// at most: on a slow computer the browser tells it some frames later, and a page held
+// deaf too early showed what belongs to another place. Tells how many elements it has.
+const SCROLL_TO = `(function (y, hear) {
+  return new Promise(function (done) {
+    var was = scrollY, count = 0;
+    var heard = function (event) {
+      if (event && event.target !== document) return;
+      removeEventListener("scroll", heard, true);
+      done(count);
+    };
+    if (hear) addEventListener("scroll", heard, true);
+    window.scrollTo({ top: y, left: 0, behavior: "instant" });
+    count = document.getElementsByTagName("*").length;
+    if (!hear || Math.abs(scrollY - was) < 1) heard();
+    else setTimeout(heard, 1000);
+  });
+})`;
 const DEAF = `(function (deaf) {
   if (window.__easyscreenshotkit) window.__easyscreenshotkit.deaf = deaf;
 })`;
@@ -1877,8 +1949,8 @@ const PUT_BACK = `(function () {
     });
     Array.from(kept.hid.keys()).forEach(kept.show);
     if (kept.sheet) {
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (sheet) { return sheet !== kept.sheet; });
-      kept.marked.forEach(function (el) { ["before", "after"].forEach(function (key) { el.removeAttribute("data-easyscreenshotkit-" + key); }); });
+      kept.roots.forEach(function (root) { root.adoptedStyleSheets = root.adoptedStyleSheets.filter(function (sheet) { return sheet !== kept.sheet; }); });
+      kept.marked.forEach(function (el) { ["before", "after", "off", "back"].forEach(function (key) { el.removeAttribute("data-easyscreenshotkit-" + key); }); });
     }
     for (var i = kept.undo.length - 1; i >= 0; i--) {
       var u = kept.undo[i];
@@ -1982,8 +2054,10 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   let moved = 0;
   let elements = 0;
   // How a page that scrolls itself is held for its pictures: 0, not at all; 1, its
-  // listeners hear of no scroll; 2, its scripts are stopped.
+  // listeners hear of no scroll; 2, its scripts are stopped. And whether it pins something
+  // anew again and again, as a page full of confetti does, and is taken as it comes.
   let held = 0;
+  let restless = false;
   const view = m.viewportHeight;
   const part = (share) => Math.max(1, Math.round(view * share));
   const step = part(PAGE_SCREEN_STEP);
@@ -1999,7 +2073,7 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   const valueOf = ({ result } = {}) => result && result.value;
   // How many screens are still to come from one that begins at top.
   const toCome = (top) => Math.max(1, Math.ceil((height - top - view) / step) + 1);
-  const to = (y) => evaluate(`(window.scrollTo({ top: ${Math.max(0, y - moved)}, left: 0, behavior: "instant" }), document.getElementsByTagName("*").length)`);
+  const to = (y, hear = false) => evaluate(`${SCROLL_TO}(${Math.max(0, y - moved)}, ${hear})`);
   // Where the page stands, and the part of it the screen shows, with how far what is on it
   // has moved since the last answer added to moved. All of it is of one state of the page:
   // a header its script pins a moment after the scroll, and the kit puts back, flips
@@ -2032,15 +2106,22 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     let last = false;
     let ground = false;
     let at;
+    // Sets aside what the page pins, and tells whether it had to. again: only where the
+    // page has changed since the last time.
+    const aside = async (ends, again) => {
+      const { ground: drawn, did } = valueOf(await evaluate(`${SET_ASIDE}(${first}, ${ends && whole <= maxHeight}, ${m.width}, ${view}, ${again})`)) || {};
+      ground = drawn === true;
+      return did > 0;
+    };
     for (let round = 0; round < 3; round++) {
       const were = moved;
-      const count = Number(valueOf(await to(y))) || 0;
+      const count = Number(valueOf(await to(y, true))) || 0;
       if (first) elements = count;
       // Scroll handlers swap headers, lazy pictures get their address and
       // fade-ins start.
       await sleep(STEP_PAUSE_MS);
       const guess = endsAt(await stands(), count, y);
-      ground = valueOf(await evaluate(`${SET_ASIDE}(${first}, ${guess && whole <= maxHeight}, ${m.width}, ${view})`)) === true;
+      await aside(guess, false);
       at = await stands();
       last = endsAt(at, count, y);
       if (moved === were && last === guess) break;
@@ -2055,27 +2136,28 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     let shot;
     let top;
     for (let tries = 0; tries < 4; tries++) {
+      await aside(last, true);
       at = await stands();
       if (off()) held = Math.max(held, 1);
       const hold = held;
-      let still = false;
+      let [still, pinned] = [false, false];
       try {
         // Heard once, for what it shows by its scroll to be that of this place.
-        if (hold === 1 && off()) {
-          await to(y);
-          await sleep(60);
-        }
+        if (hold === 1 && off()) await to(y, true);
         if (hold) await evaluate(`${DEAF}(true)`);
         if (hold > 1) await cdp.send("Emulation.setScriptExecutionDisabled", { value: true });
         // A turn under way can still move it, and a timer it set as it heard.
         for (let turns = 0; off() && turns < 5; turns++) {
           await to(y);
           await sleep(hold > 1 ? 40 : STEP_PAUSE_MS);
+          await aside(last, true);
           at = await stands();
         }
         if (hold > 1 || !off()) {
           top = at.top + moved;
           shot = await capture(cdp, 0, at.top, m.width, at.tall, scale, false);
+          // What its script pinned meanwhile can be in the picture.
+          pinned = await aside(last, true);
           const since = await stands();
           still = !since.by && Math.abs(since.top - at.top) <= 1;
         }
@@ -2083,8 +2165,9 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
         if (hold > 1) await cdp.send("Emulation.setScriptExecutionDisabled", { value: false }).catch(() => {});
         if (hold) await evaluate(`${DEAF}(false)`).catch(() => {});
       }
-      if (still) break;
-      held = Math.min(2, hold + 1);
+      if (still && (!pinned || restless)) break;
+      held = still ? Math.max(hold, 1) : Math.min(2, hold + 1);
+      restless = restless || (pinned && tries > 1);
     }
     taken++;
     const said = valueOf(await evaluate(`${MOVED}(true, ${m.width}, ${view}, ${moved})`)) || { by: 0, others: [] };

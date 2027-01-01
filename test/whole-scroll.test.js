@@ -39,16 +39,17 @@ test("a section a script pins while the page is scrolled past it stands whole wh
   blocksAt(bar, "below the bar", 450, 25);
 });
 
-test("a page that moves what is on it as it is scrolled comes out whole: a header pinned with and without its room, at once and a moment later, one that gets lower, a banner that folds", { skip: noBrowser, timeout: 240_000 }, async () => {
+test("a page that moves what is on it as it is scrolled comes out whole: a header pinned with and without its room, at once and a moment later, one higher than what two screens share, one that gets lower, a banner that folds", { skip: noBrowser, timeout: 240_000 }, async () => {
   const onScroll = (code) => `<script>addEventListener("scroll", () => { const on = scrollY > 50; ${code} });</script>`;
   for (const [what, head, high] of [
     ["a header pinned", `<header id="bar" style="height:80px;background:rgb(${RED})"></header>${onScroll('bar.style.position = on ? "fixed" : ""; bar.style.top = on ? "0" : ""; bar.style.width = on ? "100%" : "";')}`, 80],
     ...[0, 400].map((ms) => [`a header pinned ${ms} ms after the scroll`, `<header id="bar" style="height:80px;background:rgb(${RED})"></header>${onScroll(`setTimeout(() => { bar.style.position = on ? "fixed" : ""; bar.style.top = on ? "0" : ""; bar.style.width = on ? "100%" : ""; }, ${ms});`)}`, 80]),
+    ...[0, 600].map((ms) => [`a high header pinned ${ms} ms after the scroll`, `<header id="bar" style="height:200px;background:rgb(${RED})"></header>${onScroll(`setTimeout(() => { bar.style.position = on ? "fixed" : ""; bar.style.top = on ? "0" : ""; bar.style.width = on ? "100%" : ""; }, ${ms});`)}`, 200]),
     ["a header pinned, its room kept", `<header id="bar" style="height:80px;background:rgb(${RED})"></header>${onScroll('bar.style.position = on ? "fixed" : ""; bar.style.top = on ? "0" : ""; bar.style.width = on ? "100%" : ""; document.body.style.paddingTop = on ? "80px" : "";')}`, 80],
     ["a header that gets lower", `<header id="bar" style="position:sticky;top:0;z-index:2;height:120px;background:rgb(${RED})"></header>${onScroll('bar.style.height = on ? "56px" : "120px";')}`, 120],
     ["a banner that folds", `<div id="bar" style="height:180px;background:rgb(${RED});transition:height .2s"></div>${onScroll('bar.style.height = on ? "60px" : "180px";')}`, 180],
   ]) {
-    const png = await wholeOf(`${head}${blocks(24)}`);
+    const png = await wholeOf(`${head}${blocks(24)}`, async (ask) => assert.deepEqual(await ask("[document.adoptedStyleSheets.length, document.documentElement.outerHTML.includes('data-easyscreenshotkit')]"), [0, false], `${what}: the kit's marks are gone`));
     assert.deepEqual([png.height, span(png, RED)], [high + 2400, [0, high, high]], what);
     blocksAt(png, what, high, 24);
   }

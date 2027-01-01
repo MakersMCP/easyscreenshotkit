@@ -136,6 +136,9 @@ test("a whole page whose tab crashed partway is lost, and one too busy to answer
 // page goes on. One taken whole says nothing of it. A whole page cut for
 // time or at the limit was told only as cut, and a run's notes could not
 // say that a longer --timeout would have taken it whole.
+// Where a whole page's call scrolls the page to (see SCROLL_TO in page.js).
+const SCROLLED = /\}\)\((\d+), (?:true|false)\)/;
+
 test("a whole page that was cut says why: the run's time or the limit", { timeout: 30_000 }, async () => {
   const tab = (height) => {
     let y = 0;
@@ -146,7 +149,7 @@ test("a whole page that was cut says why: the run's time or the limit", { timeou
         if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
         if (method === "Runtime.evaluate" && params.contextId !== 7) throw new Error(`a script sent to the page's own world: ${String(params.expression).slice(0, 60)}`);
         if (method === "Page.captureScreenshot") return { data: pngOf(10, 20, (x, row) => PAGE_COLOR(x, y + row)).toString("base64") };
-        const scroll = method === "Runtime.evaluate" && /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
+        const scroll = method === "Runtime.evaluate" && SCROLLED.exec(params.expression);
         if (scroll) y = Number(scroll[1]);
         return { result: { value: 0 } };
       },
@@ -211,9 +214,9 @@ test("a whole page whose first screen's scripts met a world that had gone, or an
       if (method === "Page.removeScriptToEvaluateOnNewDocument") return {};
       if (method === "Page.captureScreenshot") return { data: pngOf(10, 20, (x, y) => PAGE_COLOR(x, y)).toString("base64") };
       if (method === "Runtime.evaluate") {
-        if (/window\.scrollTo\(\{ top: 0, left: 0/.test(params.expression) && gone > 0 && gone--) throw new Error("Cannot find context with specified id");
+        if ((SCROLLED.exec(params.expression) || [])[1] === "0" && gone > 0 && gone--) throw new Error("Cannot find context with specified id");
         if (/placeOf/.test(params.expression) && elsewhere > 0 && elsewhere--) return { result: { type: "string", value: `${stand.ownKey} elsewhere` } };
-        const scroll = /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
+        const scroll = SCROLLED.exec(params.expression);
         if (scroll) y = Number(scroll[1]);
       }
       return { result: { value: 0 } };
@@ -262,7 +265,7 @@ function pageOf(height, draw, { turn = Infinity } = {}) {
         const n = tops.push(y);
         return { data: pngOf(40, Math.min(200, height - y), (x, row) => draw(x, y + row, n)).toString("base64") };
       }
-      const scroll = method === "Runtime.evaluate" && /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
+      const scroll = method === "Runtime.evaluate" && SCROLLED.exec(params.expression);
       if (scroll) y = Math.min(Number(scroll[1]), (tops.at(-1) || 0) + turn);
       return { result: { value: 0 } };
     },
