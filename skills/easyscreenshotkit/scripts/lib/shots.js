@@ -26,7 +26,7 @@ const { launch, browserProblem, openTab, closeTab, tellHeld, navigate, currentUr
 const { AROUND, metrics, scrollTo, walk, showsContent, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, SCENE_MS, waitForScene, showsLoadingSign, looksEmpty, waitForFonts, clearHover, resetPictureWait, capture, captureScreen, capturePage } = require("./page");
 const { clean } = require("./clean");
 const { keyOfUrl } = require("./proxy");
-const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, linePart, mdText, mdLine, quotedWords, mdQuoted, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
+const { homeOf, homeKeysOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, linePart, mdText, mdLine, quotedWords, mdQuoted, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
 const { pageWords } = require("./text");
 const { pngFileIsWhole, pngSize, tagPng } = require("./png");
 const { PWA_SHOTS, LOOKED_AT, planPwa, checkManifest, cutManifest } = require("./pwa");
@@ -1588,7 +1588,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
   // come up before the clean-up. A first screen alone needs no walk.
   if (full || links) await walk(tab, MAX_HEIGHT);
   else await scrollTo(tab, 0);
-  await waitForScene(tab, { started: opened });
+  await waitForScene(tab, { started: opened, learned: ctx.scenes });
   const found = links || routes ? await readLinks(tab) : null;
   const m0 = await metrics(tab);
   // With --no-clean only what --hide names is hidden. A selector of hide
@@ -1615,7 +1615,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
   await sleep(400);
   // A scene that has gone blank since, as one that makes itself anew for a slow
   // machine does, is given a few seconds more.
-  let blank = await waitForScene(tab, { started: Date.now() - SCENE_MS });
+  let blank = await waitForScene(tab, { started: Date.now() - SCENE_MS, learned: ctx.scenes });
   // An app can go to another route of its own after the waits, as one
   // whose sign-in check answers late does: the address is read again, and
   // the view it went to is waited for within the same wait.
@@ -1637,7 +1637,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
     await waitForFonts(tab);
     await scrollTo(tab, 0);
     await sleep(400);
-    blank = await waitForScene(tab, { started: Date.now() - SCENE_MS });
+    blank = await waitForScene(tab, { started: Date.now() - SCENE_MS, learned: ctx.scenes });
   }
   // A page whose waits ended before it was ready, at their limit or as the
   // run's time ran short, may have had its data and drawn its content
@@ -2083,8 +2083,9 @@ async function takeSite(rawUrl, options) {
   const run = openShots(target, { pwa });
   // The screenshots for a manifest are taken in the first theme only.
   // unread: the selectors of hide the browser did not read as one, each
-  // named once in the notes (see visit()).
-  const ctx = { lang, hide, reducedMotion, clean: tidy, pwaTheme: pwa ? themes[0] : "", captureMs: reserveOf(CAPTURE_MS, timeLimit), unread: new Set() };
+  // named once in the notes (see visit()). scenes: what the waits for a scene
+  // learned (see waitForScene()).
+  const ctx = { lang, hide, reducedMotion, clean: tidy, pwaTheme: pwa ? themes[0] : "", captureMs: reserveOf(CAPTURE_MS, timeLimit), unread: new Set(), scenes: {} };
   const notes = [...fragments];
   // The style sheets and fonts the site answered with an error status.
   const missing = missingFiles();
@@ -2371,7 +2372,7 @@ async function takeSite(rawUrl, options) {
       start.slug = slugOf(named, named);
     }
     keep(start, result);
-    if (start.kind === "home") start.keys.add(pageKey(home));
+    if (start.kind === "home") for (const key of homeKeysOf(home)) start.keys.add(key);
 
     // The page given, when it is not the page opened first, and the pages
     // asked for with --page, even past --pages: taken whatever they are,
@@ -2493,7 +2494,7 @@ async function takeSite(rawUrl, options) {
         alternates: (result.info.alternates || []).map((alt) => alt.href),
         exclude: kept.map((page) => page.url),
         // A home page left out is not opened again from a link to it.
-        keys: [...kept.flatMap((page) => [...page.keys]), ...(homeLost ? [pageKey(home)] : [])],
+        keys: [...kept.flatMap((page) => [...page.keys]), ...(homeLost ? homeKeysOf(home) : [])],
       });
       for (const skip of ranked.skipped) skipped.push(skip);
       const queue = visitOrder(ranked.candidates);

@@ -14,7 +14,7 @@ const net = require("net");
 const { openTab, closeTab, navigate, CLOSED_UNDER } = require("./chrome");
 const { waitForContent, settle, walk, watchRequests, watchFiles } = require("./page");
 const { readInfo, readLinks, rejectAtOnce, rejectReason, slugOf, siteName, identity, pagesAsked, waitForView, notOpened, alternateNote, watchFailedMoves } = require("./shots");
-const { homeOf, pageKey, routeOf, viewKey, pathOf, readable, siteOf, atHomeHost, sitesOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, kindOf, alternateFor, inLanguage, quotedWords, ROUTE_LINK, ROUTE_ELSEWHERE } = require("./pick");
+const { homeOf, homeKeysOf, pageKey, routeOf, viewKey, pathOf, readable, siteOf, atHomeHost, sitesOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, kindOf, alternateFor, inLanguage, quotedWords, ROUTE_LINK, ROUTE_ELSEWHERE } = require("./pick");
 const { TOP_COVER } = require("./record");
 const { pageWords } = require("./text");
 const { timeLeft } = require("./time");
@@ -216,8 +216,8 @@ async function pickPages(chrome, asked, { pages: wanted = 4, extra = [], lang = 
     const { keys, named } = identity(asked, nav.url, info.canonical);
     kept.push({ url: nav.url, kind: (kindOf(new URL(asked), "") || { kind: "other" }).kind, why: "the address given", title: info.title, slug: slugOf(named, home), textHash: info.textHash, keys, asked: true, given: true });
   } else {
-    const homeKeys = identity(home, nav.url, info.canonical).keys;
-    kept.push({ url: nav.url, kind: "home", why: "the home page", title: info.title, slug: "home", textHash: info.textHash, keys: homeKeys.add(pageKey(home)), asked: !given, given: !given });
+    const keys = new Set([...identity(home, nav.url, info.canonical).keys, ...homeKeysOf(home)]);
+    kept.push({ url: nav.url, kind: "home", why: "the home page", title: info.title, slug: "home", textHash: info.textHash, keys, asked: !given, given: !given });
   }
   // The links on the pages given and asked for, for their #routes.
   const namedLinks = [];
@@ -293,7 +293,7 @@ async function pickPages(chrome, asked, { pages: wanted = 4, extra = [], lang = 
       alternates: (info.alternates || []).map((alt) => alt.href),
       exclude: kept.map((page) => page.url),
       // A home page left out is not opened again from a link to it.
-      keys: [...kept.flatMap((page) => [...page.keys]), ...(homeLost ? [pageKey(home)] : [])],
+      keys: [...kept.flatMap((page) => [...page.keys]), ...(homeLost ? homeKeysOf(home) : [])],
       until: LOOK_MS,
     });
     const queue = visitOrder(ranked.candidates);

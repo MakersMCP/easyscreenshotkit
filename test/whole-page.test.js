@@ -17,48 +17,14 @@ const test = require("node:test");
 const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
-const { capturePage, waitForScene } = require("../skills/easyscreenshotkit/scripts/lib/page");
+const { waitForScene } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { readPng, serve, tempProblem, missingOnCi } = require("./helpers");
 const { runCli, tempDir } = require("./shots-helpers");
+const { SCREEN, wholeOf, BLOCK, blocks, sameColor, colorsOf } = require("./whole-helpers");
 
 // On CI a browser this machine lacks fails the file here.
 missingOnCi();
 const noBrowser = (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || tempProblem();
-const SCREEN = { width: 800, height: 600, scale: 1, mobile: false, touch: false, agent: "desktop" };
-
-// The whole picture of a page of this body, read, with a way to ask the page.
-async function wholeOf(body, after = async () => {}) {
-  setTimeLimit(110_000);
-  const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A page</title><style>body { margin: 0; background: #fff } div, section { box-sizing: border-box }</style>${body}`) : res.writeHead(404).end()));
-  const chrome = await launch({ guard: await guardFor(origin) });
-  try {
-    const tab = await openTab(chrome, SCREEN);
-    await navigate(tab, `${origin}/`);
-    await sleep(700);
-    const ask = async (expression) => (await tab.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
-    const whole = await capturePage(tab);
-    await after(ask, whole);
-    await closeTab(chrome, tab);
-    return readPng(whole.png);
-  } finally {
-    await chrome.close();
-    server.close();
-  }
-}
-
-// Blocks of a page, one under the other, each of its own color, 100 px high.
-const BLOCK = (i) => [40 + ((i * 53) % 160), 90 + ((i * 29) % 120), 60 + ((i * 71) % 130)];
-const blocks = (count) => Array.from({ length: count }, (_, i) => `<div style="height:100px;background:rgb(${BLOCK(i)})"></div>`).join("");
-const sameColor = (a, b, by = 2) => a.every((value, k) => Math.abs(value - b[k]) <= by);
-// The colors a column of the picture has between two rows, each once.
-function colorsOf(png, x, top, bottom) {
-  const seen = [];
-  for (let y = top; y < bottom; y++) {
-    const color = png.pixel(x, y).slice(0, 3);
-    if (!seen.some((one) => sameColor(one, color))) seen.push(color);
-  }
-  return seen;
-}
 
 test("a demo, a drawing and an endless animation across the joins of a whole page each come out as of one moment", { skip: noBrowser, timeout: 120_000 }, async () => {
   const png = await wholeOf(
@@ -89,12 +55,12 @@ test("a whole page shows what it pins once, where it belongs: a menu at its top,
   const FOOTER = [90, 0, 90];
   const png = await wholeOf(
     `<div style="position:relative;z-index:1;margin-bottom:300px">${blocks(20)}</div>
-    <div style="position:fixed;z-index:3;left:0;top:0;width:100%;height:50px;background:rgb(${MENU})"></div>
+    <div id="menu" style="position:fixed;z-index:3;left:0;top:0;width:100%;height:50px;background:rgb(${MENU});transition:opacity 1s"></div>
     <div id="bar" style="position:fixed;z-index:3;left:0;bottom:0;width:100%;height:40px;background:rgb(${BAR});transition:opacity 1s"></div>
     <div id="late" style="position:fixed;z-index:3;right:20px;bottom:60px;width:60px;height:60px;background:rgb(${LATE});display:none"></div>
     <footer style="position:fixed;z-index:0;left:0;bottom:0;width:100%;height:300px;background:rgb(${FOOTER});visibility:hidden"></footer>
     <script>addEventListener("scroll", () => { late.style.display = scrollY > 300 ? "block" : "none"; document.querySelector("footer").style.visibility = scrollY > 900 ? "visible" : "hidden"; });</script>`,
-    async (ask) => assert.equal(await ask("bar.getAttribute('style').includes('opacity: 0') || getComputedStyle(bar).opacity !== '1'"), false, "the bar is as the page had it"),
+    async (ask) => assert.deepEqual(await ask("[menu, bar].map((el) => [el.style.opacity, getComputedStyle(el).opacity, el.style.transitionDuration].join())"), [",1,1s", ",1,1s"], "the menu and the bar are as the page had them"),
   );
   assert.equal(png.height, 2300);
   const rowsOf = (color, x) => Array.from({ length: 2300 }, (_, y) => y).filter((y) => sameColor(png.pixel(x, y), color));
@@ -122,7 +88,9 @@ test("a background the page pins behind itself is under all of a whole page, wit
 
 test("the page's own pinned lines of ::before and ::after are at its top alone, as its menu is", { skip: noBrowser, timeout: 120_000 }, async () => {
   const LINE = [250, 0, 120];
-  const png = await wholeOf(`<style>body::after { content: ""; position: fixed; left: 0; top: 0; width: 100%; height: 8px; background: rgb(${LINE}) }</style>${blocks(24)}`);
+  const png = await wholeOf(`<style>body::after { content: ""; position: fixed; left: 0; top: 0; width: 100%; height: 8px; background: rgb(${LINE}) }</style>${blocks(24)}`, async (ask) =>
+    assert.deepEqual(await ask("[document.adoptedStyleSheets.length, document.querySelectorAll('[data-easyscreenshotkit-before], [data-easyscreenshotkit-after]').length, getComputedStyle(document.body, '::after').opacity]"), [0, 0, "1"], "the kit's own marks are gone"),
+  );
   const rows = Array.from({ length: png.height }, (_, y) => y).filter((y) => sameColor(png.pixel(400, y), LINE));
   assert.deepEqual([rows.length, rows[0]], [8, 0], `${rows}`);
 });

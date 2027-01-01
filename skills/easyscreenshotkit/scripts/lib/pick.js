@@ -107,6 +107,8 @@ const KINDS = [
   {
     kind: "blog",
     score: 4,
+    // Only as the whole name: a writing assistant and a trading journal are products.
+    whole: ["journal", "writing", "essays", "posts"],
     slugs: ["blog", "news", "articles", "journal", "writing", "essays", "posts", "resources", "insights", "haberler", "makaleler", "kaynaklar", "actualites", "noticias"],
     words: ["blog", "news", "journal", "writing", "essays", "resources", "haberler", "makaleler"],
   },
@@ -186,9 +188,12 @@ function hasPhrase(words, phrase) {
   return false;
 }
 
-// A kind's slug may sit inside a segment ("plans-and-pricing"); a reason to
-// leave a page out only counts as a whole segment, so /features/account-sync
-// is not taken for an account page.
+// Whether words are a name and no more, but for a word before it: "Journal", "Our journal".
+const isWhole = (words, name) => hasPhrase(words, name) && words.length - name.split(/[\s-]+/).length <= Number(/^(?:our|my|the|all)$/.test(words[0]));
+
+// A kind's slug may sit inside a segment ("plans-and-pricing"), but for those that
+// have to be all of it (whole); a reason to leave a page out only counts as a whole
+// segment, so /features/account-sync is not taken for an account page.
 // A page kept in a file has its ending in its address: /contact.html.
 const PAGE_ENDING = /\.(?:x?html?|php|aspx?|jsp)$/;
 
@@ -200,7 +205,8 @@ function pathMatches(rule, segments, whole = false) {
       continue;
     }
     const words = segment.split(/[-_.]+/).filter(Boolean);
-    if (rule.slugs.some((slug) => segment === slug || hasPhrase(words, slug))) return true;
+    const own = segment.replace(PAGE_ENDING, "").split(/[-_.]+/).filter(Boolean);
+    if (rule.slugs.some((slug) => segment === slug || (rule.whole && rule.whole.includes(slug) ? isWhole(own, slug) : hasPhrase(words, slug)))) return true;
   }
   return false;
 }
@@ -210,7 +216,7 @@ function pathMatches(rule, segments, whole = false) {
 // campaign, not to the prices), and its words say nothing about the page.
 function textMatches(rule, text) {
   const words = wordsOf(text);
-  return words.length > 0 && words.length <= 3 && rule.words.some((phrase) => hasPhrase(words, phrase));
+  return words.length > 0 && words.length <= 3 && rule.words.some((phrase) => (rule.whole && rule.whole.includes(phrase) ? isWhole(words, phrase) : hasPhrase(words, phrase)));
 }
 
 // Kinds that hold product pages below them: /features/sso is a page about a
@@ -398,11 +404,17 @@ function otherLanguage(info, url, lang, { sites = [], homeIn = false, homeLang =
 // behind a password answered a run of more than one page, and every tour,
 // with its password page alone. And with the address's query where it is that
 // page, as /?plan=team and /?lang=tr are pages of their own: a run of more
-// than one page took / in their place.
+// than one page took / in their place. The root's own file, as /index.html, is that
+// page too, and stays as it was given: a host of files can have nothing at /.
+const ROOT_FILE = /^(?:index|default)\.(?:x?html?|php|aspx?|jsp)$/i;
 function homeOf(raw) {
   const url = new URL(raw);
   const locale = localeOf(url.pathname);
-  const first = url.pathname.split("/").filter(Boolean)[0];
+  const [first, ...rest] = url.pathname.split("/").filter(Boolean);
+  if ((locale ? rest : [first, ...rest]).length === 1 && ROOT_FILE.test(locale ? rest[0] : first)) {
+    url.hash = "";
+    return url.href;
+  }
   const home = new URL(`${url.origin}/${locale ? `${first}/` : ""}`);
   if (pathKey(url) === pathKey(home)) home.search = url.search;
   return withUserOf(home, url.href).href;
@@ -421,6 +433,9 @@ function pageKey(raw) {
   const url = new URL(raw);
   return `${siteOf(url.href)}${pathKey(url)}`;
 }
+
+// The home page's keys: its own, and the root's where it is the root's own file.
+const homeKeysOf = (home) => [pageKey(home), pageKey(new URL(".", home).href)];
 
 // The path part of a page key, of a URL.
 function pathKey(url) {
@@ -960,7 +975,7 @@ function textKind(text) {
   for (const rule of KINDS) {
     for (const phrase of rule.words) {
       const size = phrase.split(/\s+/).length;
-      if (size > length && textMatches({ words: [phrase] }, text)) {
+      if (size > length && textMatches({ words: [phrase], whole: rule.whole }, text)) {
         best = rule;
         length = size;
       }
@@ -1774,6 +1789,7 @@ module.exports = {
   otherLanguage,
   inLanguage,
   homeOf,
+  homeKeysOf,
   pageKey,
   routeOf,
   viewKey,

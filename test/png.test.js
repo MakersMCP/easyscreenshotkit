@@ -8,7 +8,7 @@ const test = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { joinScreens, sharedRows, joinRow, gapIn, oneColor, tagPng, pngText, pngSize, pngFileIsWhole } = require("../skills/easyscreenshotkit/scripts/lib/png");
+const { joinScreens, sharedRows, joinRow, stillRows, gapIn, oneColor, tagPng, pngText, pngSize, pngFileIsWhole } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { capturePage } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
@@ -248,7 +248,8 @@ test("a PNG file is whole only when it starts and ends as a PNG does", () => {
 // A tab that shows a page of a height on a screen of 40x200: what it draws at a
 // column and a row of the page, as the nth screenshot is taken.
 const ROW_COLOR = (x, y) => [(y * 7) % 256, (x * 13 + y) % 256, (y * 3) % 256];
-function pageOf(height, draw) {
+// turn: how far past its last picture it can be scrolled.
+function pageOf(height, draw, { turn = Infinity } = {}) {
   let y = 0;
   const tops = [];
   return {
@@ -262,7 +263,7 @@ function pageOf(height, draw) {
         return { data: pngOf(40, Math.min(200, height - y), (x, row) => draw(x, y + row, n)).toString("base64") };
       }
       const scroll = method === "Runtime.evaluate" && /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
-      if (scroll) y = Number(scroll[1]);
+      if (scroll) y = Math.min(Number(scroll[1]), (tops.at(-1) || 0) + turn);
       return { result: { value: 0 } };
     },
   };
@@ -302,6 +303,20 @@ test("what moves between two screens is whole in the page, from one of them, whe
   assert.ok(tall.tops.length <= 16, `${tall.tops}`);
 });
 
+test("a page that goes on by little at each turn is cut, and says so, and one with no time for a look higher up is joined as it comes", { timeout: 90_000 }, async () => {
+  for (const [turn, words, most] of [[20, "the page scrolls no further", 2], [31, "the page scrolls only a little at a time", 24]]) {
+    const tab = pageOf(1000, ROW_COLOR, { turn });
+    const whole = await capturePage(tab);
+    assert.deepEqual([whole.cut, tab.tops.length], [{ why: "failed", words }, most], `${turn}`);
+    const png = readPng(whole.png);
+    for (let y = 0; y < png.height; y++) assert.deepEqual(png.pixel(7, y), ROW_COLOR(7, y), `${turn}: row ${y}`);
+  }
+  setTimeLimit(32_000);
+  const tab = pageOf(800, (x, y, n) => (x >= 5 && x < 30 && y >= 150 && y < 260 ? [n * 20, 200, n * 9] : ROW_COLOR(x, y)));
+  assert.deepEqual([(await capturePage(tab)).cut, tab.tops], [null, [0, 193, 343, 493, 600]]);
+  setTimeLimit(300_000);
+});
+
 // A row as a letter: . the same in both screens, _ the same and one color, x moved.
 test("the row two screens are joined at is the nearest one nothing that moved lies across", () => {
   const rows = (text) => ({ differs: Uint8Array.from(text, (c) => Number(c === "x")), blank: Uint8Array.from(text, (c) => Number(c === "_")) });
@@ -317,8 +332,28 @@ test("the row two screens are joined at is the nearest one nothing that moved li
     ["__xxxxxxx_", 1, { least: 1, drawn: 1 }, 9],
     ["__.xxxxxxx", 6, { least: 1, drawn: 1 }, 3],
     ["xxxxxxxxxx", 5, {}, -1],
+    // A frame pinned round the screen: its upper side in one, its lower in the other.
+    ["xx......xx", 5, { edge: 2 }, 5],
+    ["xx......xx", 9, { edge: 2 }, 8],
+    ["xxx.....xx", 5, { edge: 2 }, -1],
+    ["xx.....xxx", 5, { edge: 2 }, -1],
+    ["xx..x...xx", 5, { edge: 2 }, -1],
   ]) {
     assert.equal(joinRow(rows(text), want, { least: 1, ...more }), at, `${text}, ${want} wanted`);
+  }
+});
+
+test("where a ground's own change alone tells two screens apart they go over into one another above or below what moved, never across it", () => {
+  for (const [text, want, found] of [
+    ["........", 3, { from: 3, over: 4 }],
+    ["........", 7, { from: 4, over: 4 }],
+    ["..xx....", 1, { from: 0, over: 2 }],
+    ["..xx....", 6, { from: 4, over: 4 }],
+    ["..x..x...", 4, { from: 6, over: 3 }],
+    [".x....x.", 3, null],
+    ["xxxx", 1, null],
+  ]) {
+    assert.deepEqual(stillRows(Uint8Array.from(text, (c) => Number(c === "x")), want, { least: 2, most: 4 }), found, `${text}, ${want} wanted`);
   }
 });
 
@@ -330,6 +365,21 @@ test("the rows two screens both have are compared pixel by pixel, a few of them 
   const { ratio, differs, blank } = await sharedRows(above, below, 600, 12);
   assert.deepEqual([ratio, [...differs].join(""), [...blank].join("")], [1, "0010000000", "0000100000"]);
   assert.equal([...(await sharedRows(above, below, 600, 2)).differs].join(""), "0010000100");
+  // The same at 2x: tops are CSS px.
+  const twice = await sharedRows({ ...above, plain: null }, { ...below, top: 5, plain: null }, 300, 12);
+  assert.deepEqual([twice.ratio, [...twice.differs].join("")], [2, "0010000000"]);
+});
+
+test("the sides of a frame round the screen are not taken for rows of the page, however thick it is", async () => {
+  const framed = (top, side, color = [250, 0, 0]) => ({ top, png: pngOf(60, 40, (x, y) => (y < side || y >= 40 - side || x < 2 ? color : [(x * 7) % 250, (top + y) * 3, 0])) });
+  const same = async (above, below) => [...(await sharedRows(above, below, 60, 12)).differs].join("");
+  // 15 rows in both: of a frame of 4 the page between its sides, of one of 9 none.
+  assert.equal(await same(framed(0, 4), framed(25, 4)), "111100000001111");
+  assert.equal(await same(framed(0, 9), framed(25, 9)), "111111111111111");
+  // White above and below a thing that moved is the page's own.
+  const moved = (top, at) => ({ top, png: pngOf(60, 40, (x, y) => (top + y >= at && top + y < at + 3 ? [x * 4, 90, 0] : [255, 255, 255])) });
+  const rows = await sharedRows(moved(0, 30), moved(25, 34), 60, 12);
+  assert.deepEqual([[...rows.differs].join(""), [...rows.blank].join("")], ["000001110111000", "111110001000111"]);
 });
 
 test("a screen can begin lower than its top, and go over from the one before it little by little", async () => {
@@ -338,6 +388,16 @@ test("a screen can begin lower than its top, and go over from the one before it 
   const joined = readPng(png);
   assert.deepEqual([height, joined.height], [60, 60]);
   assert.deepEqual(Array.from({ length: 60 }, (_, y) => joined.pixel(3, y)[0]), [...Array(28).fill(0), 50, 100, 150, 200, ...Array(28).fill(250)]);
+});
+
+test("a screen that is joined above the row the one before it began at gives no row twice", async () => {
+  const at = (top, more = {}) => ({ top, png: pngOf(6, 40, (x, y) => [top + y, top + y, 0], (y) => y % 5), ...more });
+  for (const scale of [1, 2]) {
+    const shots = [[0], [20, { row: 38 }], [30, { row: 32, over: 3 }]].map(([top, more]) => ({ ...at(top, more), top: top / scale }));
+    const { png, height } = await joinScreens(shots, 6 / scale, 70 / scale);
+    const joined = readPng(png);
+    assert.deepEqual([height, Array.from({ length: joined.height }, (_, y) => joined.pixel(3, y)[0])], [70 / scale, Array.from({ length: 70 }, (_, y) => y)], `at ${scale}x`);
+  }
 });
 
 // Cut at the limit, a long page ended in the middle of a line of its text.

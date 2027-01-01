@@ -24,7 +24,7 @@
 const fs = require("fs");
 const path = require("path");
 const { openTab, closeTab, tellHeld, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce, outside } = require("./chrome");
-const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForScene, waitForFonts, resetPictureWait, waitForPictures, hidden } = require("./page");
+const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForScene, waitForFonts, resetPictureWait, waitForPictures, hidden, OF_THE_PAGE } = require("./page");
 const { shownAddress, digestOf, NOT_WEB } = require("./address");
 const { saidBy, withUserOf, readAsPath, asNamed } = require("./signedin");
 const { clean } = require("./clean");
@@ -405,7 +405,8 @@ const TOP_COVER = `(() => {
 // others: anything new fixed to the screen that is not the page's own top
 // bar or side bar. What the demo opened on purpose stays: whatever comes up
 // within a few seconds of a click or a key (a menu, a dialog), and what
-// comes up next to the pointer as it moves (a tooltip, a hover card).
+// comes up next to the pointer as it moves (a tooltip, a hover card). So does what
+// comes up in an app the page draws in a scaled frame (see OF_THE_PAGE in page.js).
 const WATCH_FLOATING = `(function (keepMs) {
   if (window.__easyscreenshotkitFloating) return;
   let input = -1e9, moved = -1e9, px = -1e9, py = -1e9;
@@ -431,12 +432,13 @@ const WATCH_FLOATING = `(function (keepMs) {
     }
     return right > left ? { left, top, right, bottom, width: right - left, height: bottom - top } : null;
   };
+  const ofThePage = ${OF_THE_PAGE};
   const check = (el) => {
     if (!(el instanceof Element) || own.has(el) || el === document.body || el === document.documentElement) return;
     const s = getComputedStyle(el);
     if (s.position !== "fixed" || s.display === "none" || parseInt(s.zIndex, 10) < 0) return;
     const r = boxOf(el);
-    if (!r || chromeOf(r) || nearPointer(r)) return;
+    if (!r || chromeOf(r) || nearPointer(r) || ofThePage.call(el)) return;
     el.style.setProperty("display", "none", "important");
   };
   // The boxes that show as the watch starts are the page's own, as the

@@ -64,6 +64,12 @@ test("kinds come from the address first, then from the link's words, in six lang
   assert.equal(kind("/pricing", "Sign up free"), "pricing");
 });
 
+test("writing, a journal, essays and posts are a blog as a page's whole name, and not in a product's", () => {
+  const kind = (path, text = "") => (pick.kindOf(new URL(path, "https://acme.com"), text) || {}).kind;
+  for (const [path, text] of [["/writing", ""], ["/journal/", ""], ["/essays.html", ""], ["/our-journal", ""], ["/all-posts", ""], ["/blog-posts", ""], ["/x1", "Journal"], ["/x2", "Our writing"]]) assert.equal(kind(path, text), "blog", `${path} ${text}`);
+  for (const [path, text] of [["/writing-assistant", "Writing assistant"], ["/trading-journal", "Trading journal"], ["/journal-app.html", "Journal app"], ["/social-posts", "Social posts"], ["/ai-writing", "AI writing"]]) assert.notEqual(kind(path, text), "blog", `${path} ${text}`);
+});
+
 test("sign-in, legal and other pages are left out with a reason", () => {
   assert.equal(reason("/login", "Log in"), "sign-in or sign-up page");
   assert.equal(reason("/start", "Sign up"), "sign-in or sign-up page");
@@ -112,6 +118,13 @@ test("home pages: the site's root, or its language root", () => {
   assert.equal(pick.homeOf("https://acme.com/?plan=team#pricing"), "https://acme.com/?plan=team");
   assert.equal(pick.homeOf("https://acme.com/TR?plan=team"), "https://acme.com/TR/?plan=team");
   assert.equal(pick.homeOf("https://acme.com/pricing?plan=team"), "https://acme.com/");
+  // The root's own file is that page, and stays as given: a host of files can have
+  // nothing at its root. A folder's is a page of its own.
+  assert.equal(pick.homeOf("https://acme.com/index.html#pricing"), "https://acme.com/index.html");
+  assert.equal(pick.homeOf("https://acme.com/tr/Default.aspx?x=1"), "https://acme.com/tr/Default.aspx?x=1");
+  assert.equal(pick.homeOf("https://acme.com/shop/index.html"), "https://acme.com/");
+  assert.deepEqual(pick.homeKeysOf("https://acme.com/index.html"), ["acme.com/index.html", "acme.com/"]);
+  assert.deepEqual(new Set(pick.homeKeysOf("https://acme.com/tr/")), new Set(["acme.com/tr"]));
   assert.equal(pick.pageKey("https://www.acme.com/Pricing/?a=1#x"), "acme.com/pricing");
   assert.equal(pick.pageKey("https://acme.com"), "acme.com/");
 });
