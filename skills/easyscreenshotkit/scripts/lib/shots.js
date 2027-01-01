@@ -1259,7 +1259,7 @@ function barredNotes(barred = []) {
 function waitNotes(result) {
   const notes = [];
   if (result.loaded === false) notes.push("still showed a loading screen after 20 s");
-  else if (result.blank) notes.push("the map, game or scene it is was still one color when it was taken, as one not drawn yet is: a computer with a graphics chip draws it sooner");
+  else if (result.blank) notes.push("the map, game or scene it is was still next to empty when it was taken, as one not drawn yet is: a computer with a graphics chip draws it sooner");
   const data = dataNote(result) || openNote(result);
   if (data) notes.push(data);
   const elsewhere = (result.unreached && result.unreached.length) || (result.filesLost || []).some((file) => file.kind === "script" || file.kind === "data");

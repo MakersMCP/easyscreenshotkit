@@ -187,6 +187,49 @@ async function oneColor(png, open = "", across = 1) {
   return Math.max(0, ...counts.values()) / looked.length;
 }
 
+// How much of a picture, from 0 to 1, has an edge in it: of each two points beside or below
+// each other on a grid over it, those with a pixel between them that is another than the
+// next by more than it is on a ground that goes softly from one color to another. open:
+// as above, and not empty. With fewer than a tenth of them, all count.
+const EDGE = 8;
+async function edgesIn(png, open, across) {
+  const { width, height, pixels } = await plainOf({ png });
+  const down = open.length / across;
+  const all = open.split("1").length - 1 < open.length / 10;
+  const counts = (i) => i < open.length && (all || open[i] === "1");
+  const placeOf = (i) => [Math.floor((((i % across) + 0.5) * width) / across), Math.floor(((Math.floor(i / across) + 0.5) * height) / down)];
+  const far = (x, y, x2, y2) => [0, 1, 2].some((k) => Math.abs(pixels[(y * width + x) * 3 + k] - pixels[(y2 * width + x2) * 3 + k]) > EDGE);
+  const edge = ([x, y], [x2, y2]) => {
+    for (const on = x === x2 ? [0, 1] : [1, 0]; x < x2 || y < y2; x += on[0], y += on[1]) if (far(x, y, x + on[0], y + on[1])) return true;
+    return false;
+  };
+  let [pairs, found] = [0, 0];
+  for (let i = 0; i < open.length; i++) {
+    for (const other of (i + 1) % across ? [i + 1, i + across] : [i + across]) {
+      if (!counts(i) || !counts(other)) continue;
+      pairs++;
+      if (edge(placeOf(i), placeOf(other))) found++;
+    }
+  }
+  return pairs ? found / pairs : 0;
+}
+
+// How much of a picture, from 0 to 1, is another than it was on one before it: of the
+// fields of a grid over both, those with a pixel that differs by more than a still one
+// does. open: as above. Null where the two are not of one size.
+const STILL = 2;
+async function changedIn(png, before, open, across) {
+  const [{ width, height, pixels }, was] = [await plainOf({ png }), await plainOf({ png: before })];
+  if (width !== was.width || height !== was.height) return null;
+  const down = open.length / across;
+  const all = open.split("1").length - 1 < open.length / 10;
+  const counted = [...open].flatMap((one, i) => (all || one === "1" ? [i] : []));
+  const far = (x, y) => [0, 1, 2].some((k) => Math.abs(pixels[(y * width + x) * 3 + k] - was.pixels[(y * width + x) * 3 + k]) > STILL);
+  const others = new Set();
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (far(x, y)) others.add(Math.floor((x * across) / width) + across * Math.floor((y * down) / height));
+  return counted.filter((i) => others.has(i)).length / counted.length;
+}
+
 // Whether a row of pixels is one color all across.
 function isBlank(row) {
   for (let x = 3; x < row.length; x++) if (Math.abs(row[x] - row[x % 3]) > 2) return false;
@@ -422,4 +465,4 @@ function pngText(png) {
   return out;
 }
 
-module.exports = { crc32, pngChunk, pngFileIsWhole, pngSize, pngRows, toRgb, sharedRows, joinRow, stillRows, gapIn, oneColor, joinScreens, tagPng, pngText };
+module.exports = { crc32, pngChunk, pngFileIsWhole, pngSize, pngRows, toRgb, sharedRows, joinRow, stillRows, gapIn, oneColor, edgesIn, changedIn, joinScreens, tagPng, pngText };

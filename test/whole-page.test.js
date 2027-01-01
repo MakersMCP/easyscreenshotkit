@@ -17,7 +17,7 @@ const test = require("node:test");
 const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
-const { waitForScene } = require("../skills/easyscreenshotkit/scripts/lib/page");
+const { waitForScene, SCENE_MS } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { readPng, serve, tempProblem, missingOnCi } = require("./helpers");
 const { runCli, tempDir } = require("./shots-helpers");
 const { SCREEN, wholeOf, BLOCK, blocks, sameColor, colorsOf } = require("./whole-helpers");
@@ -103,15 +103,30 @@ test("a first screen that fades as the page scrolls is taken as it stands at the
 });
 
 // A canvas over the first screen, or a part of it, that is one color until its
-// first frame, ms after the page's load.
-const scene = (ms, size = "width:100vw;height:100vh") => `<canvas id="scene" width="400" height="300" style="display:block;${size}"></canvas>
+// first frame, ms after the page's load. sign: a small one turns in its middle till then.
+const scene = (ms, size = "width:100vw;height:100vh", sign = false) => `<canvas id="scene" width="400" height="300" style="display:block;${size}"></canvas>
   <script>
     addEventListener("load", () => setTimeout(() => {
       const pen = scene.getContext("2d");
+      pen.reset();
       for (let i = 0; i < 12; i++) { pen.fillStyle = "rgb(" + i * 20 + ", 200, 40)"; pen.fillRect(i * 34, 0, 34, 300); }
       window.drawn = true;
     }, ${ms}));
+    ${sign ? 'const turning = setInterval(() => { if (window.drawn) return clearInterval(turning); const pen = scene.getContext("2d"); pen.reset(); pen.translate(200, 150); pen.rotate(Date.now() / 300); pen.fillRect(-24, -4, 48, 8); }, 40);' : ""}
   </script>`;
+
+// Words in the middle of a page as high as the screen, over a canvas the pointer meets on
+// both sides of them, which draws the same at all times but for where it stands.
+const over = (draw) => `<canvas id="ground" width="800" height="600" style="position:fixed;inset:0;width:100%;height:100%"></canvas>
+  <main style="position:relative;width:300px;margin:0 auto;padding-top:200px;text-align:center"><h1>Acme for teams</h1><button>Join the waitlist</button></main>
+  <script>const pen = ground.getContext("2d"); (function next() { const s = performance.now() / 1000; pen.clearRect(0, 0, 800, 600); ${draw} requestAnimationFrame(next); })();</script>`;
+const FLOWING = over('const sky = pen.createLinearGradient(0, 0, 800 * (1 + Math.sin(s)), 600); sky.addColorStop(0, "rgb(255, 217, 194)"); sky.addColorStop(1, "rgb(191, 227, 255)"); pen.fillStyle = sky; pen.fillRect(0, 0, 800, 600);');
+const DOTS = over('pen.fillStyle = "rgb(107, 124, 255)"; for (let i = 0; i < 90; i++) pen.fillRect((i * 733 + s * 20 * (i % 7 - 3)) % 800, (i * 419 + s * 30) % 600, 5, 5);');
+
+// What an app drawn in the screen has round its canvas, which is clear until its first
+// frame: a sky under it, and a layer over all of it that holds a panel.
+const inApp = (canvas) => `<div style="position:fixed;inset:0;background:linear-gradient(rgb(20, 40, 90), rgb(250, 200, 150))"></div><div style="position:relative">${canvas}</div>
+  <div style="position:fixed;inset:0"><div style="position:absolute;left:16px;top:16px;width:240px;height:160px;background:#fff">Clouds <button>Rain</button></div></div>`;
 
 // The page's own words over all of its first screen.
 const WORDS = '<main style="position:absolute;inset:0"><h1>Acme for teams</h1><p>Less work</p></main>';
@@ -122,15 +137,19 @@ test("a page that is one scene is waited for until that is drawn, 16 s at most, 
   const { server, origin } = await serve((req, res) => (["/", "/frame"].includes(req.url) ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A scene</title><style>body { margin: 0 }</style>${req.url === "/" ? body : scene(4_000)}`) : res.writeHead(404).end()));
   const chrome = await launch({ guard: await guardFor(origin) });
   try {
-    for (const [what, page, drawn, least, most, blank = false] of [
+    for (const [what, page, drawn, least, most, blank = false, flows = false] of [
       ["a ground drawn at once under the page's words", `${scene(0)}${WORDS}`, true, 0, 7_000],
       ["one that stays blank", `${scene(60_000)}${WORDS}`, undefined, 9_900, 13_000],
       ["one the pointer meets, in the hero of a page that goes on", `${scene(60_000)}<section style="height:2000px">Acme for teams</section>`, undefined, 9_900, 13_000],
       ["a page in a frame, drawn after 4 s", '<iframe src="/frame" style="display:block;border:0;width:100vw;height:100vh"></iframe>', undefined, 4_000, 9_500],
       ["a frame kept unseen", `<iframe src="/frame" style="position:fixed;inset:0;width:100%;height:100%;opacity:0;pointer-events:none"></iframe><h1>Acme</h1>`, undefined, 0, 3_000],
-      ["a scene drawn after 11 s", scene(11_000), true, 11_000, 15_000],
+      ["a scene drawn after 11 s, a sign of loading in its middle till then", scene(11_000, undefined, true), true, 11_000, 15_000],
+      ["soft colors that flow behind the words of a page that ends with the screen", FLOWING, undefined, 0, 9_000, false, true],
+      ["dots that wander there", DOTS, undefined, 0, 9_000, false, true],
       ["the same in an element of its own kind", `<x-scene></x-scene><script>document.querySelector("x-scene").attachShadow({ mode: "open" }).innerHTML = '<canvas width="400" height="300" style="position:fixed;inset:0;width:100%;height:100%"></canvas>'</script>${scene(60_000, "width:10px;height:10px")}`, undefined, 15_900, 19_000, true],
       ["a scene drawn after 11 s under an app's panels", `${scene(11_000)}<div style="position:fixed;left:0;top:0;width:25%;height:100%;background:linear-gradient(red, blue)"></div><div style="position:fixed;right:0;top:0;width:20%;height:60%;background:linear-gradient(green, yellow)"></div>`, true, 11_000, 15_000],
+      ["a scene drawn after 11 s over a sky, its app's panel in a clear layer over it", inApp(scene(11_000)), true, 11_000, 15_000],
+      ["the same that stays that sky", inApp(scene(60_000)), undefined, 15_900, 19_000, true],
       ["a small drawing", scene(60_000, "width:300px;height:150px"), undefined, 0, 3_000],
       ["a scene far down the page", `<div style="height:3000px">Acme</div>${scene(60_000)}`, undefined, 0, 3_000],
     ]) {
@@ -138,10 +157,17 @@ test("a page that is one scene is waited for until that is drawn, 16 s at most, 
       const tab = await openTab(chrome, SCREEN);
       const started = Date.now();
       await navigate(tab, `${origin}/`);
-      const answer = await waitForScene(tab, { started });
+      const learned = {};
+      const answer = await waitForScene(tab, { started, learned });
       const took = Date.now() - started;
       assert.ok(took >= least && took <= most, `${what}: ${took} ms`);
       assert.equal(answer, blank, what);
+      assert.equal(Boolean(learned.flows), flows, what);
+      if (flows) {
+        const again = Date.now();
+        assert.equal(await waitForScene(tab, { started: again - SCENE_MS, learned }), false, `${what}, again`);
+        assert.ok(Date.now() - again < 5_000, `${what}, again: ${Date.now() - again} ms`);
+      }
       assert.equal((await tab.send("Runtime.evaluate", { expression: "window.drawn", returnByValue: true })).result.value, drawn, what);
       await closeTab(chrome, tab);
     }
@@ -182,7 +208,7 @@ test("a page that is a map or a game and holds no link is no loading screen, wha
     const notes = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8")).pages.map((page) => page.notes);
     assert.deepEqual(notes, [
       ["it is one drawing, as a map or a game is, so what it pins over that stays: give --hide the selector of a box that is not its own"],
-      ["the map, game or scene it is was still one color when it was taken, as one not drawn yet is: a computer with a graphics chip draws it sooner"],
+      ["the map, game or scene it is was still next to empty when it was taken, as one not drawn yet is: a computer with a graphics chip draws it sooner"],
     ]);
   } finally {
     server.close();

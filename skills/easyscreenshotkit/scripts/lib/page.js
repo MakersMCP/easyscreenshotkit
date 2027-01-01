@@ -8,7 +8,7 @@
 // of the reach of the page's scripts (see OWN_WORLD in chrome.js).
 
 const { timeLeft, sleep } = require("./time");
-const { joinScreens, sharedRows, joinRow, stillRows, gapIn, oneColor } = require("./png");
+const { joinScreens, sharedRows, joinRow, stillRows, gapIn, oneColor, edgesIn, changedIn } = require("./png");
 const { sendInput, screenshot, evaluateOwn, CLOSED_UNDER } = require("./chrome");
 const { keptOut, digestOf, shownAddress, ownCopy, ADDRESS_SHOWN } = require("./address");
 const { authorityOf, keyOf, keyOfUrl, kindOf, AUTHORITY_MOST } = require("./proxy");
@@ -1250,7 +1250,8 @@ const isOneDrawing = ({ open, ends }) => ends && open >= OPEN_LEAST;
 // is half of it or more: its largest canvas, shown or still kept hidden, in the page
 // or in an element of its own kind, or a page in a frame (framed) that the pointer
 // meets. open: of points across and down it, "1" for each at which the scene itself is
-// on top, and "0" where a panel or a word lies over it.
+// seen, and "0" where a panel or a word lies over it: a layer that is clear there, as the
+// one an app puts its panels in, hides none of it.
 const SCENE_POINTS = [24, 14];
 const SCENE = `((across, down) => {
   const all = [...document.querySelectorAll("canvas, iframe")];
@@ -1261,11 +1262,26 @@ const SCENE = `((across, down) => {
     return { el, part: [left, top, Math.max(0, Math.min(r.right, innerWidth) - left), Math.max(0, Math.min(r.bottom, innerHeight) - top)] };
   });
   const size = ({ part }) => part[2] * part[3];
+  const until = performance.now() + 500;
+  const layers = new Map();
+  const clear = (one) => {
+    if (!layers.has(one)) {
+      const style = getComputedStyle(one);
+      const bare = !(one instanceof SVGElement) && !/^(?:canvas|iframe|img|video|input|select|textarea)$/.test(one.localName) && ![...one.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
+      layers.set(one, bare && style.backgroundImage === "none" && /^(?:transparent|rgba\\(.*, 0\\))$/.test(style.backgroundColor) && (!style.backdropFilter || style.backdropFilter === "none"));
+    }
+    return layers.get(one);
+  };
   for (const { el, part } of parts.filter((one) => size(one) >= innerWidth * innerHeight * 0.5).sort((a, b) => size(b) - size(a)).slice(0, 5)) {
     const root = el.getRootNode();
-    let open = "";
-    for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) open += root.elementFromPoint(part[0] + ((x + 0.5) * part[2]) / across, part[1] + ((y + 0.5) * part[3]) / down) === el ? "1" : "0";
     const framed = el.localName === "iframe";
+    let open = "";
+    for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) {
+      const at = [part[0] + ((x + 0.5) * part[2]) / across, part[1] + ((y + 0.5) * part[3]) / down];
+      const all = framed || performance.now() > until ? [root.elementFromPoint(...at)] : root.elementsFromPoint(...at);
+      const under = all.indexOf(el);
+      open += under >= 0 && all.slice(0, under).every(clear) ? "1" : "0";
+    }
     if (!framed || open.split("1").length > open.length / 10) return { part, open, framed };
   }
   return null;
@@ -1279,9 +1295,15 @@ async function sceneOf(cdp) {
 
 // A small picture of a scene: whether more than next to one color shows in it, looked
 // at where no panel of the app's lies over it, and how long it took to come. Null
-// where none came.
+// where none came. app: the page is that scene, and has to show an edge in it too: many
+// a canvas is clear until its first frame, over a sky or a ground that goes softly from
+// one color to another. ground: an earlier such picture (png) that showed nothing drawn;
+// moved then says whether a tenth of the scene is another by now, and is null where the
+// two cannot be compared.
 const SCENE_PLAIN = 0.9;
-async function lookAt(cdp, { part: [x, y, width, height], open }) {
+const EDGES_LEAST = 0.02;
+const MOVES_LEAST = 0.1;
+async function lookAt(cdp, { part: [x, y, width, height], open }, app = false, ground = null) {
   const { scrollY } = await metrics(cdp);
   const at = Date.now();
   const shot = await screenshot(cdp, { format: "png", clip: { x, y: y + scrollY, width, height, scale: Math.min(1, 80 / width) } }, 30_000).catch((err) => {
@@ -1289,7 +1311,11 @@ async function lookAt(cdp, { part: [x, y, width, height], open }) {
   });
   if (!shot) return null;
   const took = Date.now() - at;
-  return { took, drawn: (await oneColor(Buffer.from(shot.data || "", "base64"), open, SCENE_POINTS[0])) < SCENE_PLAIN };
+  const png = Buffer.from(shot.data || "", "base64");
+  const places = open || "1".repeat(SCENE_POINTS[0] * SCENE_POINTS[1]);
+  const drawn = (await oneColor(png, open, SCENE_POINTS[0])) < SCENE_PLAIN && (!app || (await edgesIn(png, places, SCENE_POINTS[0])) >= EDGES_LEAST);
+  const other = drawn || !ground ? null : await changedIn(png, ground, places, SCENE_POINTS[0]);
+  return { took, drawn, png, moved: other === null ? null : other >= MOVES_LEAST };
 }
 
 // Waits for a scene, a map, a figure in 3D or a game say, that the first screen
@@ -1299,19 +1325,23 @@ async function lookAt(cdp, { part: [x, y, width, height], open }) {
 // stands in for the scene. So a page that is a drawing the pointer meets (see
 // openShare()) is given SCENE_MS from when it opened (started), and SCENE_MOST_MS at
 // most while a small picture of it is slow to come, as one is that has to wait for the
-// scene, or is next to all one color. A page that only has a drawing under it, and one
+// scene, or shows no more than its ground. A page that only has a drawing under it, and one
 // that holds another page in a frame, are given SCENE_MS at most, and no more of it once
 // that shows: waited for as an app is, each page with a ground of dots cost 10 s. One
 // whose picture does not come at all is left to the picture itself, which has longer.
+// What shows nothing drawn and moves all over, at FLOWS_LEAST looks, is as it stays: soft
+// colors that flow, or dots, behind the words of a page that ends with the screen.
 // An app can put its <canvas> in, or show it, some seconds after its panels: a page that
 // ends with the screen and shows nothing but such boxes is looked at again until SCENE_MS.
 // learned: what the waits of a run learned, for the next ones: that a ground (or a frame)
-// of this site stays next to one color, as one of a few dots does, and that no <canvas>
-// came to such panels. Each page of a site with such a ground cost 10 s in each window.
-// True where a page that is a drawing was still next to all one color at the end.
+// of this site stays next to one color, as one of a few dots does, that one moves all over
+// and shows nothing else, and that no <canvas> came to such panels. Each page of a site
+// with such a ground cost 10 s in each window.
+// True where a page that is a drawing still showed no more than its ground at the end.
 const SCENE_MS = 10_000;
 const SCENE_MOST_MS = 16_000;
 const SCENE_QUICK_MS = 400;
+const FLOWS_LEAST = 5;
 async function showsPanelsAlone(cdp) {
   const m = await metrics(cdp);
   if (m.height > m.viewportHeight + ENDS_WITHIN) return false;
@@ -1334,11 +1364,18 @@ async function waitForScene(cdp, { started = Date.now(), reserveMs = 45_000, lea
   const kind = scene.framed ? "frame" : "ground";
   const until = app ? started + SCENE_MOST_MS : Math.min(started + SCENE_MS, learned[kind] ? Date.now() + 4 * SCENE_QUICK_MS : Infinity);
   let plain = false;
+  let [ground, flows] = [null, 0];
   for (let quick = 0; quick < 2 || (app && Date.now() - started < SCENE_MS); ) {
     if (Date.now() >= until || timeLeft() <= reserveMs) break;
-    const look = await lookAt(cdp, scene);
+    const look = await lookAt(cdp, scene, app, ground);
     if (!look) break;
     plain = !look.drawn;
+    if (look.drawn) [ground, flows] = [null, 0];
+    else if (!ground || look.moved !== false) [ground, flows] = [look.png, flows + (look.moved ? 1 : 0)];
+    if (!scene.framed && flows >= (learned.flows ? 1 : FLOWS_LEAST)) {
+      learned.flows = true;
+      return false;
+    }
     quick = look.drawn && (!app || look.took <= SCENE_QUICK_MS) ? quick + 1 : 0;
     await sleep(Math.max(0, SCENE_QUICK_MS - look.took));
     scene = (await sceneOf(cdp)) || scene;
@@ -1787,8 +1824,9 @@ const MOVED = `(function (mind, W, H, moved) {
   });
   by.sort(function (a, b) { return a - b; });
   var middle = by[by.length >> 1] || 0;
-  if (by.filter(function (one) { return Math.abs(one - middle) <= 1; }).length < by.length * 0.6) middle = 0;
-  if (!mind) return Math.abs(middle) > 1 ? middle : 0;
+  if (Math.abs(middle) <= 1 || by.filter(function (one) { return Math.abs(one - middle) <= 1; }).length < by.length * 0.6) middle = 0;
+  if (!mind) return middle;
+  moved += middle;
   var there = new Set();
   for (var i = 0; i < 5; i++) for (var j = 0; j < 6; j++) {
     var at = document.elementsFromPoint((i + 0.5) * W / 5, H * (0.45 + 0.09 * j)).find(function (el) { return el.offsetTop !== undefined && el !== document.body && el !== document.documentElement && laid(el) === laid(el); });
@@ -1817,12 +1855,12 @@ const MOVED = `(function (mind, W, H, moved) {
     if (text) kept.said.set(el, [text, y + moved, y + moved + el.offsetHeight]);
   }
   others.sort(function (a, b) { return a[0] - b[0]; });
-  return others.reduce(function (all, one) {
+  return { by: middle, others: others.reduce(function (all, one) {
     var last = all[all.length - 1];
     if (last && one[0] <= last[1] + H * 0.15) last[1] = Math.max(last[1], one[1]);
     else all.push(one);
     return all;
-  }, []).slice(0, 200);
+  }, []).slice(0, 200) };
 })`;
 const DEAF = `(function (deaf) {
   if (window.__easyscreenshotkit) window.__easyscreenshotkit.deaf = deaf;
@@ -1962,11 +2000,23 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   // How many screens are still to come from one that begins at top.
   const toCome = (top) => Math.max(1, Math.ceil((height - top - view) / step) + 1);
   const to = (y) => evaluate(`(window.scrollTo({ top: ${Math.max(0, y - moved)}, left: 0, behavior: "instant" }), document.getElementsByTagName("*").length)`);
-  // Where the page stands, and the part of it the screen shows.
+  // Where the page stands, and the part of it the screen shows, with how far what is on it
+  // has moved since the last answer added to moved. All of it is of one state of the page:
+  // a header its script pins a moment after the scroll, and the kit puts back, flips
+  // between two questions, and a stretch as high as the header was gone from the picture.
   const stands = async () => {
-    const now = await metrics(cdp);
+    let now = await metrics(cdp);
+    let by = 0;
+    for (let tries = 0; tries < 4; tries++) {
+      const were = now;
+      const more = Number(valueOf(await evaluate(`${MOVED}(false)`))) || 0;
+      by += more;
+      moved += more;
+      now = await metrics(cdp);
+      if (now.height === were.height && now.scrollY === were.scrollY) break;
+    }
     const top = Math.max(0, Math.min(now.scrollY, Math.max(0, now.height - view)));
-    return { now, top, tall: Math.min(view, now.height - top) };
+    return { now, top, tall: Math.min(view, now.height - top), by };
   };
   // Whether a screen from y on is the last one, by where the page ends now:
   // parts measured only once they are near move its end. A list that goes on as
@@ -1983,6 +2033,7 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     let ground = false;
     let at;
     for (let round = 0; round < 3; round++) {
+      const were = moved;
       const count = Number(valueOf(await to(y))) || 0;
       if (first) elements = count;
       // Scroll handlers swap headers, lazy pictures get their address and
@@ -1990,11 +2041,9 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
       await sleep(STEP_PAUSE_MS);
       const guess = endsAt(await stands(), count, y);
       ground = valueOf(await evaluate(`${SET_ASIDE}(${first}, ${guess && whole <= maxHeight}, ${m.width}, ${view})`)) === true;
-      const by = first ? 0 : Number(valueOf(await evaluate(`${MOVED}(false)`))) || 0;
-      moved += by;
       at = await stands();
       last = endsAt(at, count, y);
-      if (!by && last === guess) break;
+      if (moved === were && last === guess) break;
     }
     resetPictureWait(cdp, Math.min(SCREEN_WAIT_MS, Math.max(0, (timeLeft() - 30_000) / toCome(at.top + moved) - 1_000)));
     if (!last) {
@@ -2004,6 +2053,7 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     }
     const off = () => Math.abs(at.top - Math.max(0, Math.min(y - moved, at.now.height - view))) > 1;
     let shot;
+    let top;
     for (let tries = 0; tries < 4; tries++) {
       at = await stands();
       if (off()) held = Math.max(held, 1);
@@ -2024,8 +2074,10 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
           at = await stands();
         }
         if (hold > 1 || !off()) {
+          top = at.top + moved;
           shot = await capture(cdp, 0, at.top, m.width, at.tall, scale, false);
-          still = Math.abs((await stands()).top - at.top) <= 1;
+          const since = await stands();
+          still = !since.by && Math.abs(since.top - at.top) <= 1;
         }
       } finally {
         if (hold > 1) await cdp.send("Emulation.setScriptExecutionDisabled", { value: false }).catch(() => {});
@@ -2035,8 +2087,10 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
       held = Math.min(2, hold + 1);
     }
     taken++;
-    for (const [top, bottom] of valueOf(await evaluate(`${MOVED}(true, ${m.width}, ${view}, ${moved})`)) || []) others.push({ taken, top, bottom });
-    return { top: at.top + moved, ground, taken, png: Buffer.from(shot.data || "", "base64") };
+    const said = valueOf(await evaluate(`${MOVED}(true, ${m.width}, ${view}, ${moved})`)) || { by: 0, others: [] };
+    moved += said.by;
+    for (const [from, to] of said.others) others.push({ taken, top: from, bottom: to });
+    return { top, ground, taken, png: Buffer.from(shot.data || "", "base64") };
   };
   // The row a screen is joined to the one before it at, as joinScreens()
   // takes it, or null where what moved lies across all of them. want: the row

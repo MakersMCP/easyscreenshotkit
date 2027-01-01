@@ -8,7 +8,7 @@ const test = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { joinScreens, sharedRows, joinRow, stillRows, gapIn, oneColor, tagPng, pngText, pngSize, pngFileIsWhole } = require("../skills/easyscreenshotkit/scripts/lib/png");
+const { joinScreens, sharedRows, joinRow, stillRows, gapIn, oneColor, edgesIn, changedIn, tagPng, pngText, pngSize, pngFileIsWhole } = require("../skills/easyscreenshotkit/scripts/lib/png");
 const { capturePage } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
@@ -424,6 +424,33 @@ test("how much of a picture is one color", async () => {
   assert.equal(await oneColor(half, "0000011111", 5), 1);
   assert.equal(await oneColor(half, "1111111111", 5), 0.5);
   assert.equal(await oneColor(half, "0000000000", 5), 0.5);
+});
+
+test("a ground that goes softly from one color to another has no edge in it, and a thing between two of the points looked at is one, unless a panel lies over them", async () => {
+  const all = "1".repeat(24 * 14);
+  const sky = (x, y) => [20 + Math.round(y * 2.2), 40 + y, 90 + Math.round(x / 4)];
+  assert.equal(await edgesIn(pngOf(160, 90, sky), all, 24), 0);
+  // One line between the third and the fourth of 14 rows, as thin as a pixel.
+  assert.equal(await edgesIn(pngOf(160, 90, (x, y) => (y === 20 ? [255, 255, 255] : sky(x, y))), all, 24), 24 / (23 * 14 + 24 * 13));
+  // A panel over the left half, and the points under it left out.
+  const panel = (x, y) => (x < 80 ? [255, (x * 40) % 256, 0] : sky(x, y));
+  const open = Array.from({ length: 24 * 14 }, (_, i) => (i % 24 < 12 ? "0" : "1")).join("");
+  assert.equal(await edgesIn(pngOf(160, 90, panel), open, 24), 0);
+  assert.ok((await edgesIn(pngOf(160, 90, panel), all, 24)) > 0.2);
+  // Fewer than a tenth of the points open are none.
+  assert.ok((await edgesIn(pngOf(160, 90, panel), `1${"0".repeat(24 * 14 - 1)}`, 24)) > 0.2);
+});
+
+test("how much of a picture is another than before: of the fields that count, those with a pixel that differs by more than two levels", async () => {
+  const all = "1".repeat(24 * 14);
+  const sky = (by, from = 0) => pngOf(160, 90, (x, y) => [20 + Math.round(y * 2.2) + (x >= from ? by : 0), 40 + y, 90 + Math.round(x / 4)]);
+  assert.equal(await changedIn(sky(0), sky(0), all, 24), 0);
+  assert.equal(await changedIn(sky(2), sky(0), all, 24), 0);
+  assert.equal(await changedIn(sky(3), sky(0), all, 24), 1);
+  assert.equal(await changedIn(sky(3, 80), sky(0), all, 24), 0.5);
+  const left = Array.from({ length: 24 * 14 }, (_, i) => (i % 24 < 12 ? "1" : "0")).join("");
+  assert.equal(await changedIn(sky(3, 80), sky(0), left, 24), 0);
+  assert.equal(await changedIn(sky(0), pngOf(80, 90, () => [0, 0, 0]), all, 24), null);
 });
 
 test("the source, the time and the tool go into the PNG as UTF-8 text, and the image stays readable", () => {

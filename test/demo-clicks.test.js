@@ -549,7 +549,7 @@ test("a demo of an app that is a map keeps the dial it pins over that, and says 
     const frame = await frameOf(path.join(dir, "demo.mp4"), (shown.start + shown.end) / 2);
     const dial = unzoomed(frame, width - 240, height - 140);
     assert.ok(near(dial, TEAL), `the dial: ${dial}`);
-    assert.deepEqual(manifest.notes.filter((note) => note.includes("still one color")), [`The map, game or scene at ${origin}/blank was still one color as its part of the video began, as one not drawn yet is: a computer with a graphics chip draws it sooner.`]);
+    assert.deepEqual(manifest.notes.filter((note) => note.includes("still next to empty")), [`The map, game or scene at ${origin}/blank was still next to empty as its part of the video began, as one not drawn yet is: a computer with a graphics chip draws it sooner.`]);
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
