@@ -183,6 +183,8 @@ function nearest(parents, own) {
 // What a snapshot's elements are to have of their styles for overlaysOf.
 const OVERLAY_STYLES = ["position", "z-index", "opacity", "background-color", "background-image", "backdrop-filter", "overflow-x", "overflow-y", "visibility"];
 const DRAWN = new Set(["#text", "IMG", "svg", "VIDEO", "CANVAS"]);
+// Of these the ones a program draws, which can be seen through where nothing is drawn.
+const DRAWINGS = new Set(["svg", "CANVAS"]);
 const OWN_BARS = new Set(["HEADER", "NAV", "FOOTER"]);
 // How many of the page's words and pictures a box that fills the screen can lie
 // over and still be the page itself: a loader left under it.
@@ -197,6 +199,8 @@ const TOP_PART = 0.15;
 const PIECES_MOST = 500;
 const LOOKS_MOST = 20_000_000;
 const BOXES_MOST = 500;
+// How much of the screen a drawing fills on a page that is that drawing.
+const STAGE = 0.75;
 
 // Whether an element blurs or dims what is under it by a filter of its own, as
 // a sheet of glass does. A blur of 0 px does nothing.
@@ -391,7 +395,7 @@ function pinnedOf(doc, strings, styleOf, screen) {
   const thingOf = (node, i, bounds) => {
     const picture = names[node] !== "#text";
     const boxes = ((!picture && linesOf.get(i)) || [bounds]).map((box) => common(box, windowOf(node))).filter(hasSize);
-    return boxes.length ? { boxes, extent: around(boxes), picture, large: picture && isLarge(boxes[0], screen), paint: paints[i] || 0 } : null;
+    return boxes.length ? { boxes, extent: around(boxes), picture, drawing: DRAWINGS.has(names[node]), large: picture && isLarge(boxes[0], screen), paint: paints[i] || 0 } : null;
   };
   const under = [];
   doc.layout.nodeIndex.forEach((node, i) => {
@@ -412,7 +416,9 @@ function pinnedOf(doc, strings, styleOf, screen) {
       if (shown && of && of.pieces.length <= PIECES_MOST) {
         const seen = common([x, y, w, h], windowOf(node));
         const solid = drawn ? 1 : solidity(styleOf(i, 3), styleOf(i, 4), styleOf(i, 5)) * Number(styleOf(i, 2) || 1);
-        if (solid && hasSize(seen)) of.pieces.push({ at: seen, paint: paints[i] || 0, solid, glass: !drawn && isGlass(styleOf(i, 5)) });
+        // The lines an app draws over all of its map, in the box of its panels.
+        const lines = DRAWINGS.has(names[node]) && !pinned.has(node);
+        if (solid && hasSize(seen)) of.pieces.push({ at: seen, paint: paints[i] || 0, solid, glass: !drawn && isGlass(styleOf(i, 5)), lines });
       }
     }
     // A fixed box of no size still shows what overflows it: a shop's cookie
@@ -429,11 +435,12 @@ function pinnedOf(doc, strings, styleOf, screen) {
 }
 
 // The ground of the whole of a box, its own or that of a box in it: how solid it
-// is, and from which place in the order of painting on.
+// is, and from which place in the order of painting on. A drawing in it is none, as
+// it can be seen through.
 function groundOf([x, y, w, h], pieces) {
   let ground = null;
-  for (const { at: [px, py, pw, ph], paint, solid, glass } of pieces) {
-    if (px > x + 2 || py > y + 2 || px + pw < x + w - 2 || py + ph < y + h - 2) continue;
+  for (const { at: [px, py, pw, ph], paint, solid, glass, lines } of pieces) {
+    if (lines || px > x + 2 || py > y + 2 || px + pw < x + w - 2 || py + ph < y + h - 2) continue;
     if (!ground || solid > ground.solid) ground = { solid, paint, glass };
   }
   return ground;
@@ -454,7 +461,10 @@ const isGlassHeader = ({ ground, pieces }, viewportHeight) => !(ground && ground
 // rest slides over it, a side of a split screen, a button beside the menu or a
 // background. Over a wall that dims the page, a box taller than a header is what
 // the wall was put up for, whatever is under it. Lower on the screen a smaller
-// box is an overlay.
+// box is an overlay, but on a page that is one drawing, as a map, a game or an
+// editor is: it ends with the screen, and a drawing fills most of that. What such
+// an app pins over it, a panel, a dial, a scale or a layer that holds all of them, is
+// its own, but for what asks about cookies.
 function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
   const screen = [0, 0, viewportWidth, viewportHeight];
   const overlays = new Map();
@@ -463,6 +473,7 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
   let asked = 0;
   const asks = (node) => asked++ < BARS_MOST && asksAboutCookies(node, read);
   const told = [];
+  const ends = doc.contentHeight <= viewportHeight + A_FEW_PIXELS;
   for (const [node, box] of pinned) {
     const { bounds, held, drawn } = box;
     box.at = bounds[2] > 0 && bounds[3] > 0 ? bounds : held ? [held[0], held[1], held[2] - held[0], held[3] - held[1]] : null;
@@ -478,7 +489,8 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
       box.seen = common(box.at, screen);
       box.large = isLarge(box.seen, screen);
       box.ground = groundOf(box.seen, box.pieces);
-      if (box.large || (hasSize(box.seen) && y < viewportHeight * TOP_PART)) told.push([node, box]);
+      box.low = !box.large && y >= viewportHeight * TOP_PART;
+      if (box.large || (hasSize(box.seen) && (!box.low || ends))) told.push([node, box]);
     }
   }
   // From the lowest up, each on the page as those before it left it. One in an
@@ -493,12 +505,16 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
     const [first] = (attributesOf(node).class || "").trim().split(/\s+/);
     return first || /^(?:SECTION|ARTICLE|LI)$/.test(names[node]) ? `${parents[node]} ${names[node]} ${first}` : "";
   };
+  const onStage = () => ends && under.some(({ drawing, extent }) => drawing && seenOf(extent, viewportWidth, viewportHeight) >= STAGE * viewportWidth * viewportHeight);
   const own = new Set();
   let looks = 0;
   let walled = false;
   for (const [node, box] of told.slice(0, BOXES_MOST)) {
     const { seen, drawn, pieces, ground, large } = box;
     if (overlayAbove(node) || (walled && !large && seen[3] > viewportHeight * TOP_PART)) continue;
+    // A wall put up over the drawing has a ground, and what stands on it comes after it.
+    const panel = !walled && !(large && ground) && onStage();
+    if (panel ? !large && asks(node) : box.low) continue;
     const dims = Boolean(ground) && ground.solid < 1;
     const few = large && !dims ? A_FEW : 0;
     const whole = ground ? [{ at: seen, paint: ground.paint }] : pieces.length > PIECES_MOST ? [{ at: seen, paint: Infinity }] : pieces;
@@ -513,7 +529,7 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
       return whole.some(({ at, paint }) => thing.paint < paint && reachesOver(at, thing, viewportHeight));
     };
     let covered = 0;
-    if (isGlassHeader(box, viewportHeight) ? asks(node) : dims || !own.has(kindOf(node))) {
+    if (!panel && (isGlassHeader(box, viewportHeight) ? asks(node) : dims || !own.has(kindOf(node)))) {
       for (const thing of under) {
         if (covers(thing)) covered++;
         if (covered > few || looks > LOOKS_MOST) break;

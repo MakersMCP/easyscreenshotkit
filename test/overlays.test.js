@@ -70,6 +70,11 @@ const LINES = lines("Some words that stand on the page");
 const BLUR = '<div id="wall" style="position:fixed;inset:0;backdrop-filter:blur(8px)"></div>';
 // Two drawn shapes, each far smaller than the screen.
 const SHAPES = `<div style="position:absolute;left:160px;top:90px">${picture(480, 390)}</div><div style="position:absolute;left:960px;top:390px">${picture(480, 390)}</div>`;
+// A map of the whole screen drawn in two layers, with pins on it, lines one sees it through, and what its app pins over it.
+const MAP = `<div id="map" style="position:fixed;inset:0"><canvas width="1600" height="900" style="position:absolute;background:#dfe8d8"></canvas><canvas width="1600" height="900" style="position:absolute"></canvas>${[60, 200, 800, 1400].map((x) => `<div style="position:absolute;left:${x}px;top:${x / 2}px">${picture(24, 24)}</div>`).join("")}</div>`;
+const ROADS = '<svg width="1600" height="900" style="position:absolute;left:0;top:0"><path d="M0 450 L1600 500" stroke="#c33" fill="none"/></svg>';
+const PANEL = '<div id="panel" class="pin" style="left:20px;top:200px;width:300px;height:500px;background:#fff"><h2>Roads</h2><button>Mix</button></div>';
+const DIAL = '<div id="dial" class="pin" style="right:24px;bottom:20px;width:218px;height:90px">0 km/h</div>';
 const popup = (place, inner = "Join our newsletter <button>x</button>") => `<div id="popup" style="position:fixed;background:#c00;${place}">${inner}</div>`;
 const NEAR_TOP = "left:50%;margin-left:-220px;top:60px;width:440px;height:360px";
 const GLASS = "background:rgba(255,255,255,.6);backdrop-filter:blur(9px)";
@@ -91,6 +96,12 @@ const PINNED = {
     ["a <dialog> the page pins", `<h1>Acme</h1><dialog id="wall" class="all" open>Choose</dialog>`, "wall"],
     ["a cookie bar in a <footer>", `${PAGE}<footer id="bar" class="pin cookie-consent" style="left:0;right:0;bottom:0;height:120px;background:#111">We use cookies</footer>`, "bar"],
     ["a cookie bar at the top", `${TOP}${MORE}<div id="bar" class="pin cookie-bar" style="left:0;right:0;top:0;height:60px;background:#111">We use cookies</div>`, "bar"],
+    ["a first screen of a drawing and a button, over the page", `${PAGE}<div id="splash" class="all"><canvas width="1600" height="900"></canvas><a href="#in" style="position:absolute;left:760px;top:430px">Enter</a></div>`, "splash"],
+    ["a welcome over a map, its card in a box of its own, and not the map's panels", `${MAP}${PANEL}${DIAL}<div id="wall" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div><div id="card" style="position:fixed;inset:0;display:grid;place-items:center"><div style="width:500px;height:500px;background:#fff"><h2>Welcome</h2><p>Move the pin</p><button>Go</button></div></div><div id="close" class="pin" style="left:1100px;top:600px;width:200px;height:200px">Later</div>`, "wall, card, close"],
+    ["a loading screen over a game with a dial", `${MAP}${DIAL}<div id="load" style="position:fixed;inset:0;background:#9bd">Planning roads</div>`, "load"],
+    ["a bar that asks about cookies, low over a map", `${MAP}${DIAL}<div id="bar" class="pin" style="left:20px;bottom:20px;width:400px;height:120px;background:#fff">We use cookies. <button>OK</button></div>`, "bar"],
+    ["a promo low on a page with a small drawing in it", `<h1>Acme</h1>${picture(900, 500)}<div id="promo" class="pin" style="right:20px;bottom:20px;width:300px;height:120px;background:#fc0">20% off</div>`, "promo"],
+    ["the same on a page that scrolls behind a drawing", `<canvas width="1600" height="900" style="position:absolute;left:0;top:0"></canvas>${MORE}${MORE}<div id="promo" class="pin" style="right:20px;bottom:20px;width:300px;height:120px;background:#fc0">20% off</div>`, "promo"],
     ["a chat bubble", `${PAGE}<div id="chat" class="pin" style="right:20px;bottom:20px;width:60px;height:60px;background:#0a0">Chat</div>`, "chat"],
     ["a box at the top, over the heading", `${HEAD}<h1 style="margin:90px 40px">Acme for teams</h1>${MORE}<div id="offer" class="pin" style="left:20px;top:70px;width:500px;height:200px;background:#fc0">20% off</div>`, "offer"],
     ["a menu of the whole screen moved off the page", `${PAGE}<div id="menu" class="all" style="background:#73e;transform:translateX(100%)"><a href="/a">Pricing</a></div>`, "menu"],
@@ -139,6 +150,10 @@ const PINNED = {
     ["an app's box of glass over a wallpaper", `${picture(1600, 900)}<div id="app" class="all" style="overflow:auto;backdrop-filter:blur(20px)">${LINES}</div>`, ""],
     ["a side of a split screen beside pictures that are cut off", `<div id="side" class="pin" style="left:0;top:0;bottom:0;width:38%;background:#0b3d91"><h1>We build houses</h1></div><main style="margin-left:38%;overflow:hidden"><div style="width:3000px;transform:translateX(-900px);display:flex">${picture(500, 400).repeat(6)}</div></main>`, ""],
     ["a panel over a map of the whole screen", `${picture(1600, 900)}<div id="panel" class="pin" style="left:16px;top:16px;width:380px;height:600px;background:#fff">Search a place</div>`, ""],
+    ["a dial and a panel low over a game", `${MAP}${PANEL}${DIAL}`, ""],
+    ["a map's own notes and a scale at its foot, the map no box of its own", `<canvas width="1600" height="900" style="display:block"></canvas><div id="notes" class="pin" style="right:0;bottom:0;width:300px;height:30px">© The map's makers</div><div id="scale" class="pin" style="left:20px;bottom:30px;width:160px;height:24px">0 200 m</div>`, ""],
+    ["a panel beside a drawing with words on it", `<h1>Nets</h1>${picture(1600, 760)}<p style="position:absolute;left:800px;top:400px">14</p><div id="side" class="pin" style="left:12px;bottom:60px;width:170px;height:240px"><button>Mix</button><p>Faces: 14</p></div>`, ""],
+    ["panels in one layer over a map drawn in two, lines drawn over all of it, and pins on it", `${MAP}<div id="layer" style="position:fixed;inset:0;pointer-events:none">${ROADS}<div style="position:absolute;left:16px;top:16px;width:380px;height:300px;background:#fff"><h1>Trams now</h1></div><div style="position:absolute;right:16px;bottom:16px;width:300px;height:120px;background:#fff">234 on the road</div></div>`, ""],
     ["a button beside the menu, over a banner", `${picture(1600, 400)}${CALL}${MORE}`, ""],
     ["a button beside the menu, over the blank upper edge of large letters", `<h1 style="margin:44px 0 0;font:300px/1 sans-serif;white-space:nowrap">ACMEACME</h1>${CALL}${MORE}`, ""],
     ["a button beside the menu, over a search kept hidden", `<div style="position:absolute;left:0;top:20px;width:1600px;visibility:hidden">${"What are you looking for ".repeat(9)}</div>${CALL}${TOP}${MORE}`, ""],
