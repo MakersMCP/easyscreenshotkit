@@ -23,7 +23,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { launch, browserProblem, openTab, closeTab, tellHeld, navigate, currentUrl, failedWords, evaluateOwn, storedWords, CRASHED, TAB_ENDED, BARRED, UNREACHED, CLOSED_UNDER, keepUnreached, keptOnce } = require("./chrome");
-const { AROUND, metrics, scrollTo, walk, showsContent, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, showsLoadingSign, looksEmpty, waitForFonts, clearHover, resetPictureWait, capture, captureScreen, capturePage } = require("./page");
+const { AROUND, metrics, scrollTo, walk, showsContent, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, SCENE_MS, waitForScene, showsLoadingSign, looksEmpty, waitForFonts, clearHover, resetPictureWait, capture, captureScreen, capturePage } = require("./page");
 const { clean } = require("./clean");
 const { keyOfUrl } = require("./proxy");
 const { homeOf, pageKey, routeOf, viewKey, pathOf, pageUrl, anchorOf, siteOf, onHomeHost, atHomeHost, sitesOf, fold, wordsOf, kindOf, rankLinks, routeLinks, visitOrder, readSiteIndex, indexNotes, localeOf, alternateFor, otherLanguage, inLanguage, shown, linePart, mdText, mdLine, quotedWords, mdQuoted, codeSpan, jsonText, ROUTE_LINK, ROUTE_ELSEWHERE, LONG_LINK, MANY_ALTERNATES } = require("./pick");
@@ -1587,6 +1587,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
   // come up before the clean-up. A first screen alone needs no walk.
   if (full || links) await walk(tab, MAX_HEIGHT);
   else await scrollTo(tab, 0);
+  await waitForScene(tab, { started: opened });
   const found = links || routes ? await readLinks(tab) : null;
   const m0 = await metrics(tab);
   // With --no-clean only what --hide names is hidden. A selector of hide
@@ -1611,6 +1612,9 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
   await waitForFonts(tab);
   await scrollTo(tab, 0);
   await sleep(400);
+  // A scene that has gone blank since, as one that makes itself anew for a slow
+  // machine does, is given a few seconds more.
+  await waitForScene(tab, { started: Date.now() - SCENE_MS });
   // An app can go to another route of its own after the waits, as one
   // whose sign-in check answers late does: the address is read again, and
   // the view it went to is waited for within the same wait.

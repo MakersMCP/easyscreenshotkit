@@ -24,7 +24,7 @@
 const fs = require("fs");
 const path = require("path");
 const { openTab, closeTab, tellHeld, sendInput, navigate, drawnSoFar, currentUrl, evaluateOwn, callOwn, resolveOwn, OWN_CACHED, BARRED, UNREACHED, CAME, HALTED, NOT_A_PAGE, CLOSED_UNDER, keepUnreached, keptOnce, outside } = require("./chrome");
-const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForFonts, resetPictureWait, waitForPictures, hidden } = require("./page");
+const { metrics, walk, waitForContent, settle, watchRequests, watchFiles, networkQuiet, waitForDrawn, waitForScene, waitForFonts, resetPictureWait, waitForPictures, hidden } = require("./page");
 const { shownAddress, digestOf, NOT_WEB } = require("./address");
 const { saidBy, withUserOf, readAsPath, asNamed } = require("./signedin");
 const { clean } = require("./clean");
@@ -1547,6 +1547,7 @@ class Recorder {
     await this.sentOnUndrawn(began);
     const m = await metrics(tab);
     await walk(tab, Math.min(m.height, this.viewport.height * WALK_SCREENS));
+    await waitForScene(tab, { started: marked });
     let hidden = 0;
     // A selector of hide the browser does not read as one hides nothing,
     // and the demo's notes say so (unread).

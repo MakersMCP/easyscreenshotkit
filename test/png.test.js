@@ -8,8 +8,8 @@ const test = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { joinScreens, tagPng, pngText, pngSize, pngFileIsWhole } = require("../skills/easyscreenshotkit/scripts/lib/png");
-const { screenTops, capturePage } = require("../skills/easyscreenshotkit/scripts/lib/page");
+const { joinScreens, sharedRows, joinRow, gapIn, oneColor, tagPng, pngText, pngSize, pngFileIsWhole } = require("../skills/easyscreenshotkit/scripts/lib/png");
+const { capturePage } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { CRASHED } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { readPng, pngOf } = require("./helpers");
@@ -212,7 +212,7 @@ test("a whole page whose first screen's scripts met a world that had gone, or an
       if (method === "Page.captureScreenshot") return { data: pngOf(10, 20, (x, y) => PAGE_COLOR(x, y)).toString("base64") };
       if (method === "Runtime.evaluate") {
         if (/window\.scrollTo\(\{ top: 0, left: 0/.test(params.expression) && gone > 0 && gone--) throw new Error("Cannot find context with specified id");
-        if (/fixedToo/.test(params.expression) && elsewhere > 0 && elsewhere--) return { result: { type: "string", value: `${stand.ownKey} elsewhere` } };
+        if (/placeOf/.test(params.expression) && elsewhere > 0 && elsewhere--) return { result: { type: "string", value: `${stand.ownKey} elsewhere` } };
         const scroll = /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
         if (scroll) y = Number(scroll[1]);
       }
@@ -245,16 +245,119 @@ test("a PNG file is whole only when it starts and ends as a PNG does", () => {
   }
 });
 
-test("screen tops: the first screen whole, then three quarters of each, the last one at the page's end", () => {
-  assert.deepEqual(screenTops(900, 900), [0]);
-  assert.deepEqual(screenTops(2000, 900), [0, 900, 1100]);
-  assert.deepEqual(screenTops(4000, 900), [0, 900, 1575, 2250, 2925, 3100]);
-  for (const [height, viewport] of [[5000, 640], [1234, 900], [30, 40]]) {
-    const tops = screenTops(height, viewport);
-    assert.equal(tops[0], 0);
-    assert.ok(tops.at(-1) + viewport >= height, "reaches the end");
-    for (let i = 1; i < tops.length; i++) assert.ok(tops[i] <= tops[i - 1] + viewport, "no gap");
+// A tab that shows a page of a height on a screen of 40x200: what it draws at a
+// column and a row of the page, as the nth screenshot is taken.
+const ROW_COLOR = (x, y) => [(y * 7) % 256, (x * 13 + y) % 256, (y * 3) % 256];
+function pageOf(height, draw) {
+  let y = 0;
+  const tops = [];
+  return {
+    tops,
+    closed: () => false,
+    async send(method, params = {}) {
+      if (method === "Page.getLayoutMetrics") return { cssLayoutViewport: { clientWidth: 40, clientHeight: 200 }, cssVisualViewport: { pageY: y, clientWidth: 40, clientHeight: 200 }, cssContentSize: { height } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+      if (method === "Page.captureScreenshot") {
+        const n = tops.push(y);
+        return { data: pngOf(40, Math.min(200, height - y), (x, row) => draw(x, y + row, n)).toString("base64") };
+      }
+      const scroll = method === "Runtime.evaluate" && /window\.scrollTo\(\{ top: (\d+)/.exec(params.expression);
+      if (scroll) y = Number(scroll[1]);
+      return { result: { value: 0 } };
+    },
+  };
+}
+
+test("a whole page is taken from screens that overlap, the last one at the page's end, and is the page row for row", { timeout: 30_000 }, async () => {
+  for (const [height, tops] of [[200, [0]], [230, [0, 30]], [800, [0, 193, 343, 493, 600]]]) {
+    const tab = pageOf(height, ROW_COLOR);
+    const whole = await capturePage(tab);
+    assert.deepEqual([tab.tops, whole.height], [tops, height]);
+    const png = readPng(whole.png);
+    for (let y = 0; y < height; y++) assert.deepEqual(png.pixel(7, y), ROW_COLOR(7, y), `row ${y} of ${height}`);
   }
+});
+
+// Where a demo, a video or a canvas lay across the row two screens were joined
+// at, its upper part was of one moment and its lower part of another.
+test("what moves between two screens is whole in the page, from one of them, wherever it lies", { timeout: 60_000 }, async () => {
+  for (const [what, top, bottom] of [["across the first screen's end", 150, 260], ["across a later join", 300, 420], ["across the last one", 560, 640]]) {
+    const moves = (x, y) => x >= 5 && x < 30 && y >= top && y < bottom;
+    const tab = pageOf(800, (x, y, n) => (moves(x, y) ? [n * 20, 200, n * 9] : ROW_COLOR(x, y)));
+    const whole = await capturePage(tab);
+    const png = readPng(whole.png);
+    assert.equal(png.height, 800);
+    const seen = new Set();
+    for (let y = 0; y < 800; y++) {
+      if (moves(10, y)) seen.add(png.pixel(10, y).join());
+      else assert.deepEqual(png.pixel(10, y), ROW_COLOR(10, y), `${what}, row ${y}`);
+      assert.deepEqual(png.pixel(35, y), ROW_COLOR(35, y), `${what}, row ${y} beside it`);
+    }
+    assert.equal(seen.size, 1, `${what}: ${[...seen].join(" and ")}, from ${tab.tops}`);
+  }
+  // One too tall for a screen is joined as any page is, and no page is asked
+  // for more screens without end.
+  const tall = pageOf(1400, (x, y, n) => (y >= 100 && y < 1300 ? [n * 20, 200, n * 9] : ROW_COLOR(x, y)));
+  assert.equal(readPng((await capturePage(tall)).png).height, 1400);
+  assert.ok(tall.tops.length <= 16, `${tall.tops}`);
+});
+
+// A row as a letter: . the same in both screens, _ the same and one color, x moved.
+test("the row two screens are joined at is the nearest one nothing that moved lies across", () => {
+  const rows = (text) => ({ differs: Uint8Array.from(text, (c) => Number(c === "x")), blank: Uint8Array.from(text, (c) => Number(c === "_")) });
+  for (const [text, want, more, at] of [
+    ["..........", 5, {}, 5],
+    ["....xxxxxx", 7, {}, 4],
+    ["xxxxxx....", 2, {}, 6],
+    ["xxx....xxx", 5, {}, -1],
+    ["xxx____xxx", 8, {}, 5],
+    ["xx.xx...xx", 6, {}, -1],
+    ["..xxxx....", 3, {}, 2],
+    [".xxxxxx...", 1, { least: 2 }, 7],
+    ["__xxxxxxx_", 1, { least: 1, drawn: 1 }, 9],
+    ["__.xxxxxxx", 6, { least: 1, drawn: 1 }, 3],
+    ["xxxxxxxxxx", 5, {}, -1],
+  ]) {
+    assert.equal(joinRow(rows(text), want, { least: 1, ...more }), at, `${text}, ${want} wanted`);
+  }
+});
+
+test("the rows two screens both have are compared pixel by pixel, a few of them and small steps let go", async () => {
+  const at = (top, draw) => ({ top, png: pngOf(600, 20, (x, y) => draw(x, top + y)) });
+  const plain = (x, y) => (y === 14 ? [90, 90, 90] : [(x * 7) % 256, y, 0]);
+  const above = at(0, plain);
+  const below = at(10, (x, y) => (y === 12 && x < 300 ? [255, 255, 255] : y === 16 && x === 5 ? [255, 0, 255] : y === 17 ? plain(x, y).map((c) => Math.min(255, c + 9)) : plain(x, y)));
+  const { ratio, differs, blank } = await sharedRows(above, below, 600, 12);
+  assert.deepEqual([ratio, [...differs].join(""), [...blank].join("")], [1, "0010000000", "0000100000"]);
+  assert.equal([...(await sharedRows(above, below, 600, 2)).differs].join(""), "0010000100");
+});
+
+test("a screen can begin lower than its top, and go over from the one before it little by little", async () => {
+  const shots = [{ top: 0, png: pngOf(6, 40, () => [0, 0, 0], (y) => y % 5) }, { top: 20, png: pngOf(6, 40, () => [250, 250, 250], (y) => (y + 2) % 5), row: 28, over: 4 }];
+  const { png, height } = await joinScreens(shots, 6, 60);
+  const joined = readPng(png);
+  assert.deepEqual([height, joined.height], [60, 60]);
+  assert.deepEqual(Array.from({ length: 60 }, (_, y) => joined.pixel(3, y)[0]), [...Array(28).fill(0), 50, 100, 150, 200, ...Array(28).fill(250)]);
+});
+
+// Cut at the limit, a long page ended in the middle of a line of its text.
+test("a page that goes on is cut in the widest gap of its last screen, one across the page before one beside a frame", async () => {
+  const text = (x, y) => (y % 10 < 6 ? [(x * 31 + y * 7) % 200, 0, 0] : [255, 255, 255]);
+  const draw = (x, y) => (y >= 100 && y < 130 ? [255, 255, 255] : y >= 150 && y < 190 ? (x < 3 ? [0, 0, 0] : [255, 255, 255]) : text(x, y));
+  const shot = { top: 400, png: pngOf(40, 200, draw) };
+  assert.ok(Math.abs((await gapIn({ ...shot }, 40, { to: 600, least: 16 })) - 513) <= 3);
+  assert.equal(await gapIn({ ...shot }, 40, { to: 522, least: 16 }), 522, "the limit lies in the gap");
+  assert.equal(await gapIn({ top: 400, png: pngOf(40, 200, () => [0, 120, 200]) }, 40, { to: 560, least: 16 }), 560, "a screen of one color");
+  assert.ok(Math.abs((await gapIn({ ...shot, row: 540 }, 40, { to: 600, least: 16 })) - 570) <= 3, "below the row it is joined at");
+  assert.equal(await gapIn({ top: 0, png: pngOf(40, 200, text) }, 40, { to: 200, least: 16 }), null);
+  const tab = pageOf(900, (x, y) => (y >= 660 && y < 700 ? [255, 255, 255] : text(x, y)));
+  const cut = await capturePage(tab, { maxHeight: 750 });
+  assert.deepEqual([cut.cut, cut.truncated, readPng(cut.png).height === cut.height, Math.abs(cut.height - 678) <= 4], [{ why: "limit" }, true, true, true], `${cut.height}`);
+});
+
+test("how much of a picture is one color", async () => {
+  assert.equal(await oneColor(pngOf(10, 10, () => [20, 20, 20])), 1);
+  assert.equal(await oneColor(pngOf(10, 10, (x, y) => (y < 3 ? [x * 25, 0, 0] : [20, 20, 20]))), 0.7);
 });
 
 test("the source, the time and the tool go into the PNG as UTF-8 text, and the image stays readable", () => {

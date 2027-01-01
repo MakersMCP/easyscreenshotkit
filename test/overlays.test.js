@@ -80,6 +80,10 @@ const NEAR_TOP = "left:50%;margin-left:-220px;top:60px;width:440px;height:360px"
 const GLASS = "background:rgba(255,255,255,.6);backdrop-filter:blur(9px)";
 const CALL = '<a id="call" class="pin" href="/start" style="right:24px;top:24px;width:160px;height:40px;background:#f50">Start a project</a>';
 
+// A bar at the screen's foot, and round buttons each pinned by itself near it.
+const footBar = (inner) => `<div id="bar" class="pin" style="left:0;right:0;bottom:0;height:80px;background:#111">${inner}</div>`;
+const keys = (names) => names.map((name, i) => `<button id="${name}" class="pin" style="left:${1100 + i * 90}px;bottom:20px;width:74px;height:74px;background:#222;color:#fff">${name}</button>`).join("");
+
 // Each row: what is pinned, the page, and the ids of what is hidden for the
 // first screen. All else that has an id stays.
 const PINNED = {
@@ -107,6 +111,13 @@ const PINNED = {
     ["a menu of the whole screen moved off the page", `${PAGE}<div id="menu" class="all" style="background:#73e;transform:translateX(100%)"><a href="/a">Pricing</a></div>`, "menu"],
     ["one kept ready unseen", `${PAGE}<div id="ready" class="all" style="opacity:0"><p>Join our list</p></div>`, "ready"],
     ["a wall over slides, called as they are", `<div class="all slide" style="background:#a00"><h2>One</h2></div><div class="all slide" style="background:#0a0"><h2>Two</h2><p>Two</p></div><div id="wall" class="all" style="background:rgba(0,0,0,.5)"></div>`, "wall"],
+    ["a bar at the foot with words beside its button", `${PAGE}${footBar('20% off your first order <button>Shop now</button>')}`, "bar"],
+    ["one that offers the app, with a cross", `${PAGE}${footBar('<a href="/app">Open in the app</a><button aria-label="Close">×</button>')}`, "bar"],
+    ["one whose way out is a word", `${PAGE}${footBar('<a href="/list">Join our list</a><button>No thanks</button>')}`, "bar"],
+    ["one of buttons alone that asks about cookies", `${PAGE}${footBar("<button>Accept cookies</button><button>Settings</button>")}`, "bar"],
+    ["one whose button says a whole sentence", `${PAGE}${footBar("<button>Get 20% off your first order when you join our list today</button>")}`, "bar"],
+    ["three round buttons at the corner of a page that scrolls", `${PAGE}${keys(["one", "two", "three"])}`, "one, two, three"],
+    ["two buttons alone on a page that ends with the screen", `<h1>Acme</h1><p>For teams</p>${keys(["one", "two"])}`, "one, two"],
     ["a note over an app's own box", `<div id="app" class="all" style="overflow:auto">${TOP}${MORE}</div><div id="note" class="pin" style="right:20px;bottom:20px;width:300px;height:80px;background:#c00">We use cookies</div>`, "note"],
     ["a popup near the top, whose middle is over no line's middle, and a wall behind it that only blurs", `${LINES}${BLUR}${popup(NEAR_TOP)}`, "wall, popup"],
     ["the same in a component, over German", `${lines("Wir bauen Häuser für Familien")}${component(BLUR + popup("left:300px;top:60px;width:440px;height:360px", "Newsletter abonnieren <button>OK</button>"))}`, "wall, popup"],
@@ -170,6 +181,10 @@ const PINNED = {
     ["one in Japanese", foot("footer", "", '<a href="/p">プライバシー</a>・<a href="/c">Cookieの設定</a>・<a href="/t">利用規約</a> <button>上へ</button>'), ""],
     ["one that sets no cookies and has no button", foot("footer", "", 'We set no cookies. <a href="/a">Shop</a>'), ""],
     ["one of many links that speaks of cookies", foot("footer", "", `${["Shop", "Work", "Team", "Terms", "Help"].map((word) => `<a href="/x">${word}</a>`).join(" ")} We set no cookies. <button>Subscribe</button>`), ""],
+    ["the keys of a game, each pinned by itself", `<h1>The last page</h1><p>Jump from line to line</p>${keys(["left", "right", "jump", "run"])}`, ""],
+    ["the same keys in a component", `<h1>The last page</h1><p>Jump from line to line</p>${component(keys(["left", "right", "jump", "run"]))}`, ""],
+    ["a bar at the foot with the page's main button", `${PAGE}${footBar("<button>Cast off</button>")}`, ""],
+    ["one with the tabs of an app in a <div>, each a picture and a word", `${PAGE}${footBar(["Home", "Search", "You"].map((word) => `<a href="/x">${picture(20, 20)}${word}</a>`).join(" "))}`, ""],
     ["a tab bar in a <nav> called has-cookiebar", foot("nav", "has-cookiebar", '<a href="/a">Home</a> <button>Search</button>'), ""],
   ],
 };
@@ -290,6 +305,28 @@ test("the walk down a page ends at its top once the page stands there: on one th
       const at = (await metrics(tab)).scrollY;
       await ask("new Promise((done) => setTimeout(done, 500))");
       assert.deepEqual([at, (await metrics(tab)).scrollY], [0, 0], what);
+    }
+  });
+});
+
+// A turn of the wheel goes to what stands under the pointer: on a page that is a
+// map it zooms, in a scene it moves along, and over a table in a box of its own it
+// scrolls that table, which the picture then shows from its middle.
+test("the walk turns the wheel over no drawing, frame or list, and not at all on a page that ends with the screen, and still goes down a page they fill", { skip: noBrowser, timeout: 90_000 }, async () => {
+  const count = '<script>window.turns = 0; window.deepest = 0; for (const el of document.querySelectorAll("canvas, #list")) el.addEventListener("wheel", () => turns++); addEventListener("scroll", () => { deepest = Math.max(deepest, scrollY); });</script>';
+  const table = (width) => `<div id="list" style="margin:0 auto;width:${width}px;height:800px;overflow:auto;background:#eee">${"<p>Row</p>".repeat(200)}</div>`;
+  await withTab(async ({ tab, ask, show }) => {
+    for (const [what, body, goesTo] of [
+      ["a map that is the whole page", '<canvas style="display:block;width:100vw;height:100vh"></canvas>', 0],
+      ["a map that fills each screen of a long page", '<canvas style="display:block;width:100%;height:4000px"></canvas>', 3100],
+      ["a table in the middle of a long page", `${table(900)}${TOP}${MORE}`, 2500],
+      ["one as wide as the page", `${table(1600)}${TOP}${MORE}`, 2500],
+    ]) {
+      await show(page(`${body}${count}`));
+      await walk(tab);
+      const { scrollY, height } = await metrics(tab);
+      assert.deepEqual([await ask("turns"), await ask('document.querySelector("#list")?.scrollTop || 0'), scrollY], [0, 0, 0], what);
+      assert.ok((await ask("deepest")) >= Math.min(goesTo, height - 900) - 2, `${what}: down to ${await ask("deepest")} of ${height}`);
     }
   });
 });

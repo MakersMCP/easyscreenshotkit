@@ -1,0 +1,206 @@
+"use strict";
+
+// What a picture of a page shows of what moves in it and of what is pinned to it.
+//
+// A whole page is joined from screens taken one after the other, each at a later
+// moment and each with what the page pins to the screen. What this file holds, in
+// a real browser: a thing that moves comes out as it was at one moment, and a
+// pinned one where a reader of the page would look for it. In the sample of sixty
+// makers' sites these tests come from, nine had a video, a demo or a drawing torn
+// at a join, and five a background, a bar or a footer that was cut, repeated or gone.
+// Two showed the empty ground of a map or a scene that was not drawn yet.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
+const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
+const { capturePage, waitForScene } = require("../skills/easyscreenshotkit/scripts/lib/page");
+const { readPng, serve, tempProblem, missingOnCi } = require("./helpers");
+const { runCli, tempDir } = require("./shots-helpers");
+
+// On CI a browser this machine lacks fails the file here.
+missingOnCi();
+const noBrowser = (!findChrome() && "no Chrome, Chromium, Edge or Brave installed") || tempProblem();
+const SCREEN = { width: 800, height: 600, scale: 1, mobile: false, touch: false, agent: "desktop" };
+
+// The whole picture of a page of this body, read, with a way to ask the page.
+async function wholeOf(body, after = async () => {}) {
+  setTimeLimit(110_000);
+  const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A page</title><style>body { margin: 0; background: #fff } div, section { box-sizing: border-box }</style>${body}`) : res.writeHead(404).end()));
+  const chrome = await launch({ guard: await guardFor(origin) });
+  try {
+    const tab = await openTab(chrome, SCREEN);
+    await navigate(tab, `${origin}/`);
+    await sleep(700);
+    const ask = async (expression) => (await tab.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+    const whole = await capturePage(tab);
+    await after(ask, whole);
+    await closeTab(chrome, tab);
+    return readPng(whole.png);
+  } finally {
+    await chrome.close();
+    server.close();
+  }
+}
+
+// Blocks of a page, one under the other, each of its own color, 100 px high.
+const BLOCK = (i) => [40 + ((i * 53) % 160), 90 + ((i * 29) % 120), 60 + ((i * 71) % 130)];
+const blocks = (count) => Array.from({ length: count }, (_, i) => `<div style="height:100px;background:rgb(${BLOCK(i)})"></div>`).join("");
+const sameColor = (a, b, by = 2) => a.every((value, k) => Math.abs(value - b[k]) <= by);
+// The colors a column of the picture has between two rows, each once.
+function colorsOf(png, x, top, bottom) {
+  const seen = [];
+  for (let y = top; y < bottom; y++) {
+    const color = png.pixel(x, y).slice(0, 3);
+    if (!seen.some((one) => sameColor(one, color))) seen.push(color);
+  }
+  return seen;
+}
+
+test("a demo, a drawing and an endless animation across the joins of a whole page each come out as of one moment", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const png = await wholeOf(
+    `${blocks(40)}
+    <div id="demo" style="position:absolute;left:100px;top:480px;width:500px;height:300px"></div>
+    <canvas id="scene" width="500" height="300" style="position:absolute;left:100px;top:1130px"></canvas>
+    <div style="position:absolute;left:640px;top:200px;width:100px;height:3300px;animation:hue 2s linear infinite"></div>
+    <style>@keyframes hue { from { background: rgb(0, 0, 0) } to { background: rgb(250, 120, 0) } }</style>
+    <script>
+      let n = 0;
+      setInterval(() => { n++; demo.style.background = "rgb(" + (n * 5) % 250 + ", 250, " + (n * 3) % 250 + ")"; }, 120);
+      const pen = scene.getContext("2d");
+      (function draw(t) { pen.fillStyle = "rgb(250, " + Math.floor(t / 20) % 250 + ", 0)"; pen.fillRect(0, 0, 500, 300); requestAnimationFrame(draw); })(0);
+    </script>`,
+    async (ask) => assert.equal(await ask("document.getAnimations()[0].playState"), "running", "the animation goes on"),
+  );
+  assert.equal(png.height, 4000);
+  for (const [what, x, top, bottom] of [["the demo", 300, 482, 778], ["the drawing", 300, 1132, 1428], ["the animation", 690, 202, 3498]]) {
+    assert.equal(colorsOf(png, x, top, bottom).length, 1, `${what}: ${colorsOf(png, x, top, bottom).slice(0, 6).join(" and ")}`);
+  }
+  for (let y = 5; y < 4000; y += 10) assert.ok(sameColor(png.pixel(50, y), BLOCK(Math.floor(y / 100))), `row ${y}: ${png.pixel(50, y)}`);
+});
+
+test("a whole page shows what it pins once, where it belongs: a menu at its top, a bar at the screen's foot at its end, a footer behind it there too", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const MENU = [200, 0, 0];
+  const BAR = [0, 200, 0];
+  const LATE = [0, 0, 200];
+  const FOOTER = [90, 0, 90];
+  const png = await wholeOf(
+    `<div style="position:relative;z-index:1;margin-bottom:300px">${blocks(20)}</div>
+    <div style="position:fixed;z-index:3;left:0;top:0;width:100%;height:50px;background:rgb(${MENU})"></div>
+    <div id="bar" style="position:fixed;z-index:3;left:0;bottom:0;width:100%;height:40px;background:rgb(${BAR});transition:opacity 1s"></div>
+    <div id="late" style="position:fixed;z-index:3;right:20px;bottom:60px;width:60px;height:60px;background:rgb(${LATE});display:none"></div>
+    <footer style="position:fixed;z-index:0;left:0;bottom:0;width:100%;height:300px;background:rgb(${FOOTER});visibility:hidden"></footer>
+    <script>addEventListener("scroll", () => { late.style.display = scrollY > 300 ? "block" : "none"; document.querySelector("footer").style.visibility = scrollY > 900 ? "visible" : "hidden"; });</script>`,
+    async (ask) => assert.equal(await ask("bar.getAttribute('style').includes('opacity: 0') || getComputedStyle(bar).opacity !== '1'"), false, "the bar is as the page had it"),
+  );
+  assert.equal(png.height, 2300);
+  const rowsOf = (color, x) => Array.from({ length: 2300 }, (_, y) => y).filter((y) => sameColor(png.pixel(x, y), color));
+  const span = (rows) => (rows.length ? [rows[0], rows.at(-1) + 1, rows.length] : []);
+  assert.deepEqual([span(rowsOf(MENU, 400)), span(rowsOf(BAR, 400)), rowsOf(LATE, 750).length, span(rowsOf(FOOTER, 400))], [[0, 50, 50], [2260, 2300, 40], 0, [2000, 2260, 260]]);
+});
+
+test("a background the page pins behind itself is under all of a whole page, with no edge where the screens are joined", { skip: noBrowser, timeout: 120_000 }, async () => {
+  for (const [what, ground] of [
+    ["a box", `<div style="position:fixed;z-index:-1;inset:0;background:linear-gradient(rgb(240,60,60), rgb(60,60,240))"></div>`],
+    ["a ::before of the body", `<style>body::before { content: ""; position: fixed; z-index: -1; inset: 0; background: linear-gradient(rgb(240,60,60), rgb(60,60,240)) }</style>`],
+  ]) {
+    const png = await wholeOf(`<style>body { background: none }</style>${ground}<main style="height:2600px;padding:20px 400px 0 20px">${'<p style="height:80px;margin:0 0 50px;background:#222"></p>'.repeat(19)}</main>`, async (ask) =>
+      assert.deepEqual(await ask("[document.adoptedStyleSheets.length, document.querySelectorAll('[data-easyscreenshotkit-before], [data-easyscreenshotkit-after]').length]"), [0, 0], `${what}: the kit's own marks are gone`),
+    );
+    let steepest = 0;
+    for (let y = 1; y < png.height; y++) {
+      const [now, before] = [png.pixel(780, y), png.pixel(780, y - 1)];
+      assert.ok(now[0] + now[2] > 270 && now[0] + now[2] < 330, `${what}, row ${y}: ${now} is not of the background`);
+      steepest = Math.max(steepest, Math.abs(now[0] - before[0]));
+    }
+    assert.ok(steepest <= 6, `${what}: an edge of ${steepest}`);
+  }
+});
+
+test("the page's own pinned lines of ::before and ::after are at its top alone, as its menu is", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const LINE = [250, 0, 120];
+  const png = await wholeOf(`<style>body::after { content: ""; position: fixed; left: 0; top: 0; width: 100%; height: 8px; background: rgb(${LINE}) }</style>${blocks(24)}`);
+  const rows = Array.from({ length: png.height }, (_, y) => y).filter((y) => sameColor(png.pixel(400, y), LINE));
+  assert.deepEqual([rows.length, rows[0]], [8, 0], `${rows}`);
+});
+
+test("a first screen that fades as the page scrolls is taken as it stands at the top", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const png = await wholeOf(`<section id="hero" style="height:600px;background:rgb(20, 160, 90)"></section>${blocks(20)}<script>addEventListener("scroll", () => { hero.style.opacity = Math.max(0.1, 1 - scrollY / 500); });</script>`);
+  assert.equal(png.height, 2600);
+  for (const y of [5, 300, 560]) assert.ok(sameColor(png.pixel(400, y), [20, 160, 90]), `row ${y}: ${png.pixel(400, y)}`);
+  for (let y = 650; y < 2600; y += 100) assert.ok(sameColor(png.pixel(400, y), BLOCK(Math.floor(y / 100) - 6)), `row ${y}: ${png.pixel(400, y)}`);
+});
+
+// A canvas over the first screen, or a part of it, that is one color until its
+// first frame, ms after the page's load.
+const scene = (ms, size = "width:100vw;height:100vh") => `<canvas id="scene" width="400" height="300" style="display:block;${size}"></canvas>
+  <script>
+    addEventListener("load", () => setTimeout(() => {
+      const pen = scene.getContext("2d");
+      for (let i = 0; i < 12; i++) { pen.fillStyle = "rgb(" + i * 20 + ", 200, 40)"; pen.fillRect(i * 34, 0, 34, 300); }
+      window.drawn = true;
+    }, ${ms}));
+  </script>`;
+
+test("a page that is one scene is waited for until that is drawn, 16 s at most, and no page with a small drawing waits", { skip: noBrowser, timeout: 120_000 }, async () => {
+  setTimeLimit(110_000);
+  let body = "";
+  const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A scene</title><style>body { margin: 0 }</style>${body}`) : res.writeHead(404).end()));
+  const chrome = await launch({ guard: await guardFor(origin) });
+  try {
+    for (const [what, page, drawn, least, most] of [
+      ["a scene drawn after 11 s", scene(11_000), true, 11_000, 15_000],
+      ["the same in an element of its own kind", `<x-scene></x-scene><script>document.querySelector("x-scene").attachShadow({ mode: "open" }).innerHTML = '<canvas width="400" height="300" style="position:fixed;inset:0;width:100%;height:100%"></canvas>'</script>${scene(60_000, "width:10px;height:10px")}`, undefined, 15_900, 19_000],
+      ["a small drawing", scene(60_000, "width:300px;height:150px"), undefined, 0, 3_000],
+      ["a scene far down the page", `<div style="height:3000px">Acme</div>${scene(60_000)}`, undefined, 0, 3_000],
+    ]) {
+      body = page;
+      const tab = await openTab(chrome, SCREEN);
+      const started = Date.now();
+      await navigate(tab, `${origin}/`);
+      await waitForScene(tab, { started });
+      const took = Date.now() - started;
+      assert.ok(took >= least && took <= most, `${what}: ${took} ms`);
+      assert.equal((await tab.send("Runtime.evaluate", { expression: "window.drawn", returnByValue: true })).result.value, drawn, what);
+      await closeTab(chrome, tab);
+    }
+  } finally {
+    await chrome.close();
+    server.close();
+  }
+});
+
+test("a scene whose small picture does not come holds up no run, and a tab that is gone ends the wait", async () => {
+  const tab = (gone) => ({
+    closed: () => gone,
+    async send(method) {
+      if (method === "Page.captureScreenshot") throw new Error("Page.captureScreenshot did not answer");
+      if (method === "Page.getLayoutMetrics") return { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 }, cssVisualViewport: { pageY: 0, clientWidth: 800, clientHeight: 600 }, cssContentSize: { height: 600 } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+      return { result: { value: [0, 0, 800, 600] } };
+    },
+  });
+  setTimeLimit(110_000);
+  const started = Date.now();
+  await waitForScene(tab(false), { started });
+  assert.ok(Date.now() - started < 2_000);
+  await assert.rejects(waitForScene(tab(true), { started }), /did not answer/);
+});
+
+test("a run's picture of a page that is one scene shows the scene, however late its first frame comes", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A scene</title><style>body { margin: 0 }</style><h1 style="position:absolute;left:40px;top:40px">Trams now</h1>${scene(8_500)}`) : res.writeHead(404).end()));
+  const root = tempDir();
+  try {
+    const out = path.join(root, "shots");
+    const { status, stdout, stderr } = await runCli([`${origin}/`, "--pages", "1", "--sizes", "desktop", "--out", out, "--json"]);
+    assert.equal(status, 0, `${stderr}\n${stdout}`);
+    const png = readPng(fs.readFileSync(path.join(out, "01-home-desktop.png")));
+    assert.ok(sameColor(png.pixel(1600, 900).slice(0, 3), [120, 200, 40], 20), `${png.pixel(1600, 900)}`);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

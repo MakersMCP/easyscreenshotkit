@@ -4,10 +4,10 @@
 // image, and writing where an image came from into the image itself.
 //
 // Chrome writes 8-bit, non-interlaced PNGs whose rows are each filtered
-// against the row above. The joined image takes each screen's rows from its
-// top down to where the next screen starts, and the last screen's down to the
-// page's end, so only the first row of each screen needs to be made plain
-// again (it had no row above it); every other row is copied as it is.
+// against the row above. The joined image takes each screen's rows from the
+// row it is joined at down to where the next one is, and the last screen's
+// down to the page's end, so only the first row of each part needs to be made
+// plain again; every other row is copied as it is.
 
 const fs = require("fs");
 const zlib = require("zlib");
@@ -104,29 +104,44 @@ function toRgb(png) {
   return plainRgb(pngRows(png));
 }
 
-function plainRgb({ width, height, bpp, rows }) {
+// The first rows of a screen as the plain bytes of their pixels, all of them
+// unless told how many.
+function unfiltered({ width, height, bpp, rows }, count = height) {
   const stride = width * bpp;
-  const plain = Buffer.alloc(height * stride);
-  for (let y = 0; y < height; y++) {
-    const filter = rows[y * (stride + 1)];
-    for (let x = 0; x < stride; x++) {
-      const v = rows[y * (stride + 1) + 1 + x];
-      const a = x >= bpp ? plain[y * stride + x - bpp] : 0;
-      const b = y > 0 ? plain[(y - 1) * stride + x] : 0;
-      const c = x >= bpp && y > 0 ? plain[(y - 1) * stride + x - bpp] : 0;
-      let p = 0;
-      if (filter === 1) p = a;
-      else if (filter === 2) p = b;
-      else if (filter === 3) p = (a + b) >> 1;
-      else if (filter === 4) {
-        const pa = Math.abs(b - c);
-        const pb = Math.abs(a - c);
-        const pc = Math.abs(a + b - 2 * c);
-        p = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  const plain = Buffer.allocUnsafe(count * stride);
+  for (let y = 0; y < count; y++) {
+    const from = y * (stride + 1) + 1;
+    const filter = rows[from - 1];
+    const at = y * stride;
+    const up = at - stride;
+    if (filter === 0 || (filter === 2 && !y)) rows.copy(plain, at, from, from + stride);
+    else if (filter === 2) for (let x = 0; x < stride; x++) plain[at + x] = rows[from + x] + plain[up + x];
+    else {
+      for (let x = 0; x < stride; x++) {
+        const a = x >= bpp ? plain[at + x - bpp] : 0;
+        let p = a;
+        if (filter !== 1) {
+          const b = y ? plain[up + x] : 0;
+          if (filter === 3) p = (a + b) >> 1;
+          else {
+            const c = y && x >= bpp ? plain[up + x - bpp] : 0;
+            const pa = Math.abs(b - c);
+            const pb = Math.abs(a - c);
+            const pc = Math.abs(a + b - 2 * c);
+            p = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+          }
+        }
+        plain[at + x] = rows[from + x] + p;
       }
-      plain[y * stride + x] = (v + p) & 0xff;
     }
   }
+  return plain;
+}
+
+function plainRgb(screen) {
+  const { width, height, bpp } = screen;
+  const stride = width * bpp;
+  const plain = unfiltered(screen);
   const out = Buffer.alloc(height * (1 + width * 3));
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -144,8 +159,127 @@ function plainRgb({ width, height, bpp, rows }) {
   return { header, extra: [], width, height, bpp: 3, rows: out };
 }
 
-// shots: [{top, png}] in page order, tops in CSS px; height: the page's end
-// in CSS px. Resolves to the joined PNG and the CSS height it shows. A long
+// A screen's pixels, unpacked once and kept on it.
+async function plainOf(shot) {
+  if (!shot.plain) {
+    const { compressed, ...parts } = pngParts(shot.png);
+    const screen = { ...parts, rows: await inflate(compressed) };
+    const rgb = screen.bpp === 3 ? screen : plainRgb(screen);
+    shot.plain = { width: rgb.width, height: rgb.height, pixels: unfiltered(rgb) };
+    await breathe();
+  }
+  return shot.plain;
+}
+
+// How much of a picture, from 0 to 1, is the color most of it has.
+async function oneColor(png) {
+  const { pixels } = await plainOf({ png });
+  const counts = new Map();
+  for (let x = 0; x < pixels.length; x += 3) {
+    const color = ((pixels[x] >> 3) << 10) | ((pixels[x + 1] >> 3) << 5) | (pixels[x + 2] >> 3);
+    counts.set(color, (counts.get(color) || 0) + 1);
+  }
+  return (Math.max(0, ...counts.values()) * 3) / pixels.length;
+}
+
+// Whether a row of pixels is one color all across.
+function isBlank(row) {
+  for (let x = 3; x < row.length; x++) if (Math.abs(row[x] - row[x % 3]) > 2) return false;
+  return true;
+}
+
+// Where a page that goes on is best cut: the middle of the widest gap between two
+// things on its last screen, in CSS px of the page, or the limit itself where that
+// lies in the widest one, or null where no gap is as high as least. A gap is rows
+// that are each as the one above them; one all across the page counts twice one
+// that a frame or a side bar stands beside. Cut wherever a limit fell, a long page
+// ended in the middle of a line.
+async function gapIn(shot, cssWidth, { to, least }) {
+  const { width, height, pixels } = await plainOf(shot);
+  const ratio = width / cssWidth;
+  const start = Math.round(shot.top * ratio);
+  const row = (y) => pixels.subarray(y * width * 3, (y + 1) * width * 3);
+  const last = Math.min(height, Math.round(to * ratio) - start);
+  let best = null;
+  let from = Math.max(0, (shot.row || start) - start);
+  let blank = 0;
+  for (let y = from; y <= last; y++) {
+    const alike = y < last && y > from && row(y).every((value, x) => Math.abs(value - pixels[(y - 1) * width * 3 + x]) <= 4);
+    if (!alike) {
+      const high = y - from;
+      const worth = high + blank;
+      if (high >= least * ratio && (!best || worth >= best.worth)) best = { worth, at: shot.top + (y === last ? last : from + high / 2) / ratio };
+      from = y;
+      blank = 0;
+    }
+    if (y < last && isBlank(row(y))) blank++;
+  }
+  return best && Math.round(best.at);
+}
+
+// The rows two screens both have, the first screen taken higher up the page:
+// for each, from the second one's first row on, whether it differs in the two
+// by more than slack in more than a few pixels, as a blinking caret does, and
+// whether it is the same in both and one color all across. ratio: device
+// pixels per CSS pixel.
+async function sharedRows(above, below, cssWidth, slack) {
+  const a = await plainOf(above);
+  const b = await plainOf(below);
+  if (a.width !== b.width) throw new Error("the screens came back in different widths");
+  const ratio = a.width / cssWidth;
+  const skip = Math.round(below.top * ratio) - Math.round(above.top * ratio);
+  const count = Math.max(0, Math.min(a.height - skip, b.height));
+  const stride = a.width * 3;
+  const few = a.width / 600;
+  const differs = new Uint8Array(count);
+  const blank = new Uint8Array(count);
+  for (let y = 0; y < count; y++) {
+    const at = (skip + y) * stride;
+    const to = y * stride;
+    const row = b.pixels.subarray(to, to + stride);
+    if (!row.equals(a.pixels.subarray(at, at + stride))) {
+      let others = 0;
+      for (let x = 0; x < stride && others <= few; x += 3) {
+        if (Math.abs(a.pixels[at + x] - row[x]) > slack || Math.abs(a.pixels[at + x + 1] - row[x + 1]) > slack || Math.abs(a.pixels[at + x + 2] - row[x + 2]) > slack) others++;
+      }
+      if (others > few) {
+        differs[y] = 1;
+        continue;
+      }
+    }
+    if (isBlank(row)) blank[y] = 1;
+  }
+  return { ratio, differs, blank };
+}
+
+// The row two screens are joined at, of those both have (see sharedRows()):
+// the nearest to the one wanted that nothing which moved between the two lies
+// across, or -1. What moved is whole in one of the two screens where all
+// above the row is the same in both, where all below it is, or where the row
+// and those next to it are one color all across. least: how many rows have to
+// be the same for the first two. drawn: how many of the rows above have to
+// show something for the first, where a page that fades as it scrolls would
+// be taken for one thing that moves (see capturePage() in page.js).
+function joinRow({ differs, blank }, want, { least, drawn = 0 }) {
+  const count = differs.length;
+  let first = 0;
+  while (first < count && !differs[first]) first++;
+  let last = count;
+  while (last > 0 && !differs[last - 1]) last--;
+  let shown = 0;
+  for (let y = 0; y < first && shown < drawn; y++) if (!blank[y]) shown++;
+  const sound = (y) => (y >= least && y <= first && (shown >= drawn || first === count)) || (y >= last && count - y >= least) || (y >= 2 && y + 2 <= count && blank[y - 2] && blank[y - 1] && blank[y] && blank[y + 1]);
+  for (let off = 0; off <= count; off++) {
+    for (const y of [want + off, want - off]) if (y >= 0 && y <= count && sound(y)) return y;
+  }
+  return -1;
+}
+
+// shots: [{top, png, row, over}] in page order, tops in CSS px; height: the
+// page's end in CSS px. row: the row of the joined image, in its own pixels,
+// a screen's part begins at, its top unless told; over: how many rows from
+// there on go over from the screen before to this one little by little.
+// Resolves to the joined PNG and the CSS height it shows. A long
 // page takes seconds to unpack and pack again: that is done off the main
 // thread and in steps, so a stop that comes meanwhile is handled at once.
 // Done in one go, a supervisor's kill a second after its stop came first,
@@ -154,7 +288,7 @@ async function joinScreens(shots, cssWidth, height) {
   let screens = [];
   for (const shot of shots) {
     const { compressed, ...parts } = pngParts(shot.png);
-    screens.push({ top: shot.top, ...parts, rows: await inflate(compressed) });
+    screens.push({ top: shot.top, row: shot.row, over: shot.over || 0, ...parts, rows: await inflate(compressed) });
   }
   if (screens.some((screen) => screen.width !== screens[0].width)) throw new Error("the screens came back in different widths");
   // A screen with see-through pixels comes back as RGBA and the next one as
@@ -162,7 +296,7 @@ async function joinScreens(shots, cssWidth, height) {
   if (screens.some((screen) => screen.bpp !== screens[0].bpp)) {
     const plain = [];
     for (const screen of screens) {
-      plain.push({ top: screen.top, ...plainRgb(screen) });
+      plain.push({ top: screen.top, row: screen.row, over: screen.over, ...plainRgb(screen) });
       await breathe();
     }
     screens = plain;
@@ -173,22 +307,33 @@ async function joinScreens(shots, cssWidth, height) {
   const stride = 1 + first.width * first.bpp;
   const parts = [];
   let rows = 0;
-  screens.forEach((screen, i) => {
-    const end = i + 1 < screens.length ? screens[i + 1].top : height;
-    const keep = Math.max(0, Math.min(screen.height, Math.round(end * ratio) - Math.round(screen.top * ratio)));
-    if (!keep) return;
-    const part = screen.rows.subarray(0, keep * stride);
-    // The first row, filtered against no row above it: Sub and Paeth add the
-    // byte to its left, Average half of it, None and Up nothing.
-    const filter = part[0];
-    for (let x = 1 + screen.bpp; x < stride; x++) {
-      if (filter === 1 || filter === 4) part[x] = (part[x] + part[x - screen.bpp]) & 0xff;
-      else if (filter === 3) part[x] = (part[x] + (part[x - screen.bpp] >> 1)) & 0xff;
+  for (const screen of screens) {
+    screen.start = Math.round(screen.top * ratio);
+    screen.from = Math.max(screen.start, screen.row === undefined ? screen.start : screen.row);
+  }
+  for (const [i, screen] of screens.entries()) {
+    const end = i + 1 < screens.length ? screens[i + 1].from : Math.round(height * ratio);
+    const skip = screen.from - screen.start;
+    const keep = Math.max(0, Math.min(screen.height - skip, end - screen.from));
+    if (!keep) continue;
+    const part = screen.rows.subarray(skip * stride, (skip + keep) * stride);
+    // The rows that go over from the screen before, and the first one that is
+    // this screen's alone, whose filter took the row above it for another.
+    const before = screens[i - 1];
+    const over = i && before.width === screen.width ? Math.min(screen.over, keep - 1, before.start + before.height - screen.from) : 0;
+    const pixels = unfiltered(screen, skip + Math.max(0, over) + 1);
+    const earlier = over > 0 && unfiltered(before, screen.from - before.start + over);
+    for (let y = 0; y <= Math.max(0, over); y++) {
+      const mine = (skip + y) * (stride - 1);
+      const theirs = (screen.from - before?.start + y) * (stride - 1);
+      const share = (y + 1) / (over + 1);
+      part[y * stride] = 0;
+      for (let x = 0; x < stride - 1; x++) part[y * stride + 1 + x] = y < over ? Math.round(earlier[theirs + x] + (pixels[mine + x] - earlier[theirs + x]) * share) : pixels[mine + x];
     }
-    part[0] = 0;
     parts.push(part);
     rows += keep;
-  });
+    await breathe();
+  }
   const header = Buffer.from(first.header);
   header.writeUInt32BE(rows, 4);
   const pixels = await deflate(Buffer.concat(parts));
@@ -235,4 +380,4 @@ function pngText(png) {
   return out;
 }
 
-module.exports = { crc32, pngChunk, pngFileIsWhole, pngSize, pngRows, toRgb, joinScreens, tagPng, pngText };
+module.exports = { crc32, pngChunk, pngFileIsWhole, pngSize, pngRows, toRgb, sharedRows, joinRow, gapIn, oneColor, joinScreens, tagPng, pngText };

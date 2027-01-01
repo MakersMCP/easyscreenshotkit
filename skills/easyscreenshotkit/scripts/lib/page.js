@@ -8,7 +8,7 @@
 // of the reach of the page's scripts (see OWN_WORLD in chrome.js).
 
 const { timeLeft, sleep } = require("./time");
-const { joinScreens } = require("./png");
+const { joinScreens, sharedRows, joinRow, gapIn, oneColor } = require("./png");
 const { sendInput, screenshot, evaluateOwn, CLOSED_UNDER } = require("./chrome");
 const { keptOut, digestOf, shownAddress, ownCopy, ADDRESS_SHOWN } = require("./address");
 const { authorityOf, keyOf, keyOfUrl, kindOf, AUTHORITY_MOST } = require("./proxy");
@@ -45,12 +45,41 @@ function scrollTo(cdp, top) {
   return evaluateOwn(cdp, { expression: `window.scrollTo({ top: ${Math.round(top)}, left: 0, behavior: "instant" })` }).catch(() => {});
 }
 
-// Back to the top in one turn of the wheel, from the left edge, as nothing
-// opens under the pointer there, and, where the page is not there then, from
-// its middle: an app's list at the left edge has a scroller of its own, which
-// takes the turn. A page neither brings there is sent there by a script.
+// The places across the screen, of its left edge, its middle and its right edge,
+// at which a turn of the wheel goes to the page itself. Not where a thing stands
+// that takes it: a map or a scene zooms by it, and a list, a table in a box of its
+// own or a page within the page scrolls. Turned over them as the page was walked,
+// a globe came out as a blur of one sea, and a table without its first rows.
+const WHEEL_PLACES = `(() => {
+  const y = innerHeight / 2;
+  const free = (x) => {
+    let el = document.elementFromPoint(x, y);
+    for (let inner = el; inner && inner.shadowRoot; ) {
+      inner = inner.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement || el.getRootNode().host) {
+      if (/^(?:canvas|iframe|object|embed|frame)$/i.test(el.tagName)) return false;
+      const style = getComputedStyle(el);
+      if (style.touchAction === "none" || (el.scrollHeight > el.clientHeight + 1 && /^(?:auto|scroll)$/.test(style.overflowY))) return false;
+    }
+    return true;
+  };
+  return [8, Math.floor(innerWidth / 2), document.documentElement.clientWidth - 9].filter(free);
+})()`;
+async function wheelPlaces(cdp, width) {
+  const { result } = await evaluateOwn(cdp, { expression: WHEEL_PLACES, returnByValue: true }, 5_000).catch(() => ({}));
+  const places = Array.isArray(result?.value) ? result.value : [];
+  return places.slice(0, 3).filter((x) => typeof x === "number" && x >= 0 && x < width);
+}
+
+// Back to the top in one turn of the wheel, from the left edge where it can be,
+// as nothing opens under the pointer there, and, where the page is not there
+// then, from the next such place. A page neither brings there is sent there by a
+// script.
 async function toTop(cdp, { width, height, viewportHeight }) {
-  for (const x of [8, Math.floor(width / 2)]) {
+  for (const x of (await wheelPlaces(cdp, width)).slice(0, 2)) {
     await wheel(cdp, x, Math.floor(viewportHeight / 2), -(height + viewportHeight));
     if (await comesToTop(cdp)) return;
   }
@@ -76,32 +105,38 @@ async function comesToTop(cdp) {
 }
 
 // Wheel down a screen at a time until the bottom, re-reading the height so
-// lazily loaded content extends the walk. If the page does not move (the
-// pointer sits on an inner scroller), retry once from the left edge. A walk
-// for a capture that keeps only the page's top goes no further than that.
-// Then back to the top (see toTop()). The walk only has to bring
+// lazily loaded content extends the walk. Where no place on the screen takes the
+// turn to the page (see WHEEL_PLACES), or the page does not move by it, a script
+// scrolls it. A walk for a capture that keeps only the page's top goes no further
+// than that. Then back to the top (see toTop()). The walk only has to bring
 // lazy parts in and let boxes that come up on scrolling come up: a whole
 // page is taken screen by screen afterwards, and each screen waits for its
-// own pictures.
+// own pictures. A page that ends with the screen gets no turn at all: the one
+// back to its top zoomed into the map or the scene such a page is.
 const WALK_PAUSE_MS = 250;
 
 async function walk(cdp, until = Infinity) {
   let m = await metrics(cdp);
   const step = Math.max(200, m.viewportHeight);
   const midY = Math.floor(m.viewportHeight / 2);
+  let walked = m.scrollY > 0;
   for (let i = 0; i < 80 && timeLeft() > 20_000; i++) {
     if (m.scrollY + m.viewportHeight >= Math.min(m.height, until) - 2) break;
+    walked = true;
     const before = m.scrollY;
-    await wheel(cdp, Math.floor(m.width / 2), midY, step);
-    await sleep(WALK_PAUSE_MS);
-    m = await metrics(cdp);
-    if (m.scrollY === before) {
-      await wheel(cdp, 8, midY, step);
-      await sleep(STEP_PAUSE_MS);
+    const [x] = await wheelPlaces(cdp, m.width);
+    if (x !== undefined) {
+      await wheel(cdp, x, midY, step);
+      await sleep(WALK_PAUSE_MS);
       m = await metrics(cdp);
-      if (m.scrollY === before) break;
+      if (m.scrollY !== before) continue;
     }
+    await scrollTo(cdp, before + step);
+    await sleep(STEP_PAUSE_MS);
+    m = await metrics(cdp);
+    if (m.scrollY === before) break;
   }
+  if (!walked) return;
   await sleep(800);
   await toTop(cdp, m);
 }
@@ -1013,6 +1048,53 @@ async function waitForDrawn(cdp, { limitMs = 10_000, reserveMs = 45_000, started
   }
 }
 
+// The part of the first screen a scene takes, [left, top, width, height], where that
+// is half of it or more: its largest canvas, shown or still kept hidden, in the page
+// or in an element of its own kind.
+const SCENE = `(() => {
+  const canvases = [...document.querySelectorAll("canvas")];
+  for (const el of document.querySelectorAll("*")) if (el.shadowRoot) canvases.push(...el.shadowRoot.querySelectorAll("canvas"));
+  const parts = canvases.map((el) => {
+    const r = el.getBoundingClientRect();
+    const [left, top] = [Math.max(r.left, 0), Math.max(r.top, 0)];
+    return [left, top, Math.max(0, Math.min(r.right, innerWidth) - left), Math.max(0, Math.min(r.bottom, innerHeight) - top)];
+  });
+  const [most] = parts.sort((a, b) => b[2] * b[3] - a[2] * a[3]);
+  return most && most[2] * most[3] >= innerWidth * innerHeight * 0.5 ? most : null;
+})()`;
+
+// Waits for a scene, a map, a figure in 3D or a game say, that the first screen
+// is. It comes last of all: its data is there, no request is out and no loading
+// sign is shown, and the machine still makes its first frame, for seconds where
+// it has no graphics chip. Meanwhile the screen is empty, or shows the ground that
+// stands in for the scene. So the page is given SCENE_MS from when it opened
+// (started), and SCENE_MOST_MS at most while a small picture of it is slow to
+// come, as one is that has to wait for the scene, or is next to all one color.
+// One that does not come at all is left to the picture itself, which has longer.
+const SCENE_MS = 10_000;
+const SCENE_MOST_MS = 16_000;
+const SCENE_QUICK_MS = 400;
+const SCENE_PLAIN = 0.9;
+async function waitForScene(cdp, { started = Date.now(), reserveMs = 45_000 } = {}) {
+  const { result } = await evaluateOwn(cdp, { expression: SCENE, returnByValue: true }, 5_000).catch(() => ({}));
+  const part = result && result.value;
+  if (!Array.isArray(part) || part.length !== 4 || !part.every((n) => Number.isFinite(n) && n >= 0) || !(part[2] >= 1 && part[3] >= 1)) return;
+  const { scrollY } = await metrics(cdp);
+  const clip = { x: part[0], y: part[1] + scrollY, width: part[2], height: part[3], scale: Math.min(1, 80 / part[2]) };
+  for (let quick = 0; quick < 2 || Date.now() - started < SCENE_MS; ) {
+    const at = Date.now();
+    if (at - started >= SCENE_MOST_MS || timeLeft() <= reserveMs) return;
+    const shot = await screenshot(cdp, { format: "png", clip }, 30_000).catch((err) => {
+      if (err.moved || (cdp.closed && cdp.closed())) throw err;
+    });
+    if (!shot) return;
+    const took = Date.now() - at;
+    const drawn = (await oneColor(Buffer.from(shot.data || "", "base64"))) < SCENE_PLAIN;
+    quick = drawn && took <= SCENE_QUICK_MS ? quick + 1 : 0;
+    await sleep(Math.max(0, SCENE_QUICK_MS - took));
+  }
+}
+
 // Web fonts that are still on their way would be drawn in a fallback face.
 async function waitForFonts(cdp) {
   await evaluateOwn(cdp, { expression: "Promise.race([document.fonts ? document.fonts.ready.then(() => true) : true, new Promise((r) => setTimeout(r, 3000))])", awaitPromise: true }, 5_000).catch(() => {});
@@ -1136,7 +1218,7 @@ async function captureScreen(cdp) {
 // full of them, every screen waited its whole three seconds.
 const WATCH = `(function () {
   if (window.__easyscreenshotkit) return;
-  var kept = window.__easyscreenshotkit = { done: new Set(), undo: [], changes: [], lastMove: 0, streaks: new Map() };
+  var kept = window.__easyscreenshotkit = { places: new Map(), hid: new Map(), held: new Map(), undo: [], changes: [], lastMove: 0, streaks: new Map() };
   var root = document.documentElement;
   kept.undo.push([root, "scroll-snap-type", root.style.getPropertyValue("scroll-snap-type"), root.style.getPropertyPriority("scroll-snap-type")]);
   root.style.setProperty("scroll-snap-type", "none", "important");
@@ -1172,16 +1254,79 @@ const WATCH = `(function () {
 // What stays on the screen while the page scrolls would come back on every
 // screen of the image. For the captures, sticky parts (a header, a table's
 // head) stay where the page puts them, backgrounds fixed to the screen
-// scroll with their block, and from the second screen on fixed bars (the
-// navigation, an app's sidebar, a "back to top" button) are made
-// see-through: one image of the page shows them once, at its top. Scroll
-// snapping is off. All is put back afterwards.
-const SET_ASIDE = `(function (fixedToo) {
+// scroll with their block, and what is pinned to the screen is shown once,
+// see-through on the other screens: a bar at the foot of the first screen (a
+// phone's tabs, a footer that lies behind the page) on the last one, where
+// the page ends, and all else (the navigation, an app's sidebar) on the
+// first. One that comes later, as a "back to top" button, is shown on none,
+// but for a footer that lies behind the page and is seen at its end alone.
+// A box as large as the screen is the ground the page lies on, or a veil
+// over all of it, and stays on every screen: a page whose colours lay in such
+// a box had them down to the end of its first screen alone. The same goes for
+// what ::before and ::after of the page's own frame draw, which came back on
+// each screen. Scroll snapping is off. All is put back afterwards. Tells
+// whether such a ground draws something.
+const SET_ASIDE = `(function (first, last, W, H) {
   var kept = window.__easyscreenshotkit;
-  if (!kept) return;
+  if (!kept) return false;
+  var ground = false;
   var put = function (el, name, value) {
     kept.undo.push([el, name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]);
     el.style.setProperty(name, value, "important");
+  };
+  // Where a pinned box lies: left, top, right and bottom on the screen.
+  var placeOf = function (left, top, right, bottom) {
+    if (left <= W * 0.02 && right >= W * 0.98 && top <= H * 0.02 && bottom >= H * 0.98) return "ground";
+    if (right - left >= W * 0.9 && bottom >= H - 2 && top > H * 0.04) return "foot";
+    return top >= H / 2 && H - bottom < top - H / 2 ? "foot" : "head";
+  };
+  var shows = function (place) {
+    return place === "ground" || (first && last) || (place === "foot" ? last : place === "head" && first);
+  };
+  var hide = function (el) {
+    if (kept.hid.has(el)) return;
+    kept.hid.set(el, ["opacity", "transition"].map(function (name) { return [name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]; }));
+    el.style.setProperty("transition", "none", "important");
+    el.style.setProperty("opacity", "0", "important");
+  };
+  kept.show = function (el) {
+    (kept.hid.get(el) || []).forEach(function (was) {
+      if (was[1]) el.style.setProperty(was[0], was[1], was[2]);
+      else el.style.removeProperty(was[0]);
+      // Seen at once, not by the page's own fade.
+      void getComputedStyle(el).opacity;
+    });
+    kept.hid.delete(el);
+  };
+  var seen = function (el) {
+    return el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
+  };
+  var drawn = function (el) {
+    if (/^(img|picture|video|canvas|svg)$/i.test(el.tagName) || getComputedStyle(el).backgroundImage !== "none") return true;
+    return [].some.call(el.querySelectorAll("*"), function (one, i) { return i < 200 && (/^(img|video|canvas|svg)$/i.test(one.tagName) || getComputedStyle(one).backgroundImage !== "none"); });
+  };
+  // A pinned ::before or ::after is hidden by a rule of a style sheet of the
+  // kit's, as it has no style of its own.
+  var pseudo = function (el, which) {
+    var style = getComputedStyle(el, which);
+    if (style.position !== "fixed" || style.content === "none" || style.display === "none") return;
+    var key = which === "::before" ? "before" : "after";
+    var mine = kept.places.get(el) || {};
+    if (!mine[key]) {
+      mine[key] = first ? placeOf(parseFloat(style.left), parseFloat(style.top), W - parseFloat(style.right), H - parseFloat(style.bottom)) : "later";
+      kept.places.set(el, mine);
+    }
+    if (mine[key] === "ground" && Number(style.opacity) > 0) ground = ground || style.backgroundImage !== "none";
+    var mark = "data-easyscreenshotkit-" + key;
+    if (shows(mine[key])) return el.removeAttribute(mark);
+    if (!kept.sheet) {
+      kept.sheet = new CSSStyleSheet();
+      kept.sheet.replaceSync('[data-easyscreenshotkit-before]::before, [data-easyscreenshotkit-after]::after { opacity: 0 !important; transition: none !important }');
+      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([kept.sheet]);
+      kept.marked = new Set();
+    }
+    kept.marked.add(el);
+    el.setAttribute(mark, "");
   };
   var visit = function (scope) {
     var all = scope.querySelectorAll("*");
@@ -1193,23 +1338,78 @@ const SET_ASIDE = `(function (fixedToo) {
       if (style.position === "sticky") {
         ["top", "right", "bottom", "left"].forEach(function (side) { put(el, side, "auto"); });
         put(el, "position", "relative");
-      } else if (style.position === "fixed" && fixedToo && !kept.done.has(el)) {
-        kept.done.add(el);
-        put(el, "transition", "none");
-        put(el, "opacity", "0");
+      } else if (style.position === "fixed") {
+        var r = el.getBoundingClientRect();
+        if (!kept.places.has(el)) kept.places.set(el, {});
+        var mine = kept.places.get(el);
+        if (!mine.box) mine.box = first && seen(el) ? placeOf(r.left, r.top, r.right, r.bottom) : "later";
+        if (mine.box === "later" && last && placeOf(r.left, r.top, r.right, r.bottom) === "foot" && (r.height > H * 0.25 || el.matches("footer, [role=contentinfo]") || el.querySelector("footer, [role=contentinfo]"))) mine.box = "foot";
+        if (!shows(mine.box)) hide(el);
+        else if (kept.hid.has(el)) kept.show(el);
+        if (mine.box === "ground" && !ground && seen(el)) ground = drawn(el);
       }
       if (style.backgroundAttachment.indexOf("fixed") >= 0) put(el, "background-attachment", "scroll");
+      if (el === document.documentElement || el === document.body || (el.offsetWidth >= W * 0.9 && el.offsetHeight >= H * 0.9)) {
+        pseudo(el, "::before");
+        pseudo(el, "::after");
+      }
     }
   };
   visit(document);
   // These changes are ours, not the page's.
   kept.observer.takeRecords();
+  return ground;
+})`;
+
+// What moves by itself and lies across the row y of the screen, where the
+// next screen is joined, is held for the captures: a video that plays stays
+// at the picture it shows, once it has played for a second, and an animation
+// without an end where it is. Both go on once the page is done. Tells how
+// many are held.
+const HOLD = `(async function (y) {
+  var kept = window.__easyscreenshotkit;
+  if (!kept) return 0;
+  var across = function (el) {
+    var r = el.getBoundingClientRect();
+    return r.width > 1 && r.right > 0 && r.left < innerWidth && r.top < y - 1 && r.bottom > y + 1;
+  };
+  var videos = [];
+  var visit = function (scope) {
+    scope.querySelectorAll("*").forEach(function (el) {
+      if (el.shadowRoot) visit(el.shadowRoot);
+      if (el.tagName === "VIDEO" && !kept.held.has(el) && !el.paused && !el.ended && el.readyState >= 2 && across(el)) videos.push(el);
+    });
+  };
+  visit(document);
+  for (var until = performance.now() + 1000; performance.now() < until && videos.some(function (video) { return video.currentTime < 1 && !video.ended; }); ) await new Promise(function (done) { setTimeout(done, 50); });
+  videos.forEach(function (video) {
+    kept.held.set(video, video.playbackRate);
+    video.playbackRate = 0;
+  });
+  var count = videos.length;
+  document.getAnimations().forEach(function (animation) {
+    var target = animation.effect && animation.effect.target;
+    if (animation.playState !== "running" || kept.held.has(animation) || !target || !target.getBoundingClientRect || animation.effect.getComputedTiming().endTime !== Infinity || !across(target)) return;
+    kept.held.set(animation, 0);
+    animation.pause();
+    count++;
+  });
+  return count;
 })`;
 const PUT_BACK = `(function () {
   var kept = window.__easyscreenshotkit;
   window.__easyscreenshotkit = null;
   if (kept) {
     kept.observer.disconnect();
+    kept.held.forEach(function (rate, one) {
+      if (one.tagName) one.playbackRate = rate;
+      else one.play();
+    });
+    Array.from(kept.hid.keys()).forEach(kept.show);
+    if (kept.sheet) {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (sheet) { return sheet !== kept.sheet; });
+      kept.marked.forEach(function (el) { ["before", "after"].forEach(function (key) { el.removeAttribute("data-easyscreenshotkit-" + key); }); });
+    }
     for (var i = kept.undo.length - 1; i >= 0; i--) {
       var u = kept.undo[i];
       if (u[2]) u[0].style.setProperty(u[1], u[2], u[3]);
@@ -1231,18 +1431,33 @@ function watch(cdp) {
 // libraries show a block only once its top is well inside the screen and
 // hide it again when it is not, and joined edge to edge a block starting in
 // a screen's bottom band came out with its top missing.
+//
+// Two screens are taken a second or two apart, and what moved meanwhile was
+// torn where they were joined: a demo played in HTML showed one of its views
+// above the row and the next one below it. So each later screen begins
+// JOIN_MARGIN of a screen above the row it is joined at, the rows both have
+// are compared (see sharedRows() in png.js), and the join goes to the
+// nearest row nothing that moved lies across (see joinRow()). Where there is
+// none, the page is scrolled back up, LOOK_BACK of a screen below the top of
+// the one before, to find where the thing begins, and the next screen is
+// taken from there and has it whole. A page where that finds nothing three
+// times moves all over, and is joined as it comes. What a page lies on while
+// it scrolls (see SET_ASIDE) is at another place in each screen: there one
+// screen goes over into the next within JOIN_SOFT of a screen.
 const SCREEN_WAIT_MS = 3_000;
 const PAGE_SCREEN_STEP = 0.75;
-
-function screenTops(height, viewportHeight) {
-  const step = Math.max(1, Math.round(viewportHeight * PAGE_SCREEN_STEP));
-  const tops = [];
-  for (let y = 0; y < height; y += tops.length === 1 ? viewportHeight : step) {
-    tops.push(Math.max(0, Math.min(y, height - viewportHeight)));
-    if (y + viewportHeight >= height) break;
-  }
-  return tops;
-}
+const JOIN_MARGIN = 0.035;
+const JOIN_SOFT = 0.14;
+const LOOK_BACK = 0.25;
+const LOOKS_MOST = 3;
+// A page that goes on below its picture is cut in a gap at least this high, in CSS
+// px: the lines of a paragraph stand closer.
+const GAP_LEAST = 16;
+// How far apart two pixels are that are not the same to the eye, and how far
+// on a page that lies on such a ground, whose soft colours end in an edge
+// that is seen where they are off by little.
+const SLACK = 12;
+const SLACK_GROUND = 2;
 
 // The whole page down to maxHeight CSS px, at the given capture scale.
 // Returns {png, height (CSS px shown), truncated, cut}. cut says why a page
@@ -1260,29 +1475,96 @@ function screenTops(height, viewportHeight) {
 async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   const m = await metrics(cdp);
   const height = Math.min(m.height, maxHeight);
-  const tops = screenTops(height, m.viewportHeight);
+  const view = m.viewportHeight;
+  const part = (share) => Math.max(1, Math.round(view * share));
+  const step = part(PAGE_SCREEN_STEP);
+  const margin = part(JOIN_MARGIN);
   const shots = [];
   let cut = null;
-  const evaluate = (expression) => evaluateOwn(cdp, { expression, returnByValue: true }, 10_000);
-  await clearHover(cdp, m.width, m.viewportHeight);
+  let taken = 0;
+  let looks = 0;
+  const started = Date.now();
+  const evaluate = (expression) => evaluateOwn(cdp, { expression, returnByValue: true, awaitPromise: true }, 10_000);
+  const valueOf = ({ result } = {}) => result && result.value;
+  // How many screens are still to come from one that begins at top.
+  const toCome = (top) => Math.max(1, Math.ceil((height - top - view) / step) + 1);
+  const take = async (y) => {
+    const first = !shots.length;
+    const last = y + view >= height;
+    await evaluate(`window.scrollTo({ top: ${y}, left: 0, behavior: "instant" })`);
+    // Scroll handlers swap headers, lazy pictures get their address and
+    // fade-ins start.
+    await sleep(STEP_PAUSE_MS);
+    const ground = valueOf(await evaluate(`${SET_ASIDE}(${first}, ${last}, ${m.width}, ${view})`)) === true;
+    const now = await metrics(cdp);
+    const top = Math.max(0, Math.min(now.scrollY, Math.max(0, now.height - view)));
+    const tall = Math.min(view, now.height - top);
+    resetPictureWait(cdp, Math.min(SCREEN_WAIT_MS, Math.max(0, (timeLeft() - 30_000) / toCome(top) - 1_000)));
+    if (!last) {
+      await waitForPictures(cdp, { x: 0, y: top, width: m.width, height: tall });
+      // Held, a video shows the picture it stopped at on the next frame.
+      if (valueOf(await evaluate(`${HOLD}(${first ? view - 1 : step + margin})`)) > 0) await sleep(100);
+    }
+    const shot = await capture(cdp, 0, top, m.width, tall, scale, false);
+    taken++;
+    return { top, ground, png: Buffer.from(shot.data || "", "base64") };
+  };
+  // The row a screen is joined to the one before it at, as joinScreens()
+  // takes it, or null where what moved lies across all of them. want: the row
+  // wanted, in CSS px of the page.
+  const joinOf = async (before, shot, want, drawn = 0) => {
+    const ground = before.ground && shot.ground;
+    const rows = await sharedRows(before, shot, m.width, ground ? SLACK_GROUND : SLACK);
+    const start = Math.round(shot.top * rows.ratio);
+    const px = (css) => Math.max(1, Math.round(css * rows.ratio));
+    const wanted = Math.max(0, Math.min(rows.differs.length, Math.round(want * rows.ratio) - start));
+    const at = joinRow(rows, wanted, { least: px(margin / 8), drawn: drawn && px(drawn) });
+    if (at >= 0) return { row: start + at, at: shot.top + at / rows.ratio };
+    if (!ground) return null;
+    // From the row wanted on, or ending there for the first screen, whose
+    // rows end with it.
+    const over = Math.min(rows.differs.length, px(part(JOIN_SOFT)));
+    return { row: start + Math.min(wanted, rows.differs.length - over), over };
+  };
+  const join = async (before, shot) => {
+    const late = shots.length === 1;
+    const want = late ? before.top + view : before.top + step + margin;
+    const found = await joinOf(before, shot, want);
+    if (found) return Object.assign(shot, found);
+    const up = before.top + part(LOOK_BACK);
+    const each = (Date.now() - started) / taken;
+    if (looks < LOOKS_MOST && up < shot.top && timeLeft() - 30_000 > (toCome(before.top) + 2) * each) {
+      try {
+        // A first screen that fades as the page scrolls is no thing that
+        // moves: something above it has to be the same in both.
+        const higher = await take(up);
+        const place = await joinOf(before, higher, want, late ? part(0.02) : 0);
+        if (place) {
+          const top = Math.floor(place.at) - margin;
+          if (top - higher.top < view / 10) return Object.assign(higher, place);
+          const whole = await take(top);
+          return Object.assign(whole, (await joinOf(before, whole, place.at)) || { row: place.row });
+        }
+      } catch (err) {
+        if (err.moved || (cdp.closed && cdp.closed())) throw err;
+      }
+      looks++;
+    }
+    return Object.assign(shot, { row: Math.round(want * (shot.plain.width / m.width)) });
+  };
+  await clearHover(cdp, m.width, view);
   try {
     await watch(cdp);
-    for (let i = 0; i < tops.length; i++) {
-      if (i > 0 && timeLeft() < 25_000) {
+    for (let y = 0; ; ) {
+      const before = shots.at(-1);
+      if (before && timeLeft() < 25_000) {
         cut = { why: "time" };
         break;
       }
       try {
-        await evaluate(`window.scrollTo({ top: ${tops[i]}, left: 0, behavior: "instant" })`);
-        // Scroll handlers swap headers, lazy pictures get their address and
-        // fade-ins start.
-        await sleep(STEP_PAUSE_MS);
-        await evaluate(`${SET_ASIDE}(${i > 0})`);
-        const now = await metrics(cdp);
-        const top = Math.max(0, Math.min(now.scrollY, Math.max(0, now.height - m.viewportHeight)));
-        resetPictureWait(cdp, Math.min(SCREEN_WAIT_MS, Math.max(0, (timeLeft() - 30_000) / (tops.length - i) - 1_000)));
-        const shot = await capture(cdp, 0, top, m.width, Math.min(m.viewportHeight, now.height - top), scale, false);
-        shots.push({ top, png: Buffer.from(shot.data || "", "base64") });
+        const shot = await take(y);
+        shots.push(before ? await join(before, shot) : shot);
+        if (before) before.plain = null;
       } catch (err) {
         // A page too busy to answer partway down keeps the screens taken so
         // far, and says it was cut, and by what. A tab that crashed, or a
@@ -1295,6 +1577,10 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
         cut = err.cut ? { why: "time" } : { why: "failed", words: err.reason || err.message };
         break;
       }
+      const shot = shots.at(-1);
+      // The page's end, or a page that scrolls no further.
+      if (shot.top + view >= height || (before && shot.top <= before.top)) break;
+      y = Math.min(height - view, before ? shot.top + step : view - part(shot.ground ? JOIN_SOFT : JOIN_MARGIN));
     }
   } finally {
     await evaluate(PUT_BACK).catch(() => {});
@@ -1302,8 +1588,9 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   }
   // Every page has a first screen (metrics() gives a height of 1 at least),
   // which is taken or throws, so shots holds one here.
-  const joined = await joinScreens(shots, m.width, height);
   if (!cut && m.height > maxHeight) cut = { why: "limit" };
+  const end = cut && shots.length > 1 ? await gapIn(shots.at(-1), m.width, { to: height, least: GAP_LEAST }) : null;
+  const joined = await joinScreens(shots, m.width, end || height);
   return { png: joined.png, height: joined.height, truncated: Boolean(cut), cut };
 }
 
@@ -1328,6 +1615,8 @@ module.exports = {
   showsLoadingSign,
   looksEmpty,
   waitForDrawn,
+  SCENE_MS,
+  waitForScene,
   waitForFonts,
   clearHover,
   resetPictureWait,
@@ -1335,6 +1624,5 @@ module.exports = {
   capture,
   captureScreen,
   watch,
-  screenTops,
   capturePage,
 };

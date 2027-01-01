@@ -718,7 +718,8 @@ child.on("exit", (code) => process.exit(code === null ? 1 : code));
 // file, and with `moves` the page moves on to /plain a second after its
 // load; with `moves` "wheel" the home page alone moves on, to `movesTo`, at
 // the first turn of the mouse wheel, which a demo's recorder gives as it
-// walks a page it makes ready. Over HTTP/1.1, /go answers with a redirect
+// walks a page it makes ready, where that is higher than the screen, as this
+// one then is. Over HTTP/1.1, /go answers with a redirect
 // to /plain and /back with one to itself. Its page puts in its title and
 // its words what it sees of how it was opened: history.length,
 // document.referrer and the kind of navigation; its heading is a link, so
@@ -737,7 +738,7 @@ async function closingSite(root) {
   site.file = (name = "s") => `${site.at === "kept" ? "https://update.googleapis.com/" : site.at === "other" ? site.address.replace("127.0.0.1", "localhost") : site.address}${name}.${ending[site.kind]}`;
   const head = (name) => {
     const url = site.file(name);
-    const wheel = name === "s" ? `<script>addEventListener("wheel", () => location.replace(${JSON.stringify(site.movesTo)}), { once: true });</script>` : "";
+    const wheel = name === "s" ? `<style>html { height: 200vh; }</style><script>addEventListener("wheel", () => location.replace(${JSON.stringify(site.movesTo)}), { once: true });</script>` : "";
     const moves = site.moves === "wheel" ? wheel : site.moves ? '<script>addEventListener("load", () => setTimeout(() => location.replace("/plain"), 1000));</script>' : "";
     const alternate = site.alternate && name === "s" ? '<link rel="alternate" hreflang="tr" href="/p2">' : "";
     if (site.kind === "script") return `<script src="${url}"></script>${moves}${alternate}`;

@@ -201,6 +201,8 @@ const LOOKS_MOST = 20_000_000;
 const BOXES_MOST = 500;
 // How much of the screen a drawing fills on a page that is that drawing.
 const STAGE = 0.75;
+// How many buttons pinned side by side are the keys of an app.
+const KEYS_LEAST = 3;
 
 // Whether an element blurs or dims what is under it by a filter of its own, as
 // a sheet of glass does. A blur of 0 px does nothing.
@@ -355,6 +357,34 @@ function asksAboutCookies(bar, { parents, names, textOf, attributesOf, shown }) 
   return speaks && buttons > 0 && links <= LINKS_FEW;
 }
 
+// A bar at the screen's foot and as wide as it, that holds buttons and links alone,
+// each of a few words: the tabs of an app or the button a page is made for, as
+// "Start" or "Add to cart". Not one that says more than they do, as an offer and a
+// notice do, nor one that can be closed, as "Open in the app" can.
+const FOOT_WORDS = 30;
+const FOOT_SHARE = 0.2;
+const CLOSES = /^\s*(?:[×✕✖╳⨯]|x|close|dismiss|no,? thanks|not now|later)\s*$/iu;
+function isFootBar(bar, [x, y, w, h], { parents, names, textOf, attributesOf, shown }, viewportWidth, viewportHeight) {
+  if (w < viewportWidth * 0.9 || h > viewportHeight * FOOT_SHARE || x > viewportWidth * 0.1 || Math.abs(y + h - viewportHeight) > A_FEW_PIXELS) return false;
+  const last = Math.min(parents.length, bar + BAR_NODES);
+  const inside = new Map([[bar, -1]]);
+  const words = new Map();
+  for (let n = bar + 1; n < last && parents[n] >= bar; n++) {
+    const holder = inside.has(parents[n]) ? inside.get(parents[n]) : -1;
+    const attributes = attributesOf(n);
+    const control = holder >= 0 ? holder : isButton(names[n], attributes) || names[n] === "A" ? n : -1;
+    inside.set(n, control);
+    if (!shown(n)) continue;
+    if (control === n && CLOSES.test(attributes["aria-label"] || attributes.title || "")) return false;
+    const text = names[n] === "#text" ? textOf(n).replace(/\s+/g, " ").trim() : "";
+    if (!/[\p{L}\p{N}×✕✖╳⨯]/u.test(text)) continue;
+    if (control < 0) return false;
+    words.set(control, `${words.get(control) || ""} ${text}`.trim());
+  }
+  const said = [...words.values()];
+  return said.some((one) => /\p{L}{2}/u.test(one)) && said.every((one) => one.length <= FOOT_WORDS && !CLOSES.test(one) && !COOKIES.test(one));
+}
+
 // The pinned boxes of a snapshot, by the place of their nodes, with what each
 // draws, and what the page draws on the first screen outside of them, under.
 // Nothing that nobody sees is among it, as a link for screen readers or a menu
@@ -464,7 +494,9 @@ const isGlassHeader = ({ ground, pieces }, viewportHeight) => !(ground && ground
 // box is an overlay, but on a page that is one drawing, as a map, a game or an
 // editor is: it ends with the screen, and a drawing fills most of that. What such
 // an app pins over it, a panel, a dial, a scale or a layer that holds all of them, is
-// its own, but for what asks about cookies.
+// its own, but for what asks about cookies. So are three or more buttons pinned side by
+// side on a page that ends with the screen, as the keys of a game on a phone, and the
+// bar of buttons at the foot of any page (see isFootBar()).
 function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
   const screen = [0, 0, viewportWidth, viewportHeight];
   const overlays = new Map();
@@ -483,7 +515,7 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
     // A box around a dialog alone is that dialog, and one nobody sees is kept
     // ready for later.
     if (unseenAbove(node) || dialogAbove(node) || saysConsent(attributesOf(node)) || (box.things && box.dialog === box.things) || (ownBar && y + h / 2 > viewportHeight / 2 && asks(node))) overlays.set(node, box.at);
-    else if (ownBar || isPageChrome(box.at, viewportWidth, viewportHeight)) for (const one of drawn) under.push(one);
+    else if (ownBar || isPageChrome(box.at, viewportWidth, viewportHeight) || isFootBar(node, box.at, read, viewportWidth, viewportHeight)) for (const one of drawn) under.push(one);
     else {
       overlays.set(node, box.at);
       box.seen = common(box.at, screen);
@@ -506,6 +538,9 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
     return first || /^(?:SECTION|ARTICLE|LI)$/.test(names[node]) ? `${parents[node]} ${names[node]} ${first}` : "";
   };
   const onStage = () => ends && under.some(({ drawing, extent }) => drawing && seenOf(extent, viewportWidth, viewportHeight) >= STAGE * viewportWidth * viewportHeight);
+  const keys = new Map();
+  for (const [node] of ends ? told : []) if (isButton(names[node], attributesOf(node))) keys.set(parents[node], (keys.get(parents[node]) || 0) + 1);
+  const isKey = (node) => keys.get(parents[node]) >= KEYS_LEAST && isButton(names[node], attributesOf(node));
   const own = new Set();
   let looks = 0;
   let walled = false;
@@ -513,7 +548,7 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight) {
     const { seen, drawn, pieces, ground, large } = box;
     if (overlayAbove(node) || (walled && !large && seen[3] > viewportHeight * TOP_PART)) continue;
     // A wall put up over the drawing has a ground, and what stands on it comes after it.
-    const panel = !walled && !(large && ground) && onStage();
+    const panel = !walled && !(large && ground) && (onStage() || isKey(node));
     if (panel ? !large && asks(node) : box.low) continue;
     const dims = Boolean(ground) && ground.solid < 1;
     const few = large && !dims ? A_FEW : 0;
