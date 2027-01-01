@@ -47,6 +47,7 @@ test("kinds come from the address first, then from the link's words, in six lang
   assert.equal(kind("/hakkimizda"), "about");
   assert.equal(kind("/customers"), "customers");
   assert.equal(kind("/blog"), "blog");
+  for (const at of ["/journal", "/writing", "/essays", "/posts"]) assert.equal(kind(at), "blog", at);
   // An address that says nothing: the link's words decide.
   assert.equal(kind("/x", "Product"), "product");
   assert.equal(kind("/start", "How it works"), "tour");
@@ -81,6 +82,12 @@ test("sign-in, legal and other pages are left out with a reason", () => {
   assert.equal(reason("/impressum"), "legal page");
   assert.equal(reason("/company/careers"), "not a product page");
   assert.equal(reason("/contact-sales", "Contact sales"), "not a product page");
+  // Nobody shows a page that asks for money or for an address.
+  for (const at of ["/advertise", "/sponsors", "/donate", "/subscribe", "/waitlist/"]) assert.equal(reason(at), "not a product page", at);
+  assert.equal(reason("/x", "Advertise"), "not a product page");
+  // A page kept in a file is the page its name says.
+  for (const [at, why] of [["/advertise.html", "not a product page"], ["/company/contact.htm", "not a product page"], ["/login.php", "sign-in or sign-up page"], ["/privacy.html", "legal page"], ["/games.html", ""], ["/pricing.html", ""]]) assert.equal(reason(at), why, at);
+  for (const at of ["/journal/one", "/writing/one", "/essays/one"]) assert.equal(reason(at), "a single post", at);
   assert.equal(reason("/blog/first-post"), "a single post");
   assert.equal(reason("/customers/openai"), "a single post");
   assert.equal(reason("/changelog/2026-09-14-loops"), "a single post");
@@ -200,6 +207,15 @@ test("ranking: menu links first, a sitemap only as a fallback, reasons kept for 
       ["/careers", "not a product page"],
     ],
   );
+});
+
+// The list of a maker's posts was taken before the list of what they make, as its
+// address says what it is and that one's does not.
+test("ranking: a page of the menu that fits no kind goes before the blog, and a page of a kind before both", async () => {
+  const links = ["/games", "/blog", "/community", "/team-up", "/about", "/subscribe/"].map((href) => ({ href, text: href.replace(/\//g, ""), where: "header" }));
+  const { candidates, skipped } = await pick.rankLinks(links, [], { home: HOME, robots: pick.parseRobots("") });
+  assert.deepEqual(pick.visitOrder(candidates).map((c) => new URL(c.url).pathname), ["/about", "/games", "/community", "/blog", "/team-up"]);
+  assert.deepEqual(skipped.map((s) => new URL(s.url).pathname), ["/subscribe/"]);
 });
 
 // The page's key has no port: a menu's link to a page on another port of

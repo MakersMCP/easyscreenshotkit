@@ -55,7 +55,7 @@ test("picks the pages worth showing and leaves the rest out with reasons", { ski
         [2, "pricing", "/pricing", "pricing"],
         [3, "features", "/features", "product"],
         [4, "integrations", "/integrations", "integrations"],
-        [5, "blog", "/blog", "blog"],
+        [5, "changelog", "/changelog", "changelog"],
       ],
     );
     assert.equal(manifest.site, "Acme");
@@ -70,7 +70,8 @@ test("picks the pages worth showing and leaves the rest out with reasons", { ski
     assert.equal(reasons["/careers"], "not a product page");
     assert.equal(reasons["/blog/first-post"], "a single post");
     assert.ok(!seen.some((r) => r.url === "/customers"), "a page robots.txt closes is never opened");
-    assert.ok(manifest.candidates.some((c) => pathOf(c.url) === "/changelog"), "the sitemap's page is offered");
+    assert.match(manifest.pages[4].why, /sitemap/, "a page the sitemap alone names");
+    assert.ok(manifest.candidates.some((c) => pathOf(c.url) === "/blog"), "the blog is offered");
 
     // Every page on the desktop, its whole page, and the phone.
     for (const p of manifest.pages) {

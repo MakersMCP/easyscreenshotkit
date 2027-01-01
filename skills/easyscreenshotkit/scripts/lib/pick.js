@@ -106,14 +106,14 @@ const KINDS = [
   },
   {
     kind: "blog",
-    score: 15,
-    slugs: ["blog", "news", "articles", "resources", "insights", "haberler", "makaleler", "kaynaklar", "actualites", "noticias"],
-    words: ["blog", "news", "resources", "haberler", "makaleler"],
+    score: 5,
+    slugs: ["blog", "news", "articles", "journal", "writing", "essays", "posts", "resources", "insights", "haberler", "makaleler", "kaynaklar", "actualites", "noticias"],
+    words: ["blog", "news", "journal", "writing", "essays", "resources", "haberler", "makaleler"],
   },
 ];
 
 // A same-site link in the menu that fits no kind still shows a page the
-// site itself puts forward.
+// site itself puts forward, and more of what it makes than a list of its posts.
 const OTHER = { kind: "other", score: 10 };
 
 const EXCLUDED = [
@@ -138,15 +138,15 @@ const EXCLUDED = [
   },
   {
     reason: "not a product page",
-    slugs: ["careers", "career", "jobs", "job", "kariyer", "is-ilanlari", "karriere", "emplois", "carrieres", "empleo", "carreiras", "vagas", "contact", "contact-us", "contacts", "iletisim", "bize-ulasin", "kontakt", "contacto", "contato", "contatti", "support", "help", "help-center", "helpcenter", "status", "press", "newsroom", "media-kit", "brand", "brand-assets", "basin", "presse", "prensa", "imprensa", "investors", "investor-relations", "cart", "checkout", "basket", "sepet", "search", "feed", "rss", "tags", "tag", "category", "categories", "author", "authors"],
-    words: ["careers", "jobs", "contact", "contact us", "support", "help center", "status", "press", "kariyer", "iletisim", "karriere", "kontakt"],
+    slugs: ["careers", "career", "jobs", "job", "kariyer", "is-ilanlari", "karriere", "emplois", "carrieres", "empleo", "carreiras", "vagas", "contact", "contact-us", "contacts", "iletisim", "bize-ulasin", "kontakt", "contacto", "contato", "contatti", "support", "help", "help-center", "helpcenter", "status", "press", "newsroom", "media-kit", "advertise", "advertising", "werben", "sponsor", "sponsors", "sponsorship", "donate", "donation", "donations", "spenden", "bagis", "subscribe", "unsubscribe", "abonnieren", "abone-ol", "suscribirse", "waitlist", "brand", "brand-assets", "basin", "presse", "prensa", "imprensa", "investors", "investor-relations", "cart", "checkout", "basket", "sepet", "search", "feed", "rss", "tags", "tag", "category", "categories", "author", "authors"],
+    words: ["careers", "jobs", "contact", "contact us", "support", "help center", "status", "press", "advertise", "donate", "kariyer", "iletisim", "karriere", "kontakt"],
   },
 ];
 
 // Sections whose pages are single posts: the index is a page worth showing,
 // one post in it is not.
 const POST_SECTIONS = new Set([
-  "blog", "news", "articles", "article", "posts", "post", "stories", "story", "customers", "customer-stories", "case-studies",
+  "blog", "news", "articles", "article", "journal", "writing", "essays", "posts", "post", "stories", "story", "customers", "customer-stories", "case-studies",
   "case-study", "changelog", "releases", "release-notes", "updates", "docs", "documentation", "help", "guides", "guide", "learn",
   "resources", "insights", "events", "webinars", "podcast", "videos", "tutorials", "academy", "haberler", "makaleler", "duyurular",
   "kaynaklar", "musteriler", "referanslar",
@@ -160,7 +160,7 @@ const WHERE_NAME = { header: "menu link", hero: "button", body: "link", footer: 
 
 // How many pages of one kind make the first pass; a second pass takes what
 // is left when there are not enough kinds.
-const KIND_LIMIT = { product: 2 };
+const KIND_LIMIT = { product: 2, other: 2 };
 
 function segmentsOf(pathname) {
   return String(pathname || "")
@@ -187,10 +187,13 @@ function hasPhrase(words, phrase) {
 // A kind's slug may sit inside a segment ("plans-and-pricing"); a reason to
 // leave a page out only counts as a whole segment, so /features/account-sync
 // is not taken for an account page.
+// A page kept in a file has its ending in its address: /contact.html.
+const PAGE_ENDING = /\.(?:x?html?|php|aspx?|jsp)$/;
+
 function pathMatches(rule, segments, whole = false) {
   for (const segment of segments) {
     if (whole) {
-      if (rule.slugs.includes(segment)) return true;
+      if (rule.slugs.includes(segment.replace(PAGE_ENDING, ""))) return true;
       continue;
     }
     const words = segment.split(/[-_.]+/).filter(Boolean);
@@ -1312,7 +1315,8 @@ async function routeLinks(links, { home, given = home, keys = [], refuses = asyn
 }
 
 // The order to visit candidates in: the best of each kind first (two for
-// product pages), then whatever is left.
+// product pages, and two of the menu's that fit no kind, as those are two
+// different ones), then whatever is left.
 function visitOrder(candidates) {
   const counts = {};
   const first = [];
