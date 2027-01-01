@@ -1086,7 +1086,7 @@ test("a capture left out or cut short has one note: its sizes, how far it got an
       "mobile (dark), pwa-narrow (dark) and mobile-full (dark) not taken: time ran out; give more with --timeout",
       `full (dark) could not be taken: ${world}`,
       "full cut at its first 900 px: time ran out; give more with --timeout",
-      "mobile-full cut at its first 11,020 px: a whole page stops at 15,000 CSS pixels",
+      "mobile-full cut at its first 11,020 px: a whole page stops at 15,000 CSS pixels, or in a gap of its last screen before them",
       "full (dark) cut at its first 2,345 px: Unable to capture screenshot",
       "mobile not taken: the page answered 503",
       "desktop and full not taken on https://acme.com/: time ran out; give more with --timeout",

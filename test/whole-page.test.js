@@ -145,15 +145,23 @@ const scene = (ms, size = "width:100vw;height:100vh") => `<canvas id="scene" wid
     }, ${ms}));
   </script>`;
 
-test("a page that is one scene is waited for until that is drawn, 16 s at most, and no page with a small drawing waits", { skip: noBrowser, timeout: 120_000 }, async () => {
-  setTimeLimit(110_000);
+// The page's own words over all of its first screen.
+const WORDS = '<main style="position:absolute;inset:0"><h1>Acme for teams</h1><p>Less work</p></main>';
+
+test("a page that is one scene is waited for until that is drawn, 16 s at most, and no page with a small drawing waits, nor one over a ground that shows; one over a blank ground and one in a frame are given 10 s at most", { skip: noBrowser, timeout: 240_000 }, async () => {
+  setTimeLimit(220_000);
   let body = "";
-  const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A scene</title><style>body { margin: 0 }</style>${body}`) : res.writeHead(404).end()));
+  const { server, origin } = await serve((req, res) => (["/", "/frame"].includes(req.url) ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A scene</title><style>body { margin: 0 }</style>${req.url === "/" ? body : scene(4_000)}`) : res.writeHead(404).end()));
   const chrome = await launch({ guard: await guardFor(origin) });
   try {
-    for (const [what, page, drawn, least, most] of [
+    for (const [what, page, drawn, least, most, blank = false] of [
+      ["a ground drawn at once under the page's words", `${scene(0)}${WORDS}`, true, 0, 7_000],
+      ["one that stays blank", `${scene(60_000)}${WORDS}`, undefined, 9_900, 13_000],
+      ["one the pointer meets, in the hero of a page that goes on", `${scene(60_000)}<section style="height:2000px">Acme for teams</section>`, undefined, 9_900, 13_000],
+      ["a page in a frame, drawn after 4 s", '<iframe src="/frame" style="display:block;border:0;width:100vw;height:100vh"></iframe>', undefined, 4_000, 9_500],
+      ["a frame kept unseen", `<iframe src="/frame" style="position:fixed;inset:0;width:100%;height:100%;opacity:0;pointer-events:none"></iframe><h1>Acme</h1>`, undefined, 0, 3_000],
       ["a scene drawn after 11 s", scene(11_000), true, 11_000, 15_000],
-      ["the same in an element of its own kind", `<x-scene></x-scene><script>document.querySelector("x-scene").attachShadow({ mode: "open" }).innerHTML = '<canvas width="400" height="300" style="position:fixed;inset:0;width:100%;height:100%"></canvas>'</script>${scene(60_000, "width:10px;height:10px")}`, undefined, 15_900, 19_000],
+      ["the same in an element of its own kind", `<x-scene></x-scene><script>document.querySelector("x-scene").attachShadow({ mode: "open" }).innerHTML = '<canvas width="400" height="300" style="position:fixed;inset:0;width:100%;height:100%"></canvas>'</script>${scene(60_000, "width:10px;height:10px")}`, undefined, 15_900, 19_000, true],
       ["a scene drawn after 11 s under an app's panels", `${scene(11_000)}<div style="position:fixed;left:0;top:0;width:25%;height:100%;background:linear-gradient(red, blue)"></div><div style="position:fixed;right:0;top:0;width:20%;height:60%;background:linear-gradient(green, yellow)"></div>`, true, 11_000, 15_000],
       ["a small drawing", scene(60_000, "width:300px;height:150px"), undefined, 0, 3_000],
       ["a scene far down the page", `<div style="height:3000px">Acme</div>${scene(60_000)}`, undefined, 0, 3_000],
@@ -162,9 +170,10 @@ test("a page that is one scene is waited for until that is drawn, 16 s at most, 
       const tab = await openTab(chrome, SCREEN);
       const started = Date.now();
       await navigate(tab, `${origin}/`);
-      await waitForScene(tab, { started });
+      const answer = await waitForScene(tab, { started });
       const took = Date.now() - started;
       assert.ok(took >= least && took <= most, `${what}: ${took} ms`);
+      assert.equal(answer, blank, what);
       assert.equal((await tab.send("Runtime.evaluate", { expression: "window.drawn", returnByValue: true })).result.value, drawn, what);
       await closeTab(chrome, tab);
     }
@@ -189,6 +198,28 @@ test("a scene whose small picture does not come holds up no run, and a tab that 
   await waitForScene(tab(false), { started });
   assert.ok(Date.now() - started < 2_000);
   await assert.rejects(waitForScene(tab(true), { started }), /did not answer/);
+});
+
+test("a page that is a map or a game and holds no link is no loading screen, what stays pinned over it is told, and so is one not drawn yet", { skip: noBrowser, timeout: 240_000 }, async () => {
+  const pages = {
+    "/": `${scene(500)}<div style="position:fixed;right:20px;bottom:20px;width:200px;height:90px;background:#fff">0 km/h</div>`,
+    "/blank": `<a href="/" style="position:absolute;left:40px;top:40px">Acme</a>${scene(200_000)}`,
+  };
+  const { server, origin } = await serve((req, res) => (pages[req.url] ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A scene</title><style>body { margin: 0 }</style>${pages[req.url]}`) : res.writeHead(404).end()));
+  const root = tempDir();
+  try {
+    const out = path.join(root, "shots");
+    const { status, stdout, stderr } = await runCli([`${origin}/`, "--page", "/blank", "--sizes", "desktop", "--out", out, "--json"]);
+    assert.equal(status, 0, `${stderr}\n${stdout}`);
+    const notes = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8")).pages.map((page) => page.notes);
+    assert.deepEqual(notes, [
+      ["it is one drawing, as a map or a game is, so what it pins over that stays: give --hide the selector of a box that is not its own"],
+      ["the map, game or scene it is was still one color when it was taken, as one not drawn yet is: a computer with a graphics chip draws it sooner"],
+    ]);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a run's picture of a page that is one scene shows the scene, however late its first frame comes", { skip: noBrowser, timeout: 120_000 }, async () => {

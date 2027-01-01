@@ -83,7 +83,8 @@ test("sign-in, legal and other pages are left out with a reason", () => {
   assert.equal(reason("/company/careers"), "not a product page");
   assert.equal(reason("/contact-sales", "Contact sales"), "not a product page");
   // Nobody shows a page that asks for money or for an address.
-  for (const at of ["/advertise", "/sponsors", "/donate", "/subscribe", "/waitlist/"]) assert.equal(reason(at), "not a product page", at);
+  for (const at of ["/advertise", "/sponsors", "/donate", "/subscribe", "/waitlist/", "/become-a-sponsor", "/donate-now", "/company/advertise-with-us.html"]) assert.equal(reason(at), "not a product page", at);
+  assert.equal(reason("/features/subscribe-buttons"), "");
   assert.equal(reason("/x", "Advertise"), "not a product page");
   // A page kept in a file is the page its name says.
   for (const [at, why] of [["/advertise.html", "not a product page"], ["/company/contact.htm", "not a product page"], ["/login.php", "sign-in or sign-up page"], ["/privacy.html", "legal page"], ["/games.html", ""], ["/pricing.html", ""]]) assert.equal(reason(at), why, at);
@@ -216,6 +217,9 @@ test("ranking: a page of the menu that fits no kind goes before the blog, and a 
   const { candidates, skipped } = await pick.rankLinks(links, [], { home: HOME, robots: pick.parseRobots("") });
   assert.deepEqual(pick.visitOrder(candidates).map((c) => new URL(c.url).pathname), ["/about", "/games", "/community", "/blog", "/team-up"]);
   assert.deepEqual(skipped.map((s) => new URL(s.url).pathname), ["/subscribe/"]);
+  // One of them too that stands a folder down.
+  const deeper = await pick.rankLinks(["/blog", "/games/alpha", "/about"].map((href) => ({ href, text: href.slice(1), where: "header" })), [], { home: HOME, robots: pick.parseRobots("") });
+  assert.deepEqual(pick.visitOrder(deeper.candidates).map((c) => new URL(c.url).pathname), ["/about", "/games/alpha", "/blog"]);
 });
 
 // The page's key has no port: a menu's link to a page on another port of

@@ -1177,6 +1177,7 @@ test("the headings, sections, a demo's target, a frame set aside and the boxes h
   const signing = async (answer) => {
     const tab = stand({ hidden: 0, signs: 0, bad: [], big: false }, {
       "DOMSnapshot.captureSnapshot": async () => fixedBox,
+      "Page.getLayoutMetrics": () => ({ layoutViewport: { clientWidth: 1200 }, cssLayoutViewport: { clientWidth: 1200 } }),
       "DOM.getDocument": () => ({ root: { nodeId: 1 } }),
       "DOM.pushNodesByBackendIdsToFrontend": () => ({ nodeIds: [8] }),
       "DOM.resolveNode": (params) => {
@@ -1196,14 +1197,15 @@ test("the headings, sections, a demo's target, a frame set aside and the boxes h
   assert.equal(await signing(() => ({ value: true })), 1);
   assert.equal(await signing((tab) => ({ type: "string", value: `${tab.ownKey} elsewhere` })), 0);
   // The boxes hidden: two counts, the selectors given that the browser
-  // could not read, and a boolean, its answer read up to its own most.
+  // could not read, and a boolean, its answer read up to its own most. The
+  // share of the screen a drawing is met on is asked for after them.
   const tooLarge = () => Promise.reject(Object.assign(new Error("The browser's answer to DOMSnapshot.captureSnapshot is over 64 MB, too large to read."), { tooLarge: true }));
   const cleaning = stand({ hidden: "5", signs: Infinity, bad: [long, KNOWN[0], 7, "a[b"], big: "yes" }, { "DOMSnapshot.captureSnapshot": tooLarge });
-  assert.deepEqual(await clean(cleaning, { hide: ["a[b"], viewport: { width: 1200, height: 800 } }), { hidden: 0, signs: 0, unlocked: false, badSelectors: [KNOWN[0], "a[b"] });
-  assert.deepEqual(cleaning.mosts, [OWN_MOST]);
+  assert.deepEqual(await clean(cleaning, { hide: ["a[b"], viewport: { width: 1200, height: 800 } }), { hidden: 0, signs: 0, unlocked: false, badSelectors: [KNOWN[0], "a[b"], kept: 0 });
+  assert.deepEqual(cleaning.mosts, [OWN_MOST, OWN_MOST]);
   const many = Array.from({ length: 30_000 }, (_, i) => `.box-${i}-${"q".repeat(20)}`);
   const cleaningMany = stand({ hidden: 3, signs: 1, bad: many.slice(0, 2), big: false }, { "DOMSnapshot.captureSnapshot": tooLarge });
-  assert.deepEqual(await clean(cleaningMany, { hide: many, viewport: { width: 1200, height: 800 }, auto: false }), { hidden: 3, signs: 1, unlocked: false, badSelectors: many.slice(0, 2) });
+  assert.deepEqual(await clean(cleaningMany, { hide: many, viewport: { width: 1200, height: 800 }, auto: false }), { hidden: 3, signs: 1, unlocked: false, badSelectors: many.slice(0, 2), kept: 0 });
   assert.ok(cleaningMany.mosts[0] > OWN_MOST, `the hide read's most was ${cleaningMany.mosts[0]}`);
   // What a page says of itself and its links are read up to their own most.
   const info = stand({ title: "Acme" });
@@ -1213,6 +1215,41 @@ test("the headings, sections, a demo's target, a frame set aside and the boxes h
   assert.deepEqual([info.mosts, links.mosts], [[READ_INFO_MOST], [READ_LINKS_MOST]]);
   assert.ok(READ_INFO_MOST > 6 * 500 * 8_192 && READ_INFO_MOST < 32_000_000, `READ_INFO_MOST is ${READ_INFO_MOST}`);
   assert.ok(READ_LINKS_MOST > 6 * LINK_CHARACTERS && READ_LINKS_MOST < 16_000_000, `READ_LINKS_MOST is ${READ_LINKS_MOST}`);
+});
+
+// What a pinned box says is read on the run's only thread, where neither Ctrl-C nor the
+// run's time limit is heard meanwhile: a bar of 999 long texts took 29 s, and 20,000 bars,
+// each in the other, 10. Each text is read to its first 2,000 characters, and 50 bars at
+// the screen's foot. Here a tab stands in for the browser's.
+test("what the boxes a page pins say is read to its bounds: one of a thousand long texts, and thousands at the screen's foot", { timeout: 60_000 }, async () => {
+  const snapshotOf = (bars, texts, length) => {
+    const strings = ["DIV", "#text", "fixed", "auto", "1", "none", "rgb(0, 0, 0)", ...Array.from({ length: 50 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${i} `.repeat(length / 4))];
+    const nodes = { nodeName: [], parentIndex: [], backendNodeId: [], nodeValue: [], attributes: [] };
+    const layout = { nodeIndex: [], styles: [], bounds: [], paintOrders: [] };
+    const add = (name, parent, value, top) => {
+      const at = nodes.nodeName.push(name) - 1;
+      for (const [list, one] of [[nodes.parentIndex, parent], [nodes.backendNodeId, at + 1], [nodes.nodeValue, value], [nodes.attributes, []], [layout.nodeIndex, at], [layout.styles, [name ? 3 : 2, 3, 4, 6, 5, 5]], [layout.bounds, [0, top, 1200, 800 - top]], [layout.paintOrders, at]]) list.push(one);
+      return at;
+    };
+    for (let bar = 0, at = -1; bar < bars; bar++) {
+      at = add(0, at, -1, 700);
+      for (let i = 0; i < texts; i++) add(1, at, 7 + (i % 50), 720);
+    }
+    return { strings, documents: [{ nodes, layout, contentHeight: 800 }] };
+  };
+  for (const [what, snapshot] of [["one bar of 999 texts", snapshotOf(1, 999, 30_000)], ["20,000 bars", snapshotOf(20_000, 1, 12)]]) {
+    const tab = {
+      targetId: "main",
+      async send(method) {
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+        if (method === "Runtime.evaluate") return { result: { value: { hidden: 0, signs: 0, bad: [], big: false } } };
+        return method === "DOMSnapshot.captureSnapshot" ? snapshot : {};
+      },
+    };
+    const started = Date.now();
+    await clean(tab, { hide: [], viewport: { width: 1200, height: 800 } });
+    assert.ok(Date.now() - started < 5_000, `${what}: ${Date.now() - started} ms`);
+  }
 });
 
 // A page whose snapshot (DOMSnapshot) is larger than the most of it the kit
@@ -1250,8 +1287,10 @@ test("a page whose snapshot is larger than the most of it that is read shows con
   await assert.rejects(showsContent(stand(() => Promise.reject(new Error("DOMSnapshot.captureSnapshot timed out")))), /timed out/);
   asked.length = 0;
   const done = await clean(stand(tooLarge), { hide: [], viewport: { width: 1200, height: 800 } });
-  assert.deepEqual(done, { hidden: 0, signs: 0, unlocked: false, badSelectors: [] });
+  assert.deepEqual(done, { hidden: 0, signs: 0, unlocked: false, badSelectors: [], kept: 0 });
   assert.deepEqual(asked, [
+    ["Page.createIsolatedWorld", undefined],
+    ["Runtime.evaluate", OWN_MOST],
     ["Page.createIsolatedWorld", undefined],
     ["Runtime.evaluate", OWN_MOST],
     ["DOMSnapshot.captureSnapshot", SNAPSHOT_MOST],
@@ -2248,7 +2287,7 @@ test("a whole page cut at the limit says how far it got in the picture's own pix
     assert.ok(whole.cssWidth > 900 && whole.height < 15_000, JSON.stringify(whole));
     assert.ok(Math.abs(whole.height - (15_000 * whole.width) / whole.cssWidth) < 2, JSON.stringify(whole));
     const far = `cut at its first ${whole.height.toLocaleString("en-US")} px`;
-    assert.deepEqual(home.notes, [`mobile-full ${far}: a whole page stops at 15,000 CSS pixels`]);
+    assert.deepEqual(home.notes, [`mobile-full ${far}: a whole page stops at 15,000 CSS pixels, or in a gap of its last screen before them`]);
     const markdown = fs.readFileSync(path.join(dir, "SCREENSHOTS.md"), "utf8");
     assert.ok(markdown.includes(`| 01-home-mobile-full.png | 720x${whole.height} | whole page, phone, ${far} |\n`), markdown);
   } finally {

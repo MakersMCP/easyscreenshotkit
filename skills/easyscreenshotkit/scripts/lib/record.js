@@ -1547,7 +1547,7 @@ class Recorder {
     await this.sentOnUndrawn(began);
     const m = await metrics(tab);
     await walk(tab, Math.min(m.height, this.viewport.height * WALK_SCREENS));
-    await waitForScene(tab, { started: marked });
+    const blank = await waitForScene(tab, { started: marked });
     let hidden = 0;
     // A selector of hide the browser does not read as one hides nothing,
     // and the demo's notes say so (unread).
@@ -1606,7 +1606,7 @@ class Recorder {
     // site: the site's name, read as a tour and the screenshots read it.
     // t: when it comes in the video, for its title in steps.json (see
     // pageEntries() in demo.js).
-    const page = { url, title: info.title, heading: info.heading, site: siteName(info, url), lang: info.lang, description: info.description, loaded, hidden, t: this.v };
+    const page = { url, title: info.title, heading: info.heading, site: siteName(info, url), lang: info.lang, description: info.description, loaded, hidden, blank, t: this.v };
     this.pages.push(page);
     return page;
   }

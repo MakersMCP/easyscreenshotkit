@@ -531,6 +531,31 @@ test("a demo shows each page of visits one after the other, and a page a click o
   }
 });
 
+// A demo is recorded in a browser of a scale of its own, in whose pixels the clean-up
+// read the boxes of a page: what an app pins over its map was hidden as a promotion is.
+test("a demo of an app that is a map keeps the dial it pins over that, and says when the map was still one color", { skip: missing, timeout: 300_000 }, async () => {
+  const map = (drawn) => `<canvas width="400" height="300" style="display:block;width:100vw;height:100vh"></canvas><a href="/map" style="position:absolute;left:40px;top:40px">Map</a>
+    <div style="position:fixed;right:40px;bottom:40px;width:400px;height:200px;background:rgb(${TEAL})"></div>
+    <script>const on = document.querySelector("canvas").getContext("2d"); for (let i = 0; ${drawn} && i < 20; i++) { on.fillStyle = i % 2 ? "rgb(${ORANGE})" : "rgb(${PURPLE})"; on.fillRect(i * 20, 0, 20, 300); }</script>`;
+  const { server, origin } = await serve((req, res) => (["/map", "/blank"].includes(req.url) ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(req.url.slice(1), map(req.url === "/map"))) : res.writeHead(404).end("not found")));
+  const root = tempDir();
+  try {
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, "steps:\n  - visit: /map\n  - visit: /blank\n");
+    const dir = path.join(root, "demo");
+    const { manifest } = await makeDemo(origin, { dir, steps, gif: false, timeLimit: 280_000 });
+    const [shown] = manifest.pages;
+    const { width, height } = manifest.page.viewport;
+    const frame = await frameOf(path.join(dir, "demo.mp4"), (shown.start + shown.end) / 2);
+    const dial = unzoomed(frame, width - 240, height - 140);
+    assert.ok(near(dial, TEAL), `the dial: ${dial}`);
+    assert.deepEqual(manifest.notes.filter((note) => note.includes("still one color")), [`The map, game or scene at ${origin}/blank was still one color as its part of the video began, as one not drawn yet is: a computer with a graphics chip draws it sooner.`]);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // An input event on its way as the page moves on can go unanswered: Chrome
 // drops such an event with the page at times. The demo waited 30 s for the
 // answer, and its step failed in the words "Input.dispatchMouseEvent timed

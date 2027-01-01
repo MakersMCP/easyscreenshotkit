@@ -1196,7 +1196,7 @@ function captureNote(one, theme = "", on = "") {
 // captureNote()), and of a page left out as its first window took no
 // screenshot of its own (see firstLeftOut() in takeShots()).
 function leftWhy(one) {
-  return one.why === "time" ? LEFT_FOR_TIME : one.why === "limit" ? `a whole page stops at ${MAX_HEIGHT.toLocaleString("en-US")} CSS pixels` : one.words;
+  return one.why === "time" ? LEFT_FOR_TIME : one.why === "limit" ? `a whole page stops at ${MAX_HEIGHT.toLocaleString("en-US")} CSS pixels, or in a gap of its last screen before them` : one.words;
 }
 
 // Of the captures a page's first window left out (see takeOpen()), the one
@@ -1259,6 +1259,7 @@ function barredNotes(barred = []) {
 function waitNotes(result) {
   const notes = [];
   if (result.loaded === false) notes.push("still showed a loading screen after 20 s");
+  else if (result.blank) notes.push("the map, game or scene it is was still one color when it was taken, as one not drawn yet is: a computer with a graphics chip draws it sooner");
   const data = dataNote(result) || openNote(result);
   if (data) notes.push(data);
   const elsewhere = (result.unreached && result.unreached.length) || (result.filesLost || []).some((file) => file.kind === "script" || file.kind === "data");
@@ -1614,7 +1615,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
   await sleep(400);
   // A scene that has gone blank since, as one that makes itself anew for a slow
   // machine does, is given a few seconds more.
-  await waitForScene(tab, { started: Date.now() - SCENE_MS });
+  let blank = await waitForScene(tab, { started: Date.now() - SCENE_MS });
   // An app can go to another route of its own after the waits, as one
   // whose sign-in check answers late does: the address is read again, and
   // the view it went to is waited for within the same wait.
@@ -1636,6 +1637,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
     await waitForFonts(tab);
     await scrollTo(tab, 0);
     await sleep(400);
+    blank = await waitForScene(tab, { started: Date.now() - SCENE_MS });
   }
   // A page whose waits ended before it was ready, at their limit or as the
   // run's time ran short, may have had its data and drawn its content
@@ -1774,7 +1776,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
     }
   }
   if (moved()) return MOVED;
-  return { nav, info, loaded, busy, open, waited: page.busy ? BUSY_WAIT_MS : VIEW_WAIT_MS, short, links: found, shots, cleaned, left };
+  return { nav, info, loaded, busy, open, waited: page.busy ? BUSY_WAIT_MS : VIEW_WAIT_MS, short, links: found, shots, cleaned, left, blank };
 }
 
 // Writes a visit's captures as files of the page and records them.
@@ -1811,6 +1813,10 @@ function saveShots(page, result, theme, run, written) {
   }
   page.hidden = Math.max(page.hidden || 0, result.cleaned.hidden);
   if (result.cleaned.unlocked && !page.notes.includes("scroll unlocked")) page.notes.push("scroll unlocked");
+  // What an app pins over its drawing is its own, and a box that is not, as a bubble
+  // that says nothing of a chat, cannot be told from it.
+  const pinned = "it is one drawing, as a map or a game is, so what it pins over that stays: give --hide the selector of a box that is not its own";
+  if (result.cleaned.kept && !page.notes.includes(pinned)) page.notes.push(pinned);
 }
 
 // Writes the screenshots for a web app manifest, pwa/screenshots/*.png, and

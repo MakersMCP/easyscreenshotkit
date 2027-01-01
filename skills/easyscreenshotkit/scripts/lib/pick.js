@@ -106,7 +106,7 @@ const KINDS = [
   },
   {
     kind: "blog",
-    score: 5,
+    score: 4,
     slugs: ["blog", "news", "articles", "journal", "writing", "essays", "posts", "resources", "insights", "haberler", "makaleler", "kaynaklar", "actualites", "noticias"],
     words: ["blog", "news", "journal", "writing", "essays", "resources", "haberler", "makaleler"],
   },
@@ -138,6 +138,8 @@ const EXCLUDED = [
   },
   {
     reason: "not a product page",
+    // In a longer name too: /become-a-sponsor, /donate-now.
+    within: ["sponsor", "donate", "advertise", "subscribe"],
     slugs: ["careers", "career", "jobs", "job", "kariyer", "is-ilanlari", "karriere", "emplois", "carrieres", "empleo", "carreiras", "vagas", "contact", "contact-us", "contacts", "iletisim", "bize-ulasin", "kontakt", "contacto", "contato", "contatti", "support", "help", "help-center", "helpcenter", "status", "press", "newsroom", "media-kit", "advertise", "advertising", "werben", "sponsor", "sponsors", "sponsorship", "donate", "donation", "donations", "spenden", "bagis", "subscribe", "unsubscribe", "abonnieren", "abone-ol", "suscribirse", "waitlist", "brand", "brand-assets", "basin", "presse", "prensa", "imprensa", "investors", "investor-relations", "cart", "checkout", "basket", "sepet", "search", "feed", "rss", "tags", "tag", "category", "categories", "author", "authors"],
     words: ["careers", "jobs", "contact", "contact us", "support", "help center", "status", "press", "advertise", "donate", "kariyer", "iletisim", "karriere", "kontakt"],
   },
@@ -193,7 +195,8 @@ const PAGE_ENDING = /\.(?:x?html?|php|aspx?|jsp)$/;
 function pathMatches(rule, segments, whole = false) {
   for (const segment of segments) {
     if (whole) {
-      if (rule.slugs.includes(segment.replace(PAGE_ENDING, ""))) return true;
+      const name = segment.replace(PAGE_ENDING, "");
+      if (rule.slugs.includes(name) || (rule.within && name.split(/[-_.]+/).some((word) => rule.within.includes(word)))) return true;
       continue;
     }
     const words = segment.split(/[-_.]+/).filter(Boolean);

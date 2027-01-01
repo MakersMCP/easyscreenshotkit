@@ -887,6 +887,7 @@ async function recordDemo(rawUrl, options, know) {
     if (!take.frames.length) throw new Error("No frame was recorded.");
     notes.push(...refusalNotes(take));
     for (const selector of recorder.unread) notes.push(unreadNote(selector));
+    for (const url of new Set(take.pages.filter((page) => page.blank).map((page) => page.url))) notes.push(`The map, game or scene at ${shownAddress(url)} was still one color as its part of the video began, as one not drawn yet is: a computer with a graphics chip draws it sooner.`);
     if (take.slow) notes.push("A page drew slowly in this browser, so it was recorded in slow motion and played back at speed; its own animations look right, scripted ones may run fast.");
 
     // The video.

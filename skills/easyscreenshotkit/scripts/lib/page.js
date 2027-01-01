@@ -48,8 +48,9 @@ function scrollTo(cdp, top) {
 // The places across the screen, of its left edge, its middle and its right edge,
 // at which a turn of the wheel goes to the page itself. Not where a thing stands
 // that takes it: a map or a scene zooms by it, and a list, a table in a box of its
-// own or a page within the page scrolls. Turned over them as the page was walked,
-// a globe came out as a blur of one sea, and a table without its first rows. Nor
+// own or a page within the page scrolls. A large svg counts too, as a map drawn in one
+// zooms. Turned over them as the page was walked, a globe came out as a blur of one
+// sea, and a table without its first rows. Nor
 // where such a thing lies on the pointer's way over the page, turn px of it down or
 // up: a browser scrolls by the turn at once and can tell the page of it afterwards,
 // and then what came under the pointer hears it.
@@ -59,6 +60,7 @@ const WHEEL_PLACES = `((turn) => {
   const takes = (el) => {
     if (el === document.body || el === document.documentElement) return false;
     if (/^(?:canvas|iframe|object|embed|frame)$/i.test(el.tagName)) return true;
+    if (el.localName === "svg" && !el.ownerSVGElement && el.clientWidth >= innerWidth * 0.4 && el.clientHeight >= innerHeight * 0.4) return true;
     const style = getComputedStyle(el);
     return style.touchAction === "none" || (el.scrollHeight > el.clientHeight + 1 && /^(?:auto|scroll)$/.test(style.overflowY));
   };
@@ -96,7 +98,7 @@ const WHEEL_PLACES = `((turn) => {
   return places.filter((x) => !met.has(x));
 })`;
 async function wheelPlaces(cdp, width, turn) {
-  const { result } = await evaluateOwn(cdp, { expression: `${WHEEL_PLACES}(${Math.round(turn)})`, returnByValue: true }, 5_000).catch(() => ({}));
+  const { result } = await evaluateOwn(cdp, { expression: `${WHEEL_PLACES}(${Math.round(turn)})`, returnByValue: true, timeout: 4_000 }, 5_000).catch(() => ({}));
   const places = Array.isArray(result?.value) ? result.value : [];
   return places.slice(0, 3).filter((x) => typeof x === "number" && x >= 0 && x < width);
 }
@@ -188,9 +190,9 @@ async function walk(cdp, until = Infinity) {
 const SNAPSHOT_MOST = 64 * 1024 * 1024;
 
 // Whether the page shows content and not a bare loading screen: it is
-// taller than the screen, or has a link or an image. A page whose snapshot
-// is larger than SNAPSHOT_MOST is no bare loading screen either, and its
-// snapshot is not read.
+// taller than the screen, has a link or an image, or is a map, a game or a
+// page in a frame that has been drawn. A page whose snapshot is larger than
+// SNAPSHOT_MOST is no bare loading screen either, and its snapshot is not read.
 async function showsContent(cdp) {
   const m = await metrics(cdp);
   if (m.height > m.viewportHeight + 50) return true;
@@ -200,7 +202,11 @@ async function showsContent(cdp) {
   });
   if (!snap) return true;
   const names = (((snap.documents || [])[0] || {}).nodes || {}).nodeName || [];
-  return names.some((i) => snap.strings[i] === "A" || snap.strings[i] === "IMG");
+  const has = (...kinds) => names.some((i) => kinds.includes(snap.strings[i]));
+  if (has("A", "IMG")) return true;
+  const scene = has("CANVAS", "IFRAME") ? await sceneOf(cdp) : null;
+  const look = scene && (await lookAt(cdp, scene));
+  return Boolean(look && look.drawn);
 }
 
 // A single-page app can show a bare loading screen for a long time (25 s on
@@ -1084,66 +1090,146 @@ async function waitForDrawn(cdp, { limitMs = 10_000, reserveMs = 45_000, started
   }
 }
 
+// The box a map's library draws in, by the class it gives it. Leaflet lays a map out
+// of pictures side by side, so there is no drawing in it to go by.
+const MAP_CLASSES = ["leaflet-container", "gm-style", "ol-viewport", "mapboxgl-map", "maplibregl-map", "esri-view"];
+
+// On how much of the screen a visitor's pointer meets a large drawing, by points across
+// and down it: on most of it in an app that is a map, a game or a scene, of sixty sites
+// on 0.53 and more of it in each. A ground drawn under a page, as waves or dots are, lies
+// under what the page lays over it, and the pointer meets that: in all of them on none.
+// What is pinned over the drawing is looked through, as a panel and a dialog with its
+// wall are, in an element of its own kind too. The page does nothing else meanwhile, and
+// one of thousands of elements, each in the other, would take minutes: after two seconds
+// what was met so far is the answer. 0 where the page cannot be asked, and where it goes
+// on below the screen: such an app ends with that, and a hero's moving dots can be met too.
+const OPEN_LEAST = 0.25;
+const OPEN_SHARE = `((maps) => {
+  if (document.scrollingElement && document.scrollingElement.scrollHeight > innerHeight + 4) return 0;
+  const until = performance.now() + 2_000;
+  const [PLAIN, PINNED, DRAWING, NOTHING] = [0, 1, 2, 3];
+  const shares = (el) => {
+    const r = el.getBoundingClientRect();
+    return Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) >= innerWidth * innerHeight * 0.5;
+  };
+  const isDrawing = (el) => (/^(?:canvas|svg)$/i.test(el.tagName) || maps.some((name) => el.classList.contains(name))) && shares(el);
+  // What an element is or stands in: a large drawing, else something pinned. Each is
+  // looked at once, on the way up from the first point that meets what it holds.
+  const known = new Map();
+  const kindOf = (el) => {
+    const way = [];
+    let at = el;
+    for (; at && !known.has(at); at = at.parentElement || at.getRootNode().host) {
+      known.set(at, PLAIN);
+      way.push(at);
+    }
+    let kind = at ? known.get(at) : PLAIN;
+    for (const one of way.reverse()) {
+      if (kind !== DRAWING && isDrawing(one)) kind = DRAWING;
+      else if (kind === PLAIN && getComputedStyle(one).position === "fixed") kind = PINNED;
+      known.set(one, kind);
+    }
+    return kind;
+  };
+  // What stands at a point, from the top down, behind all that is pinned there.
+  const met = (root, x, y, deep) => {
+    let found = NOTHING;
+    for (const el of root.elementsFromPoint(x, y)) {
+      if (performance.now() > until) return PLAIN;
+      if (el.getRootNode() !== root) continue;
+      let kind = el.shadowRoot && deep < 20 ? met(el.shadowRoot, x, y, deep + 1) : NOTHING;
+      if (kind === NOTHING) kind = kindOf(el);
+      if (kind !== PINNED) return kind;
+      found = PINNED;
+    }
+    return found;
+  };
+  let open = 0;
+  for (let i = 0; i < 24; i++) for (let j = 0; j < 14; j++) if (met(document, ((i + 0.5) * innerWidth) / 24, ((j + 0.5) * innerHeight) / 14, 0) === DRAWING) open++;
+  return open / (24 * 14);
+})(${JSON.stringify(MAP_CLASSES)})`;
+async function openShare(cdp) {
+  const { result } = await evaluateOwn(cdp, { expression: OPEN_SHARE, returnByValue: true, timeout: 4_000 }, 5_000).catch(() => ({}));
+  return Number(result && result.value) || 0;
+}
+
 // The part of the first screen a scene takes, [left, top, width, height], where that
 // is half of it or more: its largest canvas, shown or still kept hidden, in the page
-// or in an element of its own kind. open: of points across and down it, "1" for each
-// at which the canvas itself is on top, and "0" where a panel or a word lies over it.
+// or in an element of its own kind, or a page in a frame (framed) that the pointer
+// meets. open: of points across and down it, "1" for each at which the scene itself is
+// on top, and "0" where a panel or a word lies over it.
 const SCENE_POINTS = [24, 14];
 const SCENE = `((across, down) => {
-  const canvases = [...document.querySelectorAll("canvas")];
-  for (const el of document.querySelectorAll("*")) if (el.shadowRoot) canvases.push(...el.shadowRoot.querySelectorAll("canvas"));
-  const parts = canvases.map((el) => {
+  const all = [...document.querySelectorAll("canvas, iframe")];
+  for (const el of document.querySelectorAll("*")) if (el.shadowRoot) all.push(...el.shadowRoot.querySelectorAll("canvas, iframe"));
+  const parts = all.map((el) => {
     const r = el.getBoundingClientRect();
     const [left, top] = [Math.max(r.left, 0), Math.max(r.top, 0)];
     return { el, part: [left, top, Math.max(0, Math.min(r.right, innerWidth) - left), Math.max(0, Math.min(r.bottom, innerHeight) - top)] };
   });
   const size = ({ part }) => part[2] * part[3];
-  const [most] = parts.sort((a, b) => size(b) - size(a));
-  if (!most || size(most) < innerWidth * innerHeight * 0.5) return null;
-  const { el, part } = most;
-  const root = el.getRootNode();
-  let open = "";
-  for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) open += root.elementFromPoint(part[0] + ((x + 0.5) * part[2]) / across, part[1] + ((y + 0.5) * part[3]) / down) === el ? "1" : "0";
-  return { part, open };
+  for (const { el, part } of parts.filter((one) => size(one) >= innerWidth * innerHeight * 0.5).sort((a, b) => size(b) - size(a)).slice(0, 5)) {
+    const root = el.getRootNode();
+    let open = "";
+    for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) open += root.elementFromPoint(part[0] + ((x + 0.5) * part[2]) / across, part[1] + ((y + 0.5) * part[3]) / down) === el ? "1" : "0";
+    const framed = el.localName === "iframe";
+    if (!framed || open.split("1").length > open.length / 10) return { part, open, framed };
+  }
+  return null;
 })(${SCENE_POINTS})`;
 async function sceneOf(cdp) {
-  const { result } = await evaluateOwn(cdp, { expression: SCENE, returnByValue: true }, 5_000).catch(() => ({}));
-  const { part, open } = (result && result.value) || {};
+  const { result } = await evaluateOwn(cdp, { expression: SCENE, returnByValue: true, timeout: 4_000 }, 5_000).catch(() => ({}));
+  const { part, open, framed } = (result && result.value) || {};
   if (!Array.isArray(part) || part.length !== 4 || !part.every((n) => Number.isFinite(n) && n >= 0) || !(part[2] >= 1 && part[3] >= 1)) return null;
-  return { part, open: typeof open === "string" && open.length === SCENE_POINTS[0] * SCENE_POINTS[1] ? open : "" };
+  return { part, open: typeof open === "string" && open.length === SCENE_POINTS[0] * SCENE_POINTS[1] ? open : "", framed: framed === true };
+}
+
+// A small picture of a scene: whether more than next to one color shows in it, looked
+// at where no panel of the app's lies over it, and how long it took to come. Null
+// where none came.
+const SCENE_PLAIN = 0.9;
+async function lookAt(cdp, { part: [x, y, width, height], open }) {
+  const { scrollY } = await metrics(cdp);
+  const at = Date.now();
+  const shot = await screenshot(cdp, { format: "png", clip: { x, y: y + scrollY, width, height, scale: Math.min(1, 80 / width) } }, 30_000).catch((err) => {
+    if (err.moved || (cdp.closed && cdp.closed())) throw err;
+  });
+  if (!shot) return null;
+  const took = Date.now() - at;
+  return { took, drawn: (await oneColor(Buffer.from(shot.data || "", "base64"), open, SCENE_POINTS[0])) < SCENE_PLAIN };
 }
 
 // Waits for a scene, a map, a figure in 3D or a game say, that the first screen
 // is. It comes last of all: its data is there, no request is out and no loading
 // sign is shown, and the machine still makes its first frame, for seconds where
 // it has no graphics chip. Meanwhile the screen is empty, or shows the ground that
-// stands in for the scene. So the page is given SCENE_MS from when it opened
-// (started), and SCENE_MOST_MS at most while a small picture of it is slow to
-// come, as one is that has to wait for the scene, or is next to all one color,
-// where no panel of the app's lies over it. One that does not come at all is left to
-// the picture itself, which has longer.
+// stands in for the scene. So a page that is a drawing the pointer meets (see
+// openShare()) is given SCENE_MS from when it opened (started), and SCENE_MOST_MS at
+// most while a small picture of it is slow to come, as one is that has to wait for the
+// scene, or is next to all one color. A page that only has a drawing under it, and one
+// that holds another page in a frame, are given SCENE_MS at most, and no more of it once
+// that shows: waited for as an app is, each page with a ground of dots cost 10 s. One
+// whose picture does not come at all is left to the picture itself, which has longer.
+// True where a page that is a drawing was still next to all one color at the end.
 const SCENE_MS = 10_000;
 const SCENE_MOST_MS = 16_000;
 const SCENE_QUICK_MS = 400;
-const SCENE_PLAIN = 0.9;
 async function waitForScene(cdp, { started = Date.now(), reserveMs = 45_000 } = {}) {
   let scene = await sceneOf(cdp);
-  if (!scene) return;
-  const { scrollY } = await metrics(cdp);
-  for (let quick = 0; quick < 2 || Date.now() - started < SCENE_MS; ) {
+  if (!scene) return false;
+  const app = !scene.framed && (await openShare(cdp)) >= OPEN_LEAST;
+  let blank = false;
+  for (let quick = 0; quick < 2 || (app && Date.now() - started < SCENE_MS); ) {
     const at = Date.now();
-    if (at - started >= SCENE_MOST_MS || timeLeft() <= reserveMs) return;
-    const [x, y, width, height] = scene.part;
-    const shot = await screenshot(cdp, { format: "png", clip: { x, y: y + scrollY, width, height, scale: Math.min(1, 80 / width) } }, 30_000).catch((err) => {
-      if (err.moved || (cdp.closed && cdp.closed())) throw err;
-    });
-    if (!shot) return;
-    const took = Date.now() - at;
-    const drawn = (await oneColor(Buffer.from(shot.data || "", "base64"), scene.open, SCENE_POINTS[0])) < SCENE_PLAIN;
-    quick = drawn && took <= SCENE_QUICK_MS ? quick + 1 : 0;
-    await sleep(Math.max(0, SCENE_QUICK_MS - took));
+    if (at - started >= (app ? SCENE_MOST_MS : SCENE_MS) || timeLeft() <= reserveMs) break;
+    const look = await lookAt(cdp, scene);
+    if (!look) break;
+    blank = app && !look.drawn;
+    quick = look.drawn && look.took <= SCENE_QUICK_MS ? quick + 1 : 0;
+    await sleep(Math.max(0, SCENE_QUICK_MS - look.took));
     scene = (await sceneOf(cdp)) || scene;
   }
+  return blank;
 }
 
 // Web fonts that are still on their way would be drawn in a fallback face.
@@ -1653,6 +1739,9 @@ module.exports = {
   metrics,
   scrollTo,
   walk,
+  MAP_CLASSES,
+  OPEN_LEAST,
+  openShare,
   showsContent,
   waitForContent,
   settle,
