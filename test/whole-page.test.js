@@ -154,6 +154,7 @@ test("a page that is one scene is waited for until that is drawn, 16 s at most, 
     for (const [what, page, drawn, least, most] of [
       ["a scene drawn after 11 s", scene(11_000), true, 11_000, 15_000],
       ["the same in an element of its own kind", `<x-scene></x-scene><script>document.querySelector("x-scene").attachShadow({ mode: "open" }).innerHTML = '<canvas width="400" height="300" style="position:fixed;inset:0;width:100%;height:100%"></canvas>'</script>${scene(60_000, "width:10px;height:10px")}`, undefined, 15_900, 19_000],
+      ["a scene drawn after 11 s under an app's panels", `${scene(11_000)}<div style="position:fixed;left:0;top:0;width:25%;height:100%;background:linear-gradient(red, blue)"></div><div style="position:fixed;right:0;top:0;width:20%;height:60%;background:linear-gradient(green, yellow)"></div>`, true, 11_000, 15_000],
       ["a small drawing", scene(60_000, "width:300px;height:150px"), undefined, 0, 3_000],
       ["a scene far down the page", `<div style="height:3000px">Acme</div>${scene(60_000)}`, undefined, 0, 3_000],
     ]) {
@@ -180,7 +181,7 @@ test("a scene whose small picture does not come holds up no run, and a tab that 
       if (method === "Page.captureScreenshot") throw new Error("Page.captureScreenshot did not answer");
       if (method === "Page.getLayoutMetrics") return { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 }, cssVisualViewport: { pageY: 0, clientWidth: 800, clientHeight: 600 }, cssContentSize: { height: 600 } };
       if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
-      return { result: { value: [0, 0, 800, 600] } };
+      return { result: { value: { part: [0, 0, 800, 600], open: "" } } };
     },
   });
   setTimeLimit(110_000);

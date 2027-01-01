@@ -171,15 +171,20 @@ async function plainOf(shot) {
   return shot.plain;
 }
 
-// How much of a picture, from 0 to 1, is the color most of it has.
-async function oneColor(png) {
-  const { pixels } = await plainOf({ png });
+// How much of a picture, from 0 to 1, is the color most of it has. open: a row of
+// points, across of them on each line over the whole picture, "1" for each that is
+// to count. They alone are looked at where they are a tenth of all or more.
+async function oneColor(png, open = "", across = 1) {
+  const { width, height, pixels } = await plainOf({ png });
+  const down = open.length / across;
+  const points = [...open].flatMap((one, i) => (one === "1" ? [Math.floor((((i % across) + 0.5) * width) / across) + width * Math.floor(((Math.floor(i / across) + 0.5) * height) / down)] : []));
+  const looked = open && points.length >= open.length / 10 ? points : Array.from({ length: width * height }, (_, i) => i);
   const counts = new Map();
-  for (let x = 0; x < pixels.length; x += 3) {
-    const color = ((pixels[x] >> 3) << 10) | ((pixels[x + 1] >> 3) << 5) | (pixels[x + 2] >> 3);
+  for (const i of looked) {
+    const color = ((pixels[i * 3] >> 3) << 10) | ((pixels[i * 3 + 1] >> 3) << 5) | (pixels[i * 3 + 2] >> 3);
     counts.set(color, (counts.get(color) || 0) + 1);
   }
-  return (Math.max(0, ...counts.values()) * 3) / pixels.length;
+  return Math.max(0, ...counts.values()) / looked.length;
 }
 
 // Whether a row of pixels is one color all across.

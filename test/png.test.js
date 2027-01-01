@@ -358,6 +358,12 @@ test("a page that goes on is cut in the widest gap of its last screen, one acros
 test("how much of a picture is one color", async () => {
   assert.equal(await oneColor(pngOf(10, 10, () => [20, 20, 20])), 1);
   assert.equal(await oneColor(pngOf(10, 10, (x, y) => (y < 3 ? [x * 25, 0, 0] : [20, 20, 20]))), 0.7);
+  // Five points on each of two lines: those of the lower one alone, all of them,
+  // and too few to go by.
+  const half = pngOf(10, 10, (x, y) => (y < 5 ? [x * 25, 0, 0] : [20, 20, 20]));
+  assert.equal(await oneColor(half, "0000011111", 5), 1);
+  assert.equal(await oneColor(half, "1111111111", 5), 0.5);
+  assert.equal(await oneColor(half, "0000000000", 5), 0.5);
 });
 
 test("the source, the time and the tool go into the PNG as UTF-8 text, and the image stays readable", () => {

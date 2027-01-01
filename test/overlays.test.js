@@ -281,7 +281,7 @@ test("a step's target under a wall a component holds is told as covered, where t
   });
 });
 
-test("the walk down a page ends at its top once the page stands there: on one that eases its own scrolling, with a list at its left edge that takes the turns of the wheel", { skip: noBrowser, timeout: 60_000 }, async () => {
+test("the walk down a page ends at its top once the page stands there: on one that eases its own scrolling, with a list at its left edge that takes the turns of the wheel", { skip: noBrowser, timeout: 90_000 }, async () => {
   const list = `<div id="list" style="position:fixed;left:0;top:0;bottom:0;width:200px;overflow:auto;overscroll-behavior:contain;background:#eee">${"<p>Item</p>".repeat(200)}</div>`;
   // Its own scrolling takes about two seconds to come to rest, and goes on
   // from where it was when somebody else scrolls the page.
@@ -298,8 +298,11 @@ test("the walk down a page ends at its top once the page stands there: on one th
       requestAnimationFrame(step);
     })();
   </script>`;
+  // The same on a machine that makes few frames: its last pixel takes 4 s.
+  const slow = eased.replace("let to = 0,", "let until = 0, to = 0,").replace("if (Math.abs(to - at) <= 0.5) at = to;", "if (Math.abs(to - at) <= 1) { until ||= performance.now() + (to ? 0 : 4000); at = performance.now() < until ? to + 1 : to; if (at === to) until = 0; }");
+  assert.ok(slow.includes("until ||="));
   await withTab(async ({ tab, ask, show }) => {
-    for (const [what, body] of [["a plain page", ""], ["a list at its left edge", list], ["its own scrolling", eased], ["both", list + eased]]) {
+    for (const [what, body] of [["a plain page", ""], ["a list at its left edge", list], ["its own scrolling", eased], ["both", list + eased], ["its last pixel slow", slow]]) {
       await show(page(`${body}${TOP}${MORE}${MORE}${MORE}`));
       await walk(tab);
       const at = (await metrics(tab)).scrollY;
@@ -311,21 +314,28 @@ test("the walk down a page ends at its top once the page stands there: on one th
 
 // A turn of the wheel goes to what stands under the pointer: on a page that is a
 // map it zooms, in a scene it moves along, and over a table in a box of its own it
-// scrolls that table, which the picture then shows from its middle.
+// scrolls that table, which the picture then shows from its middle. On a Mac a page
+// that had gone to its top by the turn heard of it there, over what stands there
+// across its whole width, so a script takes it over such a thing. up: whether the
+// wheel was turned up.
 test("the walk turns the wheel over no drawing, frame or list, and not at all on a page that ends with the screen, and still goes down a page they fill", { skip: noBrowser, timeout: 90_000 }, async () => {
-  const count = '<script>window.turns = 0; window.deepest = 0; for (const el of document.querySelectorAll("canvas, #list")) el.addEventListener("wheel", () => turns++); addEventListener("scroll", () => { deepest = Math.max(deepest, scrollY); });</script>';
+  const count = '<script>window.turns = 0; window.ups = 0; window.deepest = 0; for (const el of document.querySelectorAll("canvas, #list")) el.addEventListener("wheel", () => turns++); addEventListener("wheel", (event) => { if (event.deltaY < 0) ups++; }, { passive: true }); addEventListener("scroll", () => { deepest = Math.max(deepest, scrollY); });</script>';
   const table = (width) => `<div id="list" style="margin:0 auto;width:${width}px;height:800px;overflow:auto;background:#eee">${"<p>Row</p>".repeat(200)}</div>`;
   await withTab(async ({ tab, ask, show }) => {
-    for (const [what, body, goesTo] of [
-      ["a map that is the whole page", '<canvas style="display:block;width:100vw;height:100vh"></canvas>', 0],
-      ["a map that fills each screen of a long page", '<canvas style="display:block;width:100%;height:4000px"></canvas>', 3100],
-      ["a table in the middle of a long page", `${table(900)}${TOP}${MORE}`, 2500],
-      ["one as wide as the page", `${table(1600)}${TOP}${MORE}`, 2500],
+    for (const [what, body, goesTo, up] of [
+      ["a map that is the whole page", '<canvas style="display:block;width:100vw;height:100vh"></canvas>', 0, false],
+      ["a map that fills each screen of a long page", '<canvas style="display:block;width:100%;height:4000px"></canvas>', 3100, false],
+      ["a table in the middle of a long page", `${table(900)}${TOP}${MORE}`, 2500, true],
+      ["one as wide as the page", `${table(1600)}${TOP}${MORE}`, 2500, false],
+      ["one in an element of its own kind", `<x-table></x-table><script>document.querySelector("x-table").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(table(1600)).replaceAll("</", "<\\/")};</script>${TOP}${MORE}`, 2500, false],
+      ["a list pinned to the page's side", `<div id="list" style="position:fixed;left:0;top:0;bottom:0;width:200px;overflow:auto;background:#eee">${"<p>Row</p>".repeat(200)}</div>${TOP}${MORE}${MORE}`, 2500, true],
+      // It goes one section a turn of the wheel, up too, and stands then.
+      ["a table in the last section but one of a page that goes by sections", `${"<section></section>".repeat(2)}<section>${table(900)}</section><section></section><style>section { height: 900px }</style><script>addEventListener("wheel", (event) => { event.preventDefault(); scrollBy({ top: Math.sign(event.deltaY) * 900, behavior: "instant" }); }, { passive: false });</script>`, 2700, true],
     ]) {
       await show(page(`${body}${count}`));
       await walk(tab);
       const { scrollY, height } = await metrics(tab);
-      assert.deepEqual([await ask("turns"), await ask('document.querySelector("#list")?.scrollTop || 0'), scrollY], [0, 0, 0], what);
+      assert.deepEqual([await ask("turns"), await ask('document.querySelector("#list")?.scrollTop || 0'), scrollY, await ask("ups > 0")], [0, 0, 0, up], what);
       assert.ok((await ask("deepest")) >= Math.min(goesTo, height - 900) - 2, `${what}: down to ${await ask("deepest")} of ${height}`);
     }
   });

@@ -194,9 +194,10 @@ function descendants(pid) {
 // the target it was attached by. holdMs: how long the answer to each input
 // event is held before it goes on, so that a frame's move a moment after
 // the answer came, which the browser tells only once the frame has moved,
-// still drops it. Returns the wrapper to set CHROME_PATH to, and dropped():
-// what it dropped, a line each.
-function relayBrowser(root, browser, { holdMs = 0 } = {}) {
+// still drops it; with `only` that of events of this one type alone, as a click
+// comes after dozens of moves of the mouse. Returns the wrapper to set CHROME_PATH
+// to, and dropped(): what it dropped, a line each.
+function relayBrowser(root, browser, { holdMs = 0, only = "" } = {}) {
   const script = path.join(root, "relay.js");
   const log = path.join(root, "dropped.log");
   fs.writeFileSync(
@@ -254,7 +255,7 @@ split(child.stdio[4], (text) => {
   }
   if (inputs.has(msg.id)) {
     if (dropped.has(msg.id)) return void inputs.delete(msg.id);
-    if (${Number(holdMs)} > 0) {
+    if (${Number(holdMs)} > 0 && inputs.get(msg.id).what.endsWith(${JSON.stringify(only)})) {
       setTimeout(() => {
         inputs.delete(msg.id);
         if (!dropped.has(msg.id)) toKit.write(text + "\\0");

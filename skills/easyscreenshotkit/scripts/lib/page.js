@@ -49,38 +49,70 @@ function scrollTo(cdp, top) {
 // at which a turn of the wheel goes to the page itself. Not where a thing stands
 // that takes it: a map or a scene zooms by it, and a list, a table in a box of its
 // own or a page within the page scrolls. Turned over them as the page was walked,
-// a globe came out as a blur of one sea, and a table without its first rows.
-const WHEEL_PLACES = `(() => {
+// a globe came out as a blur of one sea, and a table without its first rows. Nor
+// where such a thing lies on the pointer's way over the page, turn px of it down or
+// up: a browser scrolls by the turn at once and can tell the page of it afterwards,
+// and then what came under the pointer hears it.
+const WHEEL_PLACES = `((turn) => {
   const y = innerHeight / 2;
-  const free = (x) => {
+  const around = (el) => el.parentElement || el.getRootNode().host;
+  const takes = (el) => {
+    if (el === document.body || el === document.documentElement) return false;
+    if (/^(?:canvas|iframe|object|embed|frame)$/i.test(el.tagName)) return true;
+    const style = getComputedStyle(el);
+    return style.touchAction === "none" || (el.scrollHeight > el.clientHeight + 1 && /^(?:auto|scroll)$/.test(style.overflowY));
+  };
+  const under = (x) => {
     let el = document.elementFromPoint(x, y);
     for (let inner = el; inner && inner.shadowRoot; ) {
       inner = inner.shadowRoot.elementFromPoint(x, y);
       if (!inner || inner === el) break;
       el = inner;
     }
-    for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement || el.getRootNode().host) {
-      if (/^(?:canvas|iframe|object|embed|frame)$/i.test(el.tagName)) return false;
-      const style = getComputedStyle(el);
-      if (style.touchAction === "none" || (el.scrollHeight > el.clientHeight + 1 && /^(?:auto|scroll)$/.test(style.overflowY))) return false;
-    }
+    return el;
+  };
+  const free = (x) => {
+    for (let el = under(x); el; el = around(el)) if (takes(el)) return false;
     return true;
   };
-  return [8, Math.floor(innerWidth / 2), document.documentElement.clientWidth - 9].filter(free);
-})()`;
-async function wheelPlaces(cdp, width) {
-  const { result } = await evaluateOwn(cdp, { expression: WHEEL_PLACES, returnByValue: true }, 5_000).catch(() => ({}));
+  // What is pinned to the screen does not come under the pointer by a turn.
+  const pinned = (el) => {
+    for (; el; el = around(el)) if (getComputedStyle(el).position === "fixed") return true;
+    return false;
+  };
+  const places = [8, Math.floor(innerWidth / 2), document.documentElement.clientWidth - 9].filter(free);
+  const [from, to] = turn < 0 ? [y + Math.max(turn, -scrollY), y] : [y, y + turn];
+  const met = new Set();
+  const look = (root) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) look(el.shadowRoot);
+      const r = el.getBoundingClientRect();
+      if (r.height < 2 || r.bottom <= from || r.top >= to) continue;
+      const over = places.filter((x) => !met.has(x) && r.left <= x && r.right > x);
+      if (over.length && takes(el) && !pinned(el)) for (const x of over) met.add(x);
+    }
+  };
+  if (places.length) look(document);
+  return places.filter((x) => !met.has(x));
+})`;
+async function wheelPlaces(cdp, width, turn) {
+  const { result } = await evaluateOwn(cdp, { expression: `${WHEEL_PLACES}(${Math.round(turn)})`, returnByValue: true }, 5_000).catch(() => ({}));
   const places = Array.isArray(result?.value) ? result.value : [];
   return places.slice(0, 3).filter((x) => typeof x === "number" && x >= 0 && x < width);
 }
 
 // Back to the top in one turn of the wheel, from the left edge where it can be,
 // as nothing opens under the pointer there, and, where the page is not there
-// then, from the next such place. A page neither brings there is sent there by a
+// then, from the next such place, which is looked for anew, as other things stand
+// there once the page has moved. A page neither brings there is sent there by a
 // script.
 async function toTop(cdp, { width, height, viewportHeight }) {
-  for (const x of (await wheelPlaces(cdp, width)).slice(0, 2)) {
-    await wheel(cdp, x, Math.floor(viewportHeight / 2), -(height + viewportHeight));
+  const turn = -(height + viewportHeight);
+  for (const turned = []; turned.length < 2; ) {
+    const x = (await wheelPlaces(cdp, width, turn)).find((place) => !turned.includes(place));
+    if (x === undefined) break;
+    turned.push(x);
+    await wheel(cdp, x, Math.floor(viewportHeight / 2), turn);
     if (await comesToTop(cdp)) return;
   }
   await scrollTo(cdp, 0);
@@ -90,15 +122,19 @@ async function toTop(cdp, { width, height, viewportHeight }) {
 // Whether the page comes to its top, by itself or by the wheel's last turn:
 // one that snaps or eases its scrolling is on its way for some time, and one
 // sent to its top meanwhile went on from where it was, and was taken there.
-// Asked until it stands still, TOP_WAIT_MS at most.
+// Asked until it says the same three times, as a busy machine can have no new
+// frame between two looks, TOP_WAIT_MS at most. One within a tenth of a screen of
+// its top is given all of that: an eased page goes its last pixel slowest.
 const TOP_WAIT_MS = 5_000;
 async function comesToTop(cdp) {
   await sleep(600);
   let last = Infinity;
+  let same = 0;
   for (const end = Date.now() + TOP_WAIT_MS; ; ) {
-    const { scrollY } = await metrics(cdp);
+    const { scrollY, viewportHeight } = await metrics(cdp);
     if (scrollY <= 0) return true;
-    if (scrollY === last || Date.now() >= end) return false;
+    same = scrollY === last ? same + 1 : 0;
+    if (Date.now() >= end || (same >= 2 && scrollY > viewportHeight / 10)) return false;
     last = scrollY;
     await sleep(250);
   }
@@ -124,7 +160,7 @@ async function walk(cdp, until = Infinity) {
     if (m.scrollY + m.viewportHeight >= Math.min(m.height, until) - 2) break;
     walked = true;
     const before = m.scrollY;
-    const [x] = await wheelPlaces(cdp, m.width);
+    const [x] = await wheelPlaces(cdp, m.width, step);
     if (x !== undefined) {
       await wheel(cdp, x, midY, step);
       await sleep(WALK_PAUSE_MS);
@@ -1050,18 +1086,32 @@ async function waitForDrawn(cdp, { limitMs = 10_000, reserveMs = 45_000, started
 
 // The part of the first screen a scene takes, [left, top, width, height], where that
 // is half of it or more: its largest canvas, shown or still kept hidden, in the page
-// or in an element of its own kind.
-const SCENE = `(() => {
+// or in an element of its own kind. open: of points across and down it, "1" for each
+// at which the canvas itself is on top, and "0" where a panel or a word lies over it.
+const SCENE_POINTS = [24, 14];
+const SCENE = `((across, down) => {
   const canvases = [...document.querySelectorAll("canvas")];
   for (const el of document.querySelectorAll("*")) if (el.shadowRoot) canvases.push(...el.shadowRoot.querySelectorAll("canvas"));
   const parts = canvases.map((el) => {
     const r = el.getBoundingClientRect();
     const [left, top] = [Math.max(r.left, 0), Math.max(r.top, 0)];
-    return [left, top, Math.max(0, Math.min(r.right, innerWidth) - left), Math.max(0, Math.min(r.bottom, innerHeight) - top)];
+    return { el, part: [left, top, Math.max(0, Math.min(r.right, innerWidth) - left), Math.max(0, Math.min(r.bottom, innerHeight) - top)] };
   });
-  const [most] = parts.sort((a, b) => b[2] * b[3] - a[2] * a[3]);
-  return most && most[2] * most[3] >= innerWidth * innerHeight * 0.5 ? most : null;
-})()`;
+  const size = ({ part }) => part[2] * part[3];
+  const [most] = parts.sort((a, b) => size(b) - size(a));
+  if (!most || size(most) < innerWidth * innerHeight * 0.5) return null;
+  const { el, part } = most;
+  const root = el.getRootNode();
+  let open = "";
+  for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) open += root.elementFromPoint(part[0] + ((x + 0.5) * part[2]) / across, part[1] + ((y + 0.5) * part[3]) / down) === el ? "1" : "0";
+  return { part, open };
+})(${SCENE_POINTS})`;
+async function sceneOf(cdp) {
+  const { result } = await evaluateOwn(cdp, { expression: SCENE, returnByValue: true }, 5_000).catch(() => ({}));
+  const { part, open } = (result && result.value) || {};
+  if (!Array.isArray(part) || part.length !== 4 || !part.every((n) => Number.isFinite(n) && n >= 0) || !(part[2] >= 1 && part[3] >= 1)) return null;
+  return { part, open: typeof open === "string" && open.length === SCENE_POINTS[0] * SCENE_POINTS[1] ? open : "" };
+}
 
 // Waits for a scene, a map, a figure in 3D or a game say, that the first screen
 // is. It comes last of all: its data is there, no request is out and no loading
@@ -1069,29 +1119,30 @@ const SCENE = `(() => {
 // it has no graphics chip. Meanwhile the screen is empty, or shows the ground that
 // stands in for the scene. So the page is given SCENE_MS from when it opened
 // (started), and SCENE_MOST_MS at most while a small picture of it is slow to
-// come, as one is that has to wait for the scene, or is next to all one color.
-// One that does not come at all is left to the picture itself, which has longer.
+// come, as one is that has to wait for the scene, or is next to all one color,
+// where no panel of the app's lies over it. One that does not come at all is left to
+// the picture itself, which has longer.
 const SCENE_MS = 10_000;
 const SCENE_MOST_MS = 16_000;
 const SCENE_QUICK_MS = 400;
 const SCENE_PLAIN = 0.9;
 async function waitForScene(cdp, { started = Date.now(), reserveMs = 45_000 } = {}) {
-  const { result } = await evaluateOwn(cdp, { expression: SCENE, returnByValue: true }, 5_000).catch(() => ({}));
-  const part = result && result.value;
-  if (!Array.isArray(part) || part.length !== 4 || !part.every((n) => Number.isFinite(n) && n >= 0) || !(part[2] >= 1 && part[3] >= 1)) return;
+  let scene = await sceneOf(cdp);
+  if (!scene) return;
   const { scrollY } = await metrics(cdp);
-  const clip = { x: part[0], y: part[1] + scrollY, width: part[2], height: part[3], scale: Math.min(1, 80 / part[2]) };
   for (let quick = 0; quick < 2 || Date.now() - started < SCENE_MS; ) {
     const at = Date.now();
     if (at - started >= SCENE_MOST_MS || timeLeft() <= reserveMs) return;
-    const shot = await screenshot(cdp, { format: "png", clip }, 30_000).catch((err) => {
+    const [x, y, width, height] = scene.part;
+    const shot = await screenshot(cdp, { format: "png", clip: { x, y: y + scrollY, width, height, scale: Math.min(1, 80 / width) } }, 30_000).catch((err) => {
       if (err.moved || (cdp.closed && cdp.closed())) throw err;
     });
     if (!shot) return;
     const took = Date.now() - at;
-    const drawn = (await oneColor(Buffer.from(shot.data || "", "base64"))) < SCENE_PLAIN;
+    const drawn = (await oneColor(Buffer.from(shot.data || "", "base64"), scene.open, SCENE_POINTS[0])) < SCENE_PLAIN;
     quick = drawn && took <= SCENE_QUICK_MS ? quick + 1 : 0;
     await sleep(Math.max(0, SCENE_QUICK_MS - took));
+    scene = (await sceneOf(cdp)) || scene;
   }
 }
 
