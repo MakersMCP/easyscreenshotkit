@@ -8,6 +8,8 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { findChrome } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
+const { metrics, walk, scrollTo } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { tempProblem, missingOnCi } = require("./helpers");
 const { wholeOf, BLOCK, blocks, sameColor, colorsOf, BLUE, YELLOW, RED, GREY, box, span, blocksAt } = require("./whole-helpers");
 
@@ -103,4 +105,31 @@ test("the picture of a story that sticks while its words go by over it lies behi
 
   const stacked = await wholeOf([RED, YELLOW, BLUE, GREY].map((color) => `<section style="position:sticky;top:0;height:100vh;background:rgb(${color})"></section>`).join(""));
   assert.deepEqual([stacked.height, ...[RED, YELLOW, BLUE, GREY].map((color) => span(stacked, color))], [2400, [0, 600, 600], [600, 1200, 600], [1200, 1800, 600], [1800, 2400, 600]]);
+});
+
+// A phone page whose tag zooms it in: the screen shows a part of it, which the wheel moves
+// within the page where no script's scroll does.
+test("a phone page its tag zooms in comes whole from its top, wherever the wheel has left the part of it the screen shows, and a walk ends at its top", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const screen = { width: 360, height: 640, scale: 1, mobile: true, touch: true, agent: "android" };
+  const zoomed = `<meta name="viewport" content="width=device-width, initial-scale=2">`;
+  const png = await wholeOf(`${zoomed}${blocks(20)}`, undefined, {
+    screen,
+    first: async (tab) => {
+      await tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 90, y: 160, deltaX: 0, deltaY: 900 });
+      await sleep(700);
+      await scrollTo(tab, 0);
+      assert.ok((await metrics(tab)).scrollY > 200, "the wheel has moved it");
+    },
+  });
+  assert.deepEqual([png.width, png.height], [360, 2000]);
+  for (const x of [5, 355]) blocksAt(png, `at ${x}`, 0, 20, { x });
+  // The way back to the top is a script's where the wheel would meet a drawing.
+  await wholeOf(`${zoomed}<canvas style="display:block;width:100%;height:400px"></canvas>${blocks(20)}`, undefined, {
+    screen,
+    first: async (tab) => {
+      await walk(tab);
+      const { scrollY, zoom } = await metrics(tab);
+      assert.deepEqual([scrollY, zoom], [0, 2]);
+    },
+  });
 });

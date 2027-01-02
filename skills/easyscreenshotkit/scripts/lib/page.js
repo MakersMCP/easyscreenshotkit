@@ -103,6 +103,17 @@ async function wheelPlaces(cdp, width, turn) {
   return places.slice(0, 3).filter((x) => typeof x === "number" && x >= 0 && x < width);
 }
 
+// A phone page whose tag zooms it in shows a part of its width, and of its screen. The
+// wheel moves that part within the page and no script's scroll does, so a page sent to
+// its top could go on showing what lies lower; and a slow computer had not drawn what
+// lies beside it, which was white in the whole page's picture. At the scale all of its
+// width fits in there is no such part. Gives the page's sizes then.
+async function showWidth(cdp, m) {
+  if (m.visualWidth >= m.width - 1) return m;
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: (m.zoom * m.visualWidth) / m.width });
+  return metrics(cdp);
+}
+
 // Back to the top in one turn of the wheel, from the left edge where it can be,
 // as nothing opens under the pointer there, and, where the page is not there
 // then, from the next such place, which is looked for anew, as other things stand
@@ -117,7 +128,10 @@ async function toTop(cdp, { width, height, viewportHeight }) {
     await wheel(cdp, x, Math.floor(viewportHeight / 2), turn);
     if (await comesToTop(cdp)) return;
   }
+  const m = await metrics(cdp);
+  const all = await showWidth(cdp, m);
   await scrollTo(cdp, 0);
+  if (all !== m) await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: m.zoom });
   await comesToTop(cdp);
 }
 
@@ -2179,7 +2193,7 @@ const SLACK_GROUND = 2;
 // keeps it busy, took all there was, and the phone's first screen was left out for it: while
 // others wait, no screen is begun that would take longer than what is left.
 async function capturePage(cdp, { scale = 1, maxHeight = 15_000, keepMs = 0 } = {}) {
-  const m = await metrics(cdp);
+  const m = await showWidth(cdp, await metrics(cdp));
   // Where the page ends, and the picture, in px of the page as it stood at its
   // first screen, and how far what is on the screen has moved up since.
   let whole = m.height;
