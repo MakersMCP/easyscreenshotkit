@@ -1332,9 +1332,11 @@ const SCENE = `((across, down) => {
   }
   return null;
 })(${SCENE_POINTS})`;
+// Null where the page has none, undefined where it was too busy to say.
 async function sceneOf(cdp) {
   const { result } = await evaluateOwn(cdp, { expression: SCENE, returnByValue: true, timeout: 4_000 }, 5_000).catch(() => ({}));
-  const { part, open, framed } = (result && result.value) || {};
+  if (!result) return undefined;
+  const { part, open, framed } = result.value || {};
   if (!Array.isArray(part) || part.length !== 4 || !part.every((n) => Number.isFinite(n) && n >= 0) || !(part[2] >= 1 && part[3] >= 1)) return null;
   return { part, open: typeof open === "string" && open.length === SCENE_POINTS[0] * SCENE_POINTS[1] ? open : "", framed: framed === true };
 }
@@ -1422,6 +1424,9 @@ async function waitForScene(cdp, { started = Date.now(), reserveMs = 45_000, lea
     await sleep(500);
     scene = await sceneOf(cdp);
   }
+  // One that came between the two questions: the panels were no longer alone. A page too
+  // busy to answer the first is not asked again, which cost it 5 s more in each window.
+  if (scene === null) scene = await sceneOf(cdp);
   if (!scene) {
     learned.none = learned.none || (waited && Date.now() - started >= SCENE_MS);
     return false;

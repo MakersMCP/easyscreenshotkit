@@ -192,6 +192,36 @@ test("a canvas an app puts in or shows some seconds after its panels is waited f
   );
 });
 
+test("a canvas that comes between the two questions of that wait, whether there is a scene and whether the panels are alone, is waited for like any other", { skip: noBrowser, timeout: 60_000 }, async () => {
+  setTimeLimit(110_000);
+  await withBodies([["put in between them", `${SPEED}<script>window.put = () => { const el = document.createElement("canvas"); el.width = 400; el.height = 300; el.style = "display:block;width:100vw;height:100vh"; document.body.append(el); ${DRAW} };</script>`]], async (tab) => {
+    let put = 0;
+    const between = Object.create(tab);
+    between.send = async (method, params, ...rest) => {
+      // The second question alone asks for the page's animations.
+      if (method === "Runtime.evaluate" && params.expression.includes("getAnimations") && !put++) await tab.send("Runtime.evaluate", { expression: "put()" });
+      return tab.send(method, params, ...rest);
+    };
+    const began = Date.now();
+    assert.equal(await waitForScene(between, { started: began - 8_000, learned: {} }), false);
+    assert.ok(put > 0 && Date.now() - began >= 1_900, `after ${Date.now() - began} ms`);
+  });
+  // A page too busy to say whether it has one is asked once: each such question took 5 s.
+  for (const [what, answers, times] of [["it says it has none", true, 2], ["it does not answer", false, 1]]) {
+    await withBodies([[what, "<main><h1>Acme for teams</h1><p>Less work</p></main>"]], async (tab) => {
+      let asked = 0;
+      const busy = Object.create(tab);
+      busy.send = (method, params, ...rest) => {
+        if (method !== "Runtime.evaluate" || !params.expression.includes("elementsFromPoint")) return tab.send(method, params, ...rest);
+        asked++;
+        return answers ? tab.send(method, params, ...rest) : Promise.reject(Object.assign(new Error("Runtime.evaluate timed out"), { timedOut: true }));
+      };
+      assert.equal(await waitForScene(busy, { learned: {} }), false);
+      assert.equal(asked, times, what);
+    });
+  }
+});
+
 test("a run given the home page by the name of its file takes it once, where the site has nothing at its root too", { skip: noBrowser, timeout: 150_000 }, async () => {
   const links = ["/", "/index.html", "/pricing.html", "/about.html"].map((href) => `<a href="${href}">${href === "/" ? "Home" : href.slice(1, -5)}</a>`).join(" ");
   const pages = Object.fromEntries(["index", "pricing", "about"].map((name) => [`/${name}.html`, page(`Acme ${name}`, `<nav>${links}</nav><h1>Acme ${name}</h1><p>Words of ${name}</p>`)]));
