@@ -1755,7 +1755,7 @@ async function takeOpen(tab, nav, page, group, theme, ctx, { check, links, route
       const wide = Math.min(fit, Math.max(1, group.device.width / m.width));
       let whole;
       try {
-        whole = await capturePage(tab, { scale: (shot.scale / group.device.scale) * wide, maxHeight: Math.floor(MAX_HEIGHT / Math.max(1, wide)) });
+        whole = await capturePage(tab, { scale: (shot.scale / group.device.scale) * wide, maxHeight: Math.floor(MAX_HEIGHT / Math.max(1, wide)), keepMs: ctx.keepAfter(group, theme) });
       } catch (err) {
         if (err.moved) {
           if (retake) return MOVED;
@@ -2086,6 +2086,10 @@ async function takeSite(rawUrl, options) {
   // named once in the notes (see visit()). scenes: what the waits for a scene
   // learned (see waitForScene()).
   const ctx = { lang, hide, reducedMotion, clean: tidy, pwaTheme: pwa ? themes[0] : "", captureMs: reserveOf(CAPTURE_MS, timeLimit), unread: new Set(), scenes: {} };
+  // What of the run's time the windows of a page that come after one still need, two
+  // at a time as they are taken: its whole page leaves them that.
+  const inTurn = themes.flatMap((its) => groups.filter((group) => sizesOf(group, its, ctx).length).map((group) => ({ group, its })));
+  ctx.keepAfter = (group, theme) => Math.ceil((inTurn.length - 1 - inTurn.findIndex((one) => one.group === group && one.its === theme)) / 2) * windowMs;
   const notes = [...fragments];
   // The style sheets and fonts the site answered with an error status.
   const missing = missingFiles();

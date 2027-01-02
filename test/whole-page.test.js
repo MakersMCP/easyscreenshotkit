@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
+const { takeShots } = require("../skills/easyscreenshotkit/scripts/lib/shots");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { setTimeLimit, sleep } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { waitForScene, SCENE_MS } = require("../skills/easyscreenshotkit/scripts/lib/page");
@@ -226,6 +227,43 @@ test("a run's picture of a page that is one scene shows the scene, however late 
     const png = readPng(fs.readFileSync(path.join(out, "01-home-desktop.png")));
     assert.ok(sameColor(png.pixel(1600, 900).slice(0, 3), [120, 200, 40], 20), `${png.pixel(1600, 900)}`);
   } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A page that its own script keeps busy takes a minute for each screen of its whole page.
+// Here the run's clock goes on by one as the page comes to the next on its second way
+// down, the first being the walk before the pictures.
+test("a whole page that takes a minute a screen leaves the phone the time its first screen needs, and takes all of it where no other window waits", { skip: noBrowser, timeout: 120_000 }, async () => {
+  const now = Date.now;
+  let ahead = 0;
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/screen") ahead += 60_000;
+    if (req.url !== "/") return res.writeHead(204).end();
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>A busy page</title><meta name="viewport" content="width=device-width"><style>body { margin: 0 }</style><h1>Acme for teams</h1>${blocks(80)}<script>
+  let [ways, low] = [0, 0];
+  addEventListener("scroll", () => {
+    if (scrollY === 0) [ways, low] = [ways + 1, 0];
+    else if (ways && scrollY > low + 300) { low = scrollY; fetch("/screen"); }
+  });
+</script>`);
+  });
+  const root = tempDir();
+  Date.now = () => now() + ahead;
+  const shotsOf = async (sizes) => {
+    ahead = 0;
+    const { manifest } = await takeShots(`${origin}/`, { dir: path.join(root, sizes.replace(/,/g, "-")), pages: 1, sizes, timeLimit: 300_000 });
+    return { notes: manifest.pages[0].notes, heights: Object.fromEntries(manifest.pages[0].shots.map((shot) => [shot.size, shot.height])) };
+  };
+  try {
+    const both = await shotsOf("desktop,mobile,full");
+    assert.deepEqual(Object.keys(both.heights).sort(), ["desktop", "full", "mobile"], both.notes.join("; "));
+    assert.match(both.notes.join("; "), /^full cut at its first [\d,]+ px: time ran out; give more with --timeout$/);
+    const alone = await shotsOf("desktop,full");
+    assert.ok(alone.heights.full > both.heights.full + 500, `${alone.heights.full} beside ${both.heights.full}: ${alone.notes.join("; ")}`);
+  } finally {
+    Date.now = now;
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
   }

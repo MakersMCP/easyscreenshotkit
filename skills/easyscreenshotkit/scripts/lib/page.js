@@ -2162,8 +2162,9 @@ const SLACK_GROUND = 2;
 // Returns {png, height (CSS px shown), truncated, cut}. cut says why a page
 // that was cut stops where it does, for its note (see captureNote() in
 // shots.js): {why: "time"} where less than 25 s of the run were left for
-// its later screens, or a later screen's call got no answer in a time the
-// run's own made shorter than it asked for (cut, see call() in chrome.js),
+// its later screens, beside what keepMs keeps of it, or a later screen's call
+// got no answer in a time the run's own made shorter than it asked for (cut,
+// see call() in chrome.js),
 // {why: "failed", words} where a later screen failed otherwise, in that
 // failure's words, or the page scrolled no further, and {why: "limit"} where
 // every screen was taken and the page goes on past maxHeight; null for a page
@@ -2172,7 +2173,12 @@ const SLACK_GROUND = 2;
 // run's time cut as the browser's failure, "Page.captureScreenshot timed
 // out". A first screen that fails throws. The page must have been walked
 // and watched.
-async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
+//
+// keepMs: what of the run's time the page's other windows still need, which its whole
+// page leaves them. One that takes a minute for each screen, as on a page whose own script
+// keeps it busy, took all there was, and the phone's first screen was left out for it: while
+// others wait, no screen is begun that would take longer than what is left.
+async function capturePage(cdp, { scale = 1, maxHeight = 15_000, keepMs = 0 } = {}) {
   const m = await metrics(cdp);
   // Where the page ends, and the picture, in px of the page as it stood at its
   // first screen, and how far what is on the screen has moved up since.
@@ -2201,6 +2207,9 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
   const valueOf = ({ result } = {}) => result && result.value;
   // How many screens are still to come from one that begins at top.
   const toCome = (top) => Math.max(1, Math.ceil((height - top - view) / step) + 1);
+  // What of the run's time is this picture's, and how long each screen has taken so far.
+  const spare = () => timeLeft() - keepMs;
+  const each = () => (Date.now() - started) / Math.max(1, taken);
   const to = (y, hear = false) => evaluate(`${SCROLL_TO}(${Math.max(0, y - moved)}, ${hear})`);
   // Where the page stands, and the part of it the screen shows, with how far what is on it
   // has moved since the last answer added to moved. All of it is of one state of the page:
@@ -2266,7 +2275,7 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
       last = endsAt(at, count, y);
       if (moved === were && last === guess) break;
     }
-    resetPictureWait(cdp, Math.min(SCREEN_WAIT_MS, Math.max(0, (timeLeft() - 30_000) / toCome(at.top + moved) - 1_000)));
+    resetPictureWait(cdp, Math.min(SCREEN_WAIT_MS, Math.max(0, (spare() - 30_000) / toCome(at.top + moved) - 1_000)));
     if (!last) {
       await waitForPictures(cdp, { x: 0, y: at.top, width: m.width, height: at.tall });
       // Held, a video shows the picture it stopped at on the next frame.
@@ -2360,8 +2369,7 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     const found = await joinOf(before, shot, want);
     if (found) return Object.assign(shot, found);
     const up = before.top + part(LOOK_BACK);
-    const each = (Date.now() - started) / taken;
-    if (looks < LOOKS_MOST && up < shot.top && timeLeft() - 30_000 > (toCome(before.top) + 2) * each) {
+    if (looks < LOOKS_MOST && up < shot.top && spare() - 30_000 > (toCome(before.top) + 2) * each()) {
       const ground = before.ground && shot.ground;
       if (ground) looks++;
       try {
@@ -2399,7 +2407,7 @@ async function capturePage(cdp, { scale = 1, maxHeight = 15_000 } = {}) {
     await watch(cdp);
     for (let y = 0; ; ) {
       const before = shots.at(-1);
-      if (before && timeLeft() < 25_000) {
+      if (before && spare() < (keepMs ? Math.max(25_000, 1.5 * each()) : 25_000)) {
         cut = { why: "time" };
         break;
       }
