@@ -177,7 +177,7 @@ test("SKILL.md has the assistant run the kit only with --params-once and a param
   // The README's runs of the kit give the parameters in a file, and each
   // object it gives is one the kit takes.
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-  const runs = [...readme.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1].trim()).filter((block) => /\beasyscreenshotkit\b/.test(block) && !/\b(skills add|plugin)\b/.test(block));
+  const runs = [...readme.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1].trim()).filter((block) => /\beasyscreenshotkit\b/.test(block) && !/\b(skills add|plugin|pi install)\b/.test(block));
   assert.deepEqual([...new Set(runs)], ["npx easyscreenshotkit@latest --params-once job.json"]);
   const objects2 = [...readme.matchAll(/```json\n([\s\S]*?)```/g)].flatMap((m) => m[1].trim().split("\n").map((line) => JSON.parse(line)));
   assert.equal(objects2.length, 4);

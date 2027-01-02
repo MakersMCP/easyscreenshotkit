@@ -193,6 +193,18 @@ copilot plugin marketplace add MakersMCP/easyscreenshotkit
 copilot plugin install easyscreenshotkit@easyscreenshotkit
 ```
 
+In Pi it is one package:
+
+```bash
+pi install npm:easyscreenshotkit
+```
+
+In DeepSeek Harness it is a plugin of a profile, here of `web`:
+
+```bash
+dsh plugin --profile web add easyscreenshotkit
+```
+
 Then ask as usual:
 
 > Make Product Hunt gallery images for cal.com
