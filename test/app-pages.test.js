@@ -2,9 +2,9 @@
 
 // What the kit waits for on a page of one screen and on one that is an app, in a real
 // headless browser (skipped when none is installed): something to use or some words to
-// read are content without a link or a picture, an app's canvas can come after its
-// panels, and what a wait learned of a site is not waited for again in the run. And a
-// home page given by the name of its own file is taken once.
+// read are content without a link or a picture, the screen an app starts on is not, an
+// app's canvas can come after its panels, and what a wait learned of a site is not waited
+// for again in the run. And a home page given by the name of its own file is taken once.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -13,7 +13,8 @@ const test = require("node:test");
 const { findChrome, launch, openTab, closeTab, navigate } = require("../skills/easyscreenshotkit/scripts/lib/chrome");
 const { guardFor } = require("../skills/easyscreenshotkit/scripts/lib/address");
 const { takeShots } = require("../skills/easyscreenshotkit/scripts/lib/shots");
-const { waitForContent, waitForScene } = require("../skills/easyscreenshotkit/scripts/lib/page");
+const { makeDemo } = require("../skills/easyscreenshotkit/scripts/lib/demo");
+const { waitForContent, waitForScene, watchRequests } = require("../skills/easyscreenshotkit/scripts/lib/page");
 const { setTimeLimit } = require("../skills/easyscreenshotkit/scripts/lib/time");
 const { serve, tempProblem, missingOnCi } = require("./helpers");
 const { SCREEN } = require("./whole-helpers");
@@ -27,12 +28,16 @@ const noBrowser = (!findChrome() && "no Chrome, Chromium, Edge or Brave installe
 async function withBodies(rows, work) {
   let body = "";
   const html = (inner) => `<!doctype html><title>A page</title><style>body { margin: 0 }</style>${inner}`;
-  const { server, origin } = await serve((req, res) => (["/", "/frame"].includes(req.url) ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html(req.url === "/" ? body : DRAWN_AFTER(4_000))) : res.writeHead(404).end()));
+  const { server, origin } = await serve((req, res) => {
+    if (req.url === "/late") return setTimeout(() => res.end("Inbox"), 3_500);
+    return ["/", "/frame"].includes(req.url) ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html(req.url === "/" ? body : DRAWN_AFTER(4_000))) : res.writeHead(404).end();
+  });
   const chrome = await launch({ guard: await guardFor(origin) });
   try {
     for (const row of rows) {
       body = row[1];
       const tab = await openTab(chrome, SCREEN);
+      await watchRequests(tab);
       const started = Date.now();
       await navigate(tab, `${origin}/`);
       await work(tab, row, started);
@@ -73,6 +78,94 @@ test("a page of one screen without a link or a picture shows content once it has
       assert.ok(content ? took >= 1_900 && took < 5_000 : took >= 5_000, `${what}: ${took} ms`);
     },
   );
+});
+
+// What an app shows while it starts: what it says, beside a sign that moves, and the grey
+// bars that stand in for what is to come. A page that says few words all its life, or never
+// the same twice, looks much like it.
+test("the screen an app starts on is no content, whatever it says beside a sign that turns, and nor are the grey bars under its first buttons; a page of a few words is after ten looks, and one whose words never stand still after eight", { skip: noBrowser, timeout: 150_000 }, async () => {
+  setTimeLimit(140_000);
+  const MOVES = "<style>@keyframes turn { to { transform: rotate(360deg) } } @keyframes fade { 50% { opacity: .4 } }</style>";
+  const STARTS = "<h1>Setting up your workspace</h1><p>This usually takes less than a minute. Please keep this tab open.</p>";
+  const fades = "animation:fade 1.5s infinite";
+  const bars = (attributes) => `<button>Menu</button>${`<div ${attributes}></div>`.repeat(3)}`;
+  const wrong = [];
+  await withBodies(
+    [
+      ["words beside a ring that turns", `${MOVES}<div style="width:40px;height:40px;border:4px solid #ccc;border-top-color:#06c;border-radius:50%;animation:turn 1s linear infinite"></div>${STARTS}`, false],
+      ["beside one its svg turns", `<svg width="40" height="40" viewBox="0 0 40 40"><path d="M20 4a16 16 0 0 1 16 16" stroke="#06c" fill="none"><animateTransform attributeName="transform" type="rotate" from="0 20 20" to="360 20 20" dur="1s" repeatCount="indefinite"/></path></svg>${STARTS}`, false],
+      ["beside three dots that fade", `${MOVES}<p>${`<i style="display:inline-block;width:8px;height:8px;background:#06c;${fades}"></i> `.repeat(3)}</p>${STARTS}`, false],
+      ["beside a thin bar that does", `${MOVES}<div style="width:240px;height:4px;background:#06c;${fades}"></div>${STARTS}`, false],
+      ["grey bars that fade under an app's first button", `${MOVES}${bars(`style="height:60px;margin:16px;background:#eee;${fades}"`)}`, false],
+      ["the same that stand still, by their name", bars('class="card-skeleton" style="height:60px;margin:16px;background:#eee"'), false],
+      ["the same without one, while the app asks for its data", `${bars('style="height:60px;margin:16px;background:#eee"')}<script>fetch("/late").then((answer) => answer.text()).then((text) => { document.title = text; })</script>`, true, 5_000],
+      ["a button that fades beside some words", `${MOVES}<p>Jump from line to line until the book ends.</p><button style="${fades}">Start</button>`, true, 1_900],
+      ["a name, and when it opens by a clock", '<h1>Driftwood</h1><p>Opens in <b id="clock"></b></p><script>setInterval(() => { clock.textContent = new Date().toISOString().slice(11, 19); }, 250)</script>', true, 8_900],
+      ["a headline that types itself beside a button", '<h1 id="line"></h1><button>Start</button><script>let n = 0; setInterval(() => { line.textContent = "Lamps for every room of the house".slice(0, n++ % 33); }, 200)</script>', true, 6_900],
+    ],
+    async (tab, [what, , content, least = 0], started) => {
+      const answer = await waitForContent(tab, content ? 15_000 : 4_000);
+      const took = Date.now() - started;
+      if (answer !== content || took < least) wrong.push(`${what}: ${answer} after ${took} ms`);
+    },
+  );
+  assert.deepEqual(wrong, []);
+});
+
+test("one small thing on a flat ground is given the full time of a scene once in a run, as its sign of loading looks so too, and a login or a few words put in the middle of the screen are the page and no panel beside a scene still to come", { skip: noBrowser, timeout: 90_000 }, async () => {
+  setTimeLimit(85_000);
+  const middle = (inner) => `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">${inner}</div>`;
+  const CUBE = '[["230, 120, 60", "0,-28 24,-14 0,0 -24,-14"], ["180, 80, 40", "-24,-14 0,0 0,28 -24,14"], ["250, 170, 90", "24,-14 0,0 0,28 24,14"]].forEach(([color, side]) => { pen.fillStyle = "rgb(" + color + ")"; pen.beginPath(); for (const at of side.split(" ")) pen.lineTo(...at.split(",").map((n, k) => 1 * n + [200, 150][k])); pen.fill(); });';
+  const wrong = [];
+  await withBodies(
+    [
+      // Asked for 10 s ago, as what is drawn is looked at that long in any case.
+      ["a small figure", `${CANVAS("background:#101828")}<h1 style="position:absolute;left:40px;top:40px;color:#fff">Acme</h1><script>const pen = scene.getContext("2d"); ${CUBE}</script>`, 10_000],
+      ["a login", middle("<h1>Sign in</h1><input><button>Go</button>"), 0],
+      ["a few words", middle("<h1>Driftwood</h1><p>Opening in spring</p>"), 0],
+      ["a field alone", middle('<input placeholder="Your code">'), 0],
+    ],
+    async (tab, [what, , ago]) => {
+      const learned = {};
+      for (const [look, least, most] of ago ? [["first", 5_500, 9_000], ["second", 0, 4_000]] : [["first", 0, 4_000]]) {
+        const began = Date.now();
+        const blank = await waitForScene(tab, { started: began - ago, learned });
+        const took = Date.now() - began;
+        if (blank !== Boolean(ago) || took < least || took > most) wrong.push(`${what}, at the ${look} look: ${blank ? "told as next to empty" : "right"} after ${took} ms`);
+      }
+    },
+  );
+  assert.deepEqual(wrong, []);
+});
+
+// A ground that stays plain is waited for 10 s, and once in a run alone.
+test("what the wait for a scene learned at a run's first window or page holds for the next, in screenshots and in a demo", { skip: noBrowser, timeout: 200_000 }, async () => {
+  const seen = [];
+  const { server, origin } = await serve((req, res) => {
+    const [at, ms] = req.url.split("?");
+    if (ms) seen.push([at, Number(ms)]);
+    if (!["/", "/two"].includes(at) || ms) return res.writeHead(204).end();
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>Acme</title><style>body { margin: 0 }</style>${CANVAS()}<main style="position:absolute;inset:0"><h1>Acme for teams</h1><p>Less work</p><a href="/two">More</a></main>
+      <script>addEventListener("pointermove", () => fetch(location.pathname + "?" + Math.round(performance.now())), { once: true })</script>`);
+  });
+  const root = tempDir();
+  const timed = async (sizes) => {
+    const began = Date.now();
+    await takeShots(origin, { dir: path.join(root, sizes), pages: 1, sizes, timeLimit: 90_000 });
+    return Date.now() - began;
+  };
+  try {
+    const [one, both] = [await timed("desktop"), await timed("desktop,mobile")];
+    assert.ok(one > 9_900 && both - one < 9_000, `one window ${one} ms, two ${both} ms`);
+    const steps = path.join(root, "steps.yaml");
+    fs.writeFileSync(steps, "steps:\n  - visit: /\n  - visit: /two\n  - wait: 0.3\n");
+    await makeDemo(origin, { dir: path.join(root, "demo"), steps, gif: false, timeLimit: 120_000 });
+    const [first, second] = ["/", "/two"].map((at) => (seen.find(([path]) => path === at) || [])[1]);
+    assert.ok(first > 9_000 && second < 8_000, `the first page of the demo after ${first} ms, the second after ${second} ms`);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a canvas an app puts in or shows some seconds after its panels is waited for, and what a wait learned of a site is not waited for again: a ground that stays plain, and panels no canvas comes to", { skip: noBrowser, timeout: 200_000 }, async () => {

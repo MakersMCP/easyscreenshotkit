@@ -2801,30 +2801,36 @@ test("--pwa: screenshots for a web app manifest, cleaned like the rest, and the 
 });
 
 // A page drawn with no link, no picture and nothing to use or to read but a word or
-// two, no taller than the screen (a clock: an inline SVG, the time and a place), looks
-// like a bare loading screen to the wait for a page's content, and its notes say so, as
-// they did. Its captures for a manifest stay: only those of a #route view taken
-// before its data had come are left out, where both of these were.
-const CLOCK = page("World clock", `<main><h1><svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#1f6f4a"/></svg> World clock</h1><p>12:45</p><p>Istanbul</p></main>`);
+// two, no taller than the screen (a clock: an inline SVG, the time and a place), is a
+// page once it has said the same for a while. One whose mark turns without an end looks
+// like an app's loading screen to the wait for a page's content, and its notes say so.
+// The captures of both for a manifest stay: only those of a #route view taken before its
+// data had come are left out, where all of these were.
+const CLOCK = (style) => page("World clock", `<main><h1><svg width="24" height="24" viewBox="0 0 24 24" style="${style}"><circle cx="12" cy="12" r="10" fill="#1f6f4a"/></svg> World clock</h1><p>12:45</p><p>Istanbul</p></main>`, { style: "@keyframes round{to{transform:rotate(1turn)}}" });
 
-test("--pwa keeps the captures of a page drawn with no link and no picture", { skip: noBrowser, timeout: 150_000 }, async () => {
-  const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(CLOCK) : res.writeHead(404).end("not found")));
-  const dir = path.join(tempDir(), "shots");
-  try {
-    const { manifest } = await takeShots(origin, { dir, pages: 1, sizes: "desktop,mobile", pwa: true, timeLimit: 130_000 });
-    assert.equal(manifest.pages[0].notes[0], "still showed a loading screen after 20 s");
-    assert.deepEqual(manifest.pwa.leftOut, []);
-    assert.deepEqual(
-      manifest.pwa.screenshots.map((s) => [s.file, s.label]),
-      [
-        ["pwa/screenshots/wide-01.png", "World clock"],
-        ["pwa/screenshots/narrow-01.png", "World clock"],
-      ],
-    );
-    for (const s of manifest.pwa.screenshots) assert.ok(fs.existsSync(path.join(dir, s.file)), s.file);
-  } finally {
-    server.close();
-    fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+test("--pwa keeps the captures of a page drawn with no link and no picture", { skip: noBrowser, timeout: 250_000 }, async () => {
+  for (const [style, notes] of [
+    ["", []],
+    ["animation:round 60s linear infinite", ["still showed a loading screen after 20 s", "mobile and pwa-narrow: still showed a loading screen after 20 s"]],
+  ]) {
+    const { server, origin } = await serve((req, res) => (req.url === "/" ? res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(CLOCK(style)) : res.writeHead(404).end("not found")));
+    const dir = path.join(tempDir(), "shots");
+    try {
+      const { manifest } = await takeShots(origin, { dir, pages: 1, sizes: "desktop,mobile", pwa: true, timeLimit: 130_000 });
+      assert.deepEqual(manifest.pages[0].notes, notes, style);
+      assert.deepEqual(manifest.pwa.leftOut, [], style);
+      assert.deepEqual(
+        manifest.pwa.screenshots.map((s) => [s.file, s.label]),
+        [
+          ["pwa/screenshots/wide-01.png", "World clock"],
+          ["pwa/screenshots/narrow-01.png", "World clock"],
+        ],
+      );
+      for (const s of manifest.pwa.screenshots) assert.ok(fs.existsSync(path.join(dir, s.file)), s.file);
+    } finally {
+      server.close();
+      fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+    }
   }
 });
 

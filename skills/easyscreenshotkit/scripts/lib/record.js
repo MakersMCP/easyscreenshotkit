@@ -412,7 +412,8 @@ const WATCH_FLOATING = `(function (keepMs) {
   let input = -1e9, moved = -1e9, px = -1e9, py = -1e9;
   addEventListener("pointerdown", () => { input = performance.now(); }, true);
   addEventListener("keydown", () => { input = performance.now(); }, true);
-  addEventListener("pointermove", (e) => { moved = performance.now(); px = e.clientX; py = e.clientY; }, true);
+  // Not where the kit puts the pointer out of the way: an offer that came up in that corner stayed.
+  addEventListener("pointermove", (e) => { if (e.clientX >= innerWidth - 2 && e.clientY >= innerHeight - 2) return; moved = performance.now(); px = e.clientX; py = e.clientY; }, true);
   const nearPointer = (r) => performance.now() - moved < keepMs && px >= r.left - 240 && px <= r.right + 240 && py >= r.top - 240 && py <= r.bottom + 240;
   const chromeOf = (r) => {
     const topBar = r.top <= 20 && r.height <= innerHeight * 0.3;
@@ -1549,7 +1550,7 @@ class Recorder {
     await this.sentOnUndrawn(began);
     const m = await metrics(tab);
     await walk(tab, Math.min(m.height, this.viewport.height * WALK_SCREENS));
-    const blank = await waitForScene(tab, { started: marked });
+    const blank = await waitForScene(tab, { started: marked, learned: (this.scenes = this.scenes || {}) });
     let hidden = 0;
     // A selector of hide the browser does not read as one hides nothing,
     // and the demo's notes say so (unread).

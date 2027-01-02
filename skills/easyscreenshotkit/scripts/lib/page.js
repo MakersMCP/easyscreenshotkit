@@ -193,7 +193,10 @@ const SNAPSHOT_MOST = 64 * 1024 * 1024;
 // use, its words from the start, each text on a line, and whether there is a picture of
 // PICTURE_PX or more each way. What stands in a box smaller than half of the screen with
 // one of these positions is no part of that, as a cookie bar over a loading screen or the
-// panels of an app. The page's elements of their own kind are looked into as well.
+// panels of an app. The page's elements of their own kind are looked into as well. And two
+// signs of a page still on its way: a small box that turns without an end, a thin bar or
+// three dots that do, as an app shows beside what it says while it starts (turns), and empty
+// bars that pulse in the place of what is to come (bars).
 const SHOWS_MOST = 500;
 const SHOWS = `((positions, most, size) => {
   const known = new Map();
@@ -229,27 +232,74 @@ const SHOWS = `((positions, most, size) => {
       length += text.length;
     }
   }
-  return { control: any('button, input:not([type="hidden"]), select, textarea, [role="button"]'), words: lines.join("\\n"), picture: any("img, svg, canvas, video, iframe", size) };
+  let turns = 0;
+  let bars = roots.reduce((sum, root) => sum + [...root.querySelectorAll('[class*="skeleton" i], [class*="shimmer" i]')].slice(0, 200).filter((el) => !el.textContent.trim() && shown(el)).length, 0);
+  // A ring that an svg turns by itself has no animation of the page's.
+  for (const one of roots.flatMap((root) => [...root.querySelectorAll('svg [repeatCount="indefinite"]')]).slice(0, 200)) {
+    const svg = one.ownerSVGElement;
+    const r = svg ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+    if (Math.min(r.width, r.height) >= 12 && Math.max(r.width, r.height) <= 160 && shown(svg)) turns++;
+  }
+  const dots = new Map();
+  for (const one of [...new Set(roots.flatMap((root) => root.getAnimations()))].slice(0, 1_000)) {
+    const { target: el, pseudoElement } = one.effect || {};
+    if (!el || one.playState !== "running" || one.effect.getComputedTiming().iterations !== Infinity || !shown(el)) continue;
+    const style = getComputedStyle(el, pseudoElement);
+    const r = pseudoElement ? { width: parseFloat(style.width), height: parseFloat(style.height) } : el.getBoundingClientRect();
+    const [small, large] = [Math.min(r.width, r.height), Math.max(r.width, r.height)];
+    const empty = !el.textContent.trim();
+    if ((small >= 12 && large <= 160) || (empty && r.height < 8 && r.width >= 40)) turns++;
+    else if (large < 12) dots.set(el.parentElement, (dots.get(el.parentElement) || 0) + 1);
+    else if (empty && small >= 8 && r.width >= 40 && /^(?:static|relative)$/.test(getComputedStyle(el).position) && !el.querySelector("img, svg, canvas, video, iframe, button, input")) bars += Math.max(1, [...el.querySelectorAll("*")].slice(0, 200).filter((inner) => !inner.childElementCount).length);
+  }
+  return {
+    control: any('button, input:not([type="hidden"]), select, textarea, [role="button"]'),
+    words: lines.join("\\n"),
+    picture: any("img, svg, canvas, video, iframe", size),
+    turns: turns > 0 || [...dots.values()].some((count) => count >= 3),
+    bars: bars >= 3,
+  };
 })`;
 async function showsOf(cdp, positions) {
   const { result } = await evaluateOwn(cdp, { expression: `${SHOWS}(${JSON.stringify(positions)}, ${SHOWS_MOST}, ${PICTURE_PX})`, returnByValue: true, timeout: 4_000 }, 5_000).catch(() => ({}));
-  const { control, words, picture } = (result && result.value) || { picture: true };
-  return { control: control === true, words: typeof words === "string" ? words : "", picture: picture === true };
+  const { control, words, picture, turns, bars } = (result && result.value) || { picture: true };
+  return { control: control === true, words: typeof words === "string" ? words : "", picture: picture === true, turns: turns === true, bars: bars === true };
 }
 
 // A page without a link or a picture shows content all the same where it has something to
 // use or some words to read, as a password maker or a small game has. A Chinese, Japanese
-// or Korean sign, a syllable or a word and not a letter, counts as two.
+// or Korean sign, a syllable or a word and not a letter, counts as two. Words beside a sign
+// that turns are those of an app that starts.
 const LETTERS_LEAST = 40;
+const saysEnough = ({ control, words, turns, bars }) => !bars && (control || (!turns && (words.match(/\p{L}/gu) || []).length + (words.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) || []).length >= LETTERS_LEAST));
+
+// Whether what such a page said at one look after the other (seen) will do: enough, and
+// the same at SAME_LOOKS looks in a row, as an app's first buttons can come before the rest
+// of it; enough at ENOUGH_LOOKS looks, whatever it says, as a countdown and a headline that
+// types itself never say the same twice; or a few words alone, the same but for their
+// figures at FEW_LOOKS looks, as "Coming soon" under a name, or a clock. loads: whether it
+// says it is loading. still: whether no request of the page is out. A look while one is
+// counts for the second of the three alone, and by half.
 const SAME_LOOKS = 3;
-const saysEnough = ({ control, words }) => control || (words.match(/\p{L}/gu) || []).length + (words.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) || []).length >= LETTERS_LEAST;
+const ENOUGH_LOOKS = 8;
+const FEW_LOOKS = 10;
+function saysAllItWill(seen, shows, { loads, still = true }) {
+  const now = JSON.stringify(shows);
+  const words = now.replace(/\d+/g, "0");
+  const enough = saysEnough(shows) && !loads;
+  const few = !enough && !loads && still && !shows.turns && !shows.bars && /\p{L}{2}|\d:\d/u.test(shows.words);
+  seen.same = enough && still ? (now === seen.now ? seen.same + 1 : 1) : 0;
+  seen.enough = enough ? seen.enough + (still ? 1 : 0.5) : 0;
+  seen.few = few ? (words === seen.words ? seen.few + 1 : 1) : 0;
+  [seen.now, seen.words] = [now, words];
+  return seen.same >= SAME_LOOKS || seen.enough >= ENOUGH_LOOKS || seen.few >= FEW_LOOKS;
+}
 
 // Whether the page shows content and not a bare loading screen: it is
 // taller than the screen, has a link or an image, is a map, a game or a page in a
 // frame that has been drawn, or shows no loading sign and says enough. With seen, what
-// it says has to be the same at SAME_LOOKS looks in a row, as an app's first buttons
-// can come before the rest of it. A page whose snapshot is larger than SNAPSHOT_MOST
-// is no bare loading screen either, and its snapshot is not read.
+// it said at the looks before counts too (see saysAllItWill()). A page whose snapshot is
+// larger than SNAPSHOT_MOST is no bare loading screen either, and its snapshot is not read.
 async function showsContent(cdp, seen = null) {
   const m = await metrics(cdp);
   if (m.height > m.viewportHeight + 50) return true;
@@ -265,12 +315,8 @@ async function showsContent(cdp, seen = null) {
   const look = scene && (await lookAt(cdp, scene));
   if (look && look.drawn) return true;
   const shows = await showsOf(cdp, ["fixed"]);
-  const enough = saysEnough(shows) && !(await showsLoadingSign(cdp));
-  if (!seen) return enough;
-  const now = JSON.stringify(shows);
-  seen.times = enough ? (now === seen.now ? seen.times + 1 : 1) : 0;
-  seen.now = now;
-  return seen.times >= SAME_LOOKS;
+  const loads = await showsLoadingSign(cdp);
+  return seen ? saysAllItWill(seen, shows, { loads, still: networkQuiet(cdp, 0) }) : saysEnough(shows) && !loads;
 }
 
 // A single-page app can show a bare loading screen for a long time (25 s on
@@ -283,7 +329,7 @@ async function showsContent(cdp, seen = null) {
 async function waitForContent(cdp, limitMs = 30_000) {
   if (cdp.stopped) return true;
   const started = Date.now();
-  const seen = { now: "", times: 0 };
+  const seen = { now: "", words: "", same: 0, enough: 0, few: 0 };
   for (;;) {
     if (await showsContent(cdp, seen)) return true;
     if (Date.now() - started >= limitMs) return false;
@@ -1183,7 +1229,7 @@ const OPEN_SHARE = `((maps, within) => {
   const bySize = {};
   for (const el of [...document.images].slice(0, 1_000)) {
     const r = el.getBoundingClientRect();
-    if (r.width >= 128 && Math.abs(r.width - r.height) <= 1 && shareOf(r) > 0) (bySize[Math.round(r.width)] = bySize[Math.round(r.width)] || []).push({ el, r });
+    if (r.width >= 128 && Math.abs(r.width - r.height) <= 1 && shareOf(r) > 0 && [el, el.parentElement].some((one) => one && one.parentElement && one.parentElement.childElementCount >= 4 && getComputedStyle(one).position === "absolute")) (bySize[Math.round(r.width)] = bySize[Math.round(r.width)] || []).push({ el, r });
   }
   const [tiles, filled] = [new Set(), []];
   for (const [size, all] of Object.entries(bySize)) {
@@ -1295,13 +1341,15 @@ async function sceneOf(cdp) {
 
 // A small picture of a scene: whether more than next to one color shows in it, looked
 // at where no panel of the app's lies over it, and how long it took to come. Null
-// where none came. app: the page is that scene, and has to show an edge in it too: many
-// a canvas is clear until its first frame, over a sky or a ground that goes softly from
-// one color to another. ground: an earlier such picture (png) that showed nothing drawn;
-// moved then says whether a tenth of the scene is another by now, and is null where the
-// two cannot be compared.
+// where none came. app: the page is that scene, and has to show an edge in it too: many a
+// canvas is clear until its first frame, over a sky or a ground that goes softly from one
+// color to another. small: no more than one small thing shows there, on a ground of one
+// color, which can be the scene and can be its own sign of loading. ground: an earlier such
+// picture (png) that showed nothing drawn; moved then says whether a tenth of the scene is
+// another by now, and is null where the two cannot be compared.
 const SCENE_PLAIN = 0.9;
 const EDGES_LEAST = 0.02;
+const SMALL_LEAST = 0.005;
 const MOVES_LEAST = 0.1;
 async function lookAt(cdp, { part: [x, y, width, height], open }, app = false, ground = null) {
   const { scrollY } = await metrics(cdp);
@@ -1313,9 +1361,11 @@ async function lookAt(cdp, { part: [x, y, width, height], open }, app = false, g
   const took = Date.now() - at;
   const png = Buffer.from(shot.data || "", "base64");
   const places = open || "1".repeat(SCENE_POINTS[0] * SCENE_POINTS[1]);
-  const drawn = (await oneColor(png, open, SCENE_POINTS[0])) < SCENE_PLAIN && (!app || (await edgesIn(png, places, SCENE_POINTS[0])) >= EDGES_LEAST);
+  const plain = (await oneColor(png, open, SCENE_POINTS[0])) >= SCENE_PLAIN;
+  const edges = app ? await edgesIn(png, places, SCENE_POINTS[0]) : 1;
+  const drawn = !plain && edges >= EDGES_LEAST;
   const other = drawn || !ground ? null : await changedIn(png, ground, places, SCENE_POINTS[0]);
-  return { took, drawn, png, moved: other === null ? null : other >= MOVES_LEAST };
+  return { took, drawn, small: app && plain && edges >= SMALL_LEAST, png, moved: other === null ? null : other >= MOVES_LEAST };
 }
 
 // Waits for a scene, a map, a figure in 3D or a game say, that the first screen
@@ -1335,18 +1385,34 @@ async function lookAt(cdp, { part: [x, y, width, height], open }, app = false, g
 // ends with the screen and shows nothing but such boxes is looked at again until SCENE_MS.
 // learned: what the waits of a run learned, for the next ones: that a ground (or a frame)
 // of this site stays next to one color, as one of a few dots does, that one moves all over
-// and shows nothing else, and that no <canvas> came to such panels. Each page of a site
-// with such a ground cost 10 s in each window.
+// and shows nothing else, that a scene shows one small thing and no more to the end of its
+// time, and that no <canvas> came to such panels. Each page of a site with such a ground
+// cost 10 s in each window.
 // True where a page that is a drawing still showed no more than its ground at the end.
 const SCENE_MS = 10_000;
 const SCENE_MOST_MS = 16_000;
 const SCENE_QUICK_MS = 400;
 const FLOWS_LEAST = 5;
+// Whether a small box with words or something to use stands in the middle of the screen: a
+// login or a "Coming soon" is often put there so, and is the page.
+const MIDDLE_IS_TAKEN = `(() => {
+  const small = (el) => {
+    const r = el.getBoundingClientRect();
+    return !/^(?:HTML|BODY)$/.test(el.tagName) && r.width * r.height < (innerWidth * innerHeight) / 2;
+  };
+  let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  if (!el || !small(el)) return false;
+  while (el.parentElement && small(el.parentElement)) el = el.parentElement;
+  const use = "input, button, select, textarea";
+  return Boolean(el.textContent.trim()) || el.matches(use) || Boolean(el.querySelector(use));
+})()`;
 async function showsPanelsAlone(cdp) {
   const m = await metrics(cdp);
   if (m.height > m.viewportHeight + ENDS_WITHIN) return false;
   const { control, words, picture } = await showsOf(cdp, ["fixed", "absolute"]);
-  return !control && !words && !picture;
+  if (control || words || picture) return false;
+  const { result } = await evaluateOwn(cdp, { expression: MIDDLE_IS_TAKEN, returnByValue: true }, 5_000).catch(() => ({}));
+  return !(result && result.value === true);
 }
 async function waitForScene(cdp, { started = Date.now(), reserveMs = 45_000, learned = {} } = {}) {
   let scene = await sceneOf(cdp);
@@ -1363,24 +1429,25 @@ async function waitForScene(cdp, { started = Date.now(), reserveMs = 45_000, lea
   const app = !scene.framed && isOneDrawing(await openShare(cdp));
   const kind = scene.framed ? "frame" : "ground";
   const until = app ? started + SCENE_MOST_MS : Math.min(started + SCENE_MS, learned[kind] ? Date.now() + 4 * SCENE_QUICK_MS : Infinity);
-  let plain = false;
+  let [plain, small] = [false, false];
   let [ground, flows] = [null, 0];
   for (let quick = 0; quick < 2 || (app && Date.now() - started < SCENE_MS); ) {
     if (Date.now() >= until || timeLeft() <= reserveMs) break;
     const look = await lookAt(cdp, scene, app, ground);
     if (!look) break;
-    plain = !look.drawn;
+    [plain, small] = [!look.drawn, look.small];
     if (look.drawn) [ground, flows] = [null, 0];
     else if (!ground || look.moved !== false) [ground, flows] = [look.png, flows + (look.moved ? 1 : 0)];
     if (!scene.framed && flows >= (learned.flows ? 1 : FLOWS_LEAST)) {
       learned.flows = true;
       return false;
     }
-    quick = look.drawn && (!app || look.took <= SCENE_QUICK_MS) ? quick + 1 : 0;
+    quick = (look.drawn || (small && learned.small)) && (!app || look.took <= SCENE_QUICK_MS) ? quick + 1 : 0;
     await sleep(Math.max(0, SCENE_QUICK_MS - look.took));
     scene = (await sceneOf(cdp)) || scene;
   }
   if (plain && !app && Date.now() - started >= SCENE_MS) learned[kind] = true;
+  if (small && Date.now() >= until) learned.small = true;
   return app && plain;
 }
 
@@ -1552,8 +1619,10 @@ const WATCH = `(function () {
 // Whether a box its style pins is pinned to a part of the page and not to the screen: the
 // browser pins one in a box that is moved, turned, scaled or blurred to that box, as the
 // menu and the tabs of an app drawn in the frame of a phone, and it goes with it as the
-// page scrolls. One whose holder spans the screen, as the shell of an app does that came
-// in moving, or has no size, and one in a box that is pinned itself, are the screen's.
+// page scrolls. One whose holder spans the screen, as the shell of an app or the page's own
+// wrapper does that came in moving, or runs from its top to its foot, as an app's column
+// does, or has no size, one that hangs out of its holder, as a box put into a header of
+// glass does, and one in a box that is pinned itself, are the screen's.
 const OF_THE_PAGE = `function () {
   if (getComputedStyle(this).position !== "fixed" || !this.offsetParent) return false;
   const above = (el) => el.assignedSlot || el.parentElement || (el.parentNode && el.parentNode.host) || null;
@@ -1566,9 +1635,12 @@ const OF_THE_PAGE = `function () {
     if (!holder && holds(s)) holder = at;
     if (s.position === "fixed" && !at.offsetParent) return false;
   }
-  const r = (holder || this.offsetParent).getBoundingClientRect();
-  const spans = Math.min(r.right, innerWidth) - Math.max(r.left, 0) >= 0.95 * innerWidth && Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) >= innerHeight / 2;
-  return r.width >= 1 && r.height >= 1 && !spans;
+  const [r, own] = [holder || this.offsetParent, this].map((el) => el.getBoundingClientRect());
+  const wide = (Math.min(r.right, innerWidth) - Math.max(r.left, 0)) / innerWidth;
+  const high = (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / innerHeight;
+  const spans = (r.top <= 0.1 * innerHeight && r.bottom >= innerHeight - 1) || r.height >= 1.5 * innerHeight || (wide >= 0.95 && high >= 0.5);
+  const [x, y] = [own.left + own.width / 2, own.top + own.height / 2];
+  return r.width >= 1 && r.height >= 1 && !spans && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 }`;
 
 // What stays on the screen while the page scrolls would come back on every

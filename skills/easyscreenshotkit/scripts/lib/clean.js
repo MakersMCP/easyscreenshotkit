@@ -361,8 +361,12 @@ function asksAboutCookies(bar, { parents, names, textOf, attributesOf, shown }) 
 
 // What a box holds to press, each link and button with its words, its label and where it
 // leads, what the box says outside of them (loose), whether it can be closed, whether it
-// shows a page in a frame (framed), and whether all it says stands in a toast. Of a text
-// its first WORDS_MOST characters are read.
+// shows a page in a frame (framed), whether it has a field to write in, but for one for an
+// address or a number to be reached at, as a newsletter's is (field), and whether all it
+// says stands in a toast. Of a text its first WORDS_MOST characters are read. An X closes a
+// box that is an offer: one with more than OFFER_MOST things to press, or with a field to
+// write in, is a part of the app's, and among three keys with one letter each X is a key.
+const OFFER_MOST = 6;
 const WORDS_MOST = 2_000;
 const TOAST = /(?:^|[\s_-])(?:toast|snack(?:bar)?(?![a-z]))/i;
 const isToast = (attributes) => "data-sonner-toast" in attributes || "data-sonner-toaster" in attributes || TOAST.test(`${attributes.id || ""} ${attributes.class || ""}`.slice(0, WORDS_MOST).replace(/([a-z])(?=[A-Z])/g, "$1-"));
@@ -374,7 +378,7 @@ function controlsOf(box, { parents, names, textOf, attributesOf, shown }) {
   const controls = new Map();
   const loose = [];
   const toasts = new Set();
-  let [closes, framed, outside] = [false, false, false];
+  let [closes, framed, outside, field, mail] = [false, false, false, false, false];
   for (let n = box; n < last && (n === box || parents[n] >= box); n++) {
     const holder = n !== box && inside.has(parents[n]) ? inside.get(parents[n]) : -1;
     const attributes = attributesOf(n);
@@ -386,6 +390,8 @@ function controlsOf(box, { parents, names, textOf, attributesOf, shown }) {
     if (n !== box && !shown(n)) continue;
     if (control >= 0) controls.get(control).shown = true;
     if (names[n] === "IFRAME") framed = true;
+    if (names[n] === "INPUT" && /^(?:email|tel)|mail|posta|correo|почт|メール|邮箱|郵箱|메일/iu.test(["type", "name", "placeholder", "autocomplete"].map((name) => attributes[name] || "").join(" "))) mail = true;
+    else if (names[n] === "TEXTAREA" || attributes.role === "textbox" || /^(?:|true|plaintext-only)$/i.test(attributes.contenteditable ?? "false") || (names[n] === "INPUT" && /^(?:text|search)?$/i.test(attributes.type || ""))) field = true;
     const words = names[n] === "#text" ? textOf(n) : names[n] === "INPUT" && control === n ? attributes.value || "" : "";
     const said = words.slice(0, WORDS_MOST).replace(/\s+/g, " ").trim();
     if (said && !toasts.has(n)) outside = true;
@@ -393,48 +399,61 @@ function controlsOf(box, { parents, names, textOf, attributesOf, shown }) {
     if (/[\p{L}\p{N}×✕✖╳⨯]/u.test(said)) (control < 0 ? loose : controls.get(control).said).push(said);
   }
   const all = [...controls.values()].filter((one) => one.shown).map(({ said, ...one }) => ({ ...one, says: said.join(" ") }));
-  return { controls: all, loose: loose.join(" "), closes: closes || all.some(({ says, label }) => CLOSES.test(says) || CLOSES.test(label)), framed, toast: toasts.size > 0 && !outside };
+  field = field && !mail;
+  const keyed = all.filter(({ says }) => /^[\p{L}\p{N}]$/u.test(says)).length >= KEYS_LEAST;
+  closes = all.length <= OFFER_MOST && !field && !keyed && (closes || all.some(({ says, label }) => CLOSES.test(says) || CLOSES.test(label)));
+  return { controls: all, loose: loose.join(" "), closes, framed, field, toast: toasts.size > 0 && !outside };
 }
 
 // Whether buttons are the answers to a question about cookies that they alone ask: one
 // says yes or no to it, and another the same or leads to its settings. In the languages
-// the kit reads, each by the beginning of a word of its own.
-const beginsWord = (words) => new RegExp(`(?:^|[^\\p{L}])(?:${words})`, "iu");
+// the kit reads, each by the beginning of a word of its own, and in Chinese, Japanese and
+// Korean, which write a word right behind another, by the word itself, but for one said to
+// be done or not yet so. A link to another page is no answer, and such a bar holds answers
+// and settings and nothing else: an app's tabs can be named Accepted and Settings too.
+const beginsWord = (words) => new RegExp(`(?:^|[^\\p{L}]|(?<=[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}])(?<![已未]))(?:${words})`, "iu");
 const ANSWERS = beginsWord(
-  "accept(?!ed|ance)|agree(?!d|ment)|allow(?!ed|ance)|reject(?!ed|ion)|decline(?!d)|refus|deny|necessary|essential(?!s)|akzeptier|zustimm|erlaub|ablehn|notwendig|erforderlich|essenziell|autoriser|nécessaire|continuer sans|acept|permitir|rechaz|necesari|aceit|rejeit|recus|necessári|accett|consent|rifiut|necessari|toestaan|weiger|noodzakelijk|akceptuj|zaakceptuj|zgadzam|odrzuć|niezbędn|kabul|izin ver|onayla(?!n)|onaylıyorum|reddet|zorunlu|gerekli|прин(?:ять|имаю|яти)|разреш|дозвол|отклон|відхил|необход|godkänn|avböj|avvis|nødvendig|nödvändig|godta|hyväksy|hylkää|přijmout|odmítnout|elfogad|elutasít|αποδοχή|απόρριψη|accept[ăa]|respinge|同意|接受|允许|允許|許可|受け入れ|承諾|拒否|拒绝|拒絕|必要|동의|수락|허용|거부|필수|قبول|موافق|رفض|אישור|אשר|קבל|דחה|דחייה",
+  "accept(?!ed|ance)|agree(?!d|ment)|allow(?!ed|ance)|reject(?!ed|ion)|decline(?!d)|refus|deny|necessary|essential(?!s)|akzeptier|zustimm|erlaub|ablehn|annehm|zulass(?!ung)|notwendig|erforderlich|essenziell|autoriser|nécessaire|continuer sans|acept|permitir|rechaz|necesari|aceit|rejeit|recus|necessári|accett|consent|rifiut|necessari|toestaan|weiger|noodzakelijk|akceptuj|zaakceptuj|zgadzam|odrzuć|niezbędn|kabul|izin ver|onayla(?!n)|onaylıyorum|reddet|zorunlu|gerekli|прин(?:ять|имаю|яти)|разреш|дозвол|отклон|відхил|необход|godkänn|avböj|avvis|nødvendig|nödvändig|godta|hyväksy|hylkää|přijmout|odmítnout|elfogad|elutasít|αποδοχή|απόρριψη|accept[ăa]|respinge|同意|接受|允许|允許|許可|受け入れ|承諾|拒否|拒绝|拒絕|必要|必須|必须|동의|수락|허용|거부|필수|قبول|موافق|رفض|אישור|אשר|קבל|דחה|דחייה",
 );
 const CHOICES = beginsWord(
-  "settings|preferences|customi[sz]e|manage|options|einstellung|anpass|personnalis|paramètr|paramétr|gérer|configura|personaliza|preferenc|gestion|gerenciar|personalizz|preferenz|gestisci|instelling|aanpass|ustawieni|dostosuj|ayarla|ayarlar|tercih|özelleştir|настро|налашт|inställning|innstilling|indstilling|asetuks|nastaven|beállítás|ρυθμίσ|setări|设置|設定|自定义|カスタマイズ|설정|الإعدادات|إعدادات|הגדרות",
+  "settings|preferences|customi[sz]e|manage|options|einstellung|auswahl|anpass|personnalis|paramètr|paramétr|gérer|configura|personaliza|preferenc|gestion|gerenciar|personalizz|preferenz|gestisci|instelling|aanpass|ustawieni|dostosuj|ayarla|ayarlar|tercih|özelleştir|настро|налашт|inställning|innstilling|indstilling|asetuks|nastaven|beállítás|ρυθμίσ|setări|设置|設定|自定义|カスタマイズ|설정|الإعدادات|إعدادات|הגדרות",
 );
 function asksForConsent(controls) {
-  const kinds = controls.map(({ says, label }) => (ANSWERS.test(says || label) ? 2 : CHOICES.test(says || label) ? 1 : 0)).filter(Boolean);
-  return kinds.length >= 2 && kinds.includes(2);
+  const pressed = controls.filter(({ button, href }) => button || !href || /^\s*(?:#|javascript:)/i.test(href));
+  const kinds = pressed.map(({ says, label }) => (ANSWERS.test(says || label) ? 2 : CHOICES.test(says || label) ? 1 : 0));
+  return kinds.length >= 2 && !kinds.includes(0) && kinds.includes(2);
 }
 
 // A bar at the screen's foot and as wide as it, that holds buttons and links alone,
 // each of a few words: the tabs of an app, or the button a page is made for, as
 // "Start" or "Add to cart" with the price beside it. Not one that says more than they
 // do, as an offer and a notice do, nor one that can be closed or asks for consent, nor
-// one link or a button to an offer or an app, as "Open in the app". Three or more are
-// tabs without a word on them too, where they lead within the site, and in a narrower
-// bar in the middle or one that stands a little above the edge.
+// one link, or one or two controls that name a price cut or an app, as "Open in the app"
+// does. Three or more are tabs without a word on them too, where they lead within the site,
+// and in a narrower bar in the middle or one that stands a little above the edge. And one
+// with a field to write in, as a chat's is, with a line on what it is beside it.
 const MONEY = "(?:\\p{Sc}|[A-Z]{2,3}|kr|zł|Kč|lei|Ft|руб)\\.?";
 const PRICES = new RegExp(`^(?:(?:${MONEY})?\\s*\\d[\\d\\s.,'’–-]*(?:${MONEY})?\\s*){1,2}$`, "u");
+const LURES = /%|(?:^|[^\p{L}])(?:app(?:s|li|en)?(?!\p{L})|l['’]application|applicazione|uygulama|aplicaci|aplicați|aplicativo|aplikac|sovellu|alkalmazás|приложени|застосун|εφαρμογ)|アプリ|应用|應用|앱|تطبيق|אפליקצי/iu;
 const FOOT_WORDS = 30;
+const FIELD_WORDS = 120;
 const FOOT_SHARE = 0.2;
 const FOOT_GAP = 32;
 const TABS_LEAST = 3;
 function isFootBar(bar, [x, y, w, h], read, viewportWidth, viewportHeight, reading) {
   const gap = viewportHeight - (y + h);
   const centred = Math.abs(x + w / 2 - viewportWidth / 2) <= viewportWidth * 0.05;
-  if (!centred || h > viewportHeight * FOOT_SHARE || gap < -A_FEW_PIXELS || gap > FOOT_GAP) return false;
+  // A chat beside a menu has its field in the middle of the rest.
+  if (!(centred || w >= viewportWidth / 2) || h > viewportHeight * FOOT_SHARE || gap < -A_FEW_PIXELS || gap > FOOT_GAP) return false;
   reading();
-  const { controls, loose, closes } = controlsOf(bar, read);
-  if ((loose && !(loose.length <= FOOT_WORDS && PRICES.test(loose))) || closes || asksForConsent(controls) || controls.some(({ says }) => says.length > FOOT_WORDS || COOKIES.test(says))) return false;
+  const { controls, loose, closes, field } = controlsOf(bar, read);
+  if (closes || asksForConsent(controls) || controls.some(({ says }) => says.length > FOOT_WORDS || COOKIES.test(says))) return false;
+  if (field) return loose.length <= FIELD_WORDS && !COOKIES.test(loose) && !LURES.test(loose);
+  if (!centred || (loose && !(loose.length <= FOOT_WORDS && PRICES.test(loose)))) return false;
   const tabs = controls.length >= TABS_LEAST;
-  if (!tabs && (gap > A_FEW_PIXELS || w < viewportWidth * 0.9)) return false;
+  if (!tabs && (gap > A_FEW_PIXELS || w < viewportWidth * 0.9 || controls.some(({ says }) => LURES.test(says)))) return false;
   const worded = controls.some(({ says }) => /\p{L}{2}/u.test(says));
-  if (controls.length === 1) return worded && controls[0].button && !/%|\bapp\b/iu.test(controls[0].says);
+  if (controls.length === 1) return worded && controls[0].button;
   return worded || (tabs && controls.every(({ button, href }) => button || !/^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)));
 }
 
@@ -468,14 +487,15 @@ function keysOf(buttons) {
 // the app: one that can be closed, as an offer, a welcome or a notice, a toast, one that
 // speaks of cookies, one that asks about a visitor's privacy with a button to answer by, a
 // chat's button, and one that holds a page in a frame and nothing else, as an ad does. One
-// with more to press than an offer has is a panel of the app's, with a notice in it that
-// closes, or a search.
-const OFFER_MOST = 6;
+// with more to press than an offer has, or with a field to search by, is a panel of the
+// app's, whatever in it closes, and so is a narrow one that runs down a side of the screen
+// (beside).
+const isBeside = ([x, , w, h], viewportWidth, viewportHeight) => h >= viewportHeight * 0.8 && w <= viewportWidth * 0.35 && (x <= FOOT_GAP || x + w >= viewportWidth - FOOT_GAP);
 const PRIVACY = /privacy|gdpr|datenschutz|confidentialité|privacidad|privacidade|riservatezza|gizlilik|プライバシー|隐私|隱私|개인정보/iu;
 const CHAT = /(?:^|[^\p{L}])(?:live ?)?chat(?:$|[^\p{L}])|message us|talk to us|ask us/iu;
-function isForAVisit(node, read) {
+function isForAVisit(node, read, beside) {
   const { controls, loose, closes, framed, toast } = controlsOf(node, read);
-  return (closes && controls.length <= OFFER_MOST) || toast || asksForConsent(controls) || (framed && !loose && !controls.length) || COOKIES.test(loose) || (PRIVACY.test(loose) && controls.some(({ button }) => button)) || (controls.length > 0 && controls.length <= 2 && controls.some(({ says, label }) => CHAT.test(says) || CHAT.test(label)));
+  return (closes && !beside) || toast || asksForConsent(controls) || (framed && !loose && !controls.length) || COOKIES.test(loose) || (PRIVACY.test(loose) && controls.some(({ button }) => button)) || (controls.length > 0 && controls.length <= 2 && controls.some(({ says, label }) => CHAT.test(says) || CHAT.test(label)));
 }
 
 // The pinned boxes of a snapshot, by the place of their nodes, with what each
@@ -622,7 +642,7 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight, share 
   const { pinned, under, names, parents, attributesOf, pinnedAbove, dialogAbove, unseenAbove, words } = read;
   let [asked, feet] = [0, 0];
   const asks = (node) => asked++ < BARS_MOST && asksAboutCookies(node, read);
-  const visits = (node) => asks(node) || (asked++ < BARS_MOST && isForAVisit(node, read));
+  const visits = (node, at) => asks(node) || (asked++ < BARS_MOST && isForAVisit(node, read, isBeside(at, viewportWidth, viewportHeight)));
   const told = [];
   const ends = Boolean(share.ends);
   for (const [node, box] of pinned) {
@@ -683,7 +703,7 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight, share 
     }
     // A wall put up over the drawing has a ground, and what stands on it comes after it.
     const panel = !walled && !(large && ground) && (onStage() || keys.has(node) || (ends && !large && asked++ < BARS_MOST && isKeypad(node, read)));
-    if (panel ? (large ? isToast(attributesOf(node)) : visits(node)) : box.low) continue;
+    if (panel ? (large ? isToast(attributesOf(node)) : visits(node, box.at)) : box.low) continue;
     const dims = Boolean(ground) && ground.solid < 1;
     const few = large && !dims ? A_FEW : 0;
     const whole = ground ? [{ at: seen, paint: ground.paint }] : pieces.length > PIECES_MOST ? [{ at: seen, paint: Infinity }] : pieces;
@@ -712,8 +732,8 @@ function overlaysOf(doc, strings, styleOf, viewportWidth, viewportHeight, share 
     }
     overlays.delete(node);
     // What is there for a visit alone goes out of the layer an app pins over all of its page.
-    if (panel && large) for (const [one, at] of boxesIn(node, read, doc.layout.bounds, screen)) if (visits(one)) overlays.set(one, at);
-    if (panel && !large && box.low) kept++;
+    if (panel && large) for (const [one, at] of boxesIn(node, read, doc.layout.bounds, screen)) if (visits(one, at)) overlays.set(one, at);
+    if (panel && !large && box.low && onStage()) kept++;
     if (large && kindOf(node)) own.add(kindOf(node));
     for (const one of drawn) under.push(one);
   }
@@ -733,10 +753,10 @@ async function inPagePixels(cdp, doc) {
   if (doc.textBoxes) doc.textBoxes.bounds = scaled(doc.textBoxes.bounds);
 }
 
-// Hides them, but for those pinned to a part of the page (see OF_THE_PAGE in page.js) that
-// do not say they are a cookie bar. Returns how many boxes it hid, how many of them
-// showed a loading sign as they were hidden, whether one filled half of the screen (big),
-// and how many were kept over a drawing. A page whose snapshot is larger than
+// Hides them, but for those pinned to a part of the page (see OF_THE_PAGE in page.js) or
+// behind it (see BEHIND) that do not say they are a cookie bar. Returns how many boxes it
+// hid, how many of them showed a loading sign as they were hidden, whether one filled half
+// of the screen (big), and how many were kept over a drawing. A page whose snapshot is larger than
 // SNAPSHOT_MOST (see page.js) has none of its fixed boxes hidden here: the snapshot is
 // not read, and the call fails.
 async function hideFixed(cdp, viewportWidth, viewportHeight) {
@@ -757,10 +777,10 @@ async function hideFixed(cdp, viewportWidth, viewportHeight) {
   let [hidden, signs, big] = [0, 0, false];
   for (const [i, [, box]] of boxes.entries()) {
     const nodeId = nodeIds[i];
-    const { sign, ofThePage } = nodeId ? await askBox(cdp, nodeId) : {};
+    const { sign, ofThePage, behind } = nodeId ? await askBox(cdp, nodeId) : {};
     const { attributes } = nodeId ? await cdp.send("DOM.getAttributes", { nodeId }).catch(() => ({})) : {};
     const own = new Map((attributes || []).flatMap((name, k) => (k % 2 ? [] : [[name, attributes[k + 1]]])));
-    if (ofThePage && !saysConsent({ id: own.get("id"), class: own.get("class") })) continue;
+    if ((ofThePage || behind) && !saysConsent({ id: own.get("id"), class: own.get("class") })) continue;
     big = big || seenOf(box, viewportWidth, viewportHeight) >= 0.5 * viewportWidth * viewportHeight;
     if (sign) signs++;
     // A node that vanished meanwhile needs no hiding.
@@ -774,18 +794,49 @@ async function hideFixed(cdp, viewportWidth, viewportHeight) {
   return { hidden, signs, big, kept };
 }
 
+// Whether nobody sees a box where it is pinned: what it stands in cuts it off there, or the
+// page itself lies over it with a colour or a picture of its own. A footer that comes out
+// from under the page at its end is pinned so, whatever it is made of.
+const BEHIND = `function () {
+  // One that is hidden for now only waits for its time.
+  if (this.checkVisibility && !this.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  const r = this.getBoundingClientRect();
+  const [left, top, right, bottom] = [Math.max(0, r.left), Math.max(0, r.top), Math.min(innerWidth, r.right), Math.min(innerHeight, r.bottom)];
+  if (!(right - left > 1 && bottom - top > 1)) return false;
+  const pinned = (el) => {
+    for (; el; el = el.parentElement || el.getRootNode().host) if (getComputedStyle(el).position === "fixed") return true;
+    return false;
+  };
+  const lies = (el) => {
+    const style = getComputedStyle(el);
+    const clear = /^rgba.*,\\s*([\\d.]+)\\)$|[/]\\s*([\\d.]+)\\)$/.exec(style.backgroundColor);
+    return Number(style.opacity) >= 0.95 && (/^(?:img|video|iframe|canvas)$/i.test(el.tagName) || !clear || Number(clear[1] || clear[2]) >= 0.95) && !pinned(el);
+  };
+  const were = [this.style.getPropertyValue("pointer-events"), this.style.getPropertyPriority("pointer-events")];
+  this.style.setProperty("pointer-events", "auto", "important");
+  let seen = false;
+  for (let i = 0; i < 9 && !seen; i++) for (let j = 0; j < 5 && !seen; j++) {
+    const there = this.getRootNode().elementsFromPoint(left + ((i + 0.5) * (right - left)) / 9, top + ((j + 0.5) * (bottom - top)) / 5);
+    const at = there.findIndex((el) => this.contains(el));
+    seen = at >= 0 && !there.slice(0, at).some(lies);
+  }
+  if (were[0]) this.style.setProperty("pointer-events", were[0], were[1]);
+  else this.style.removeProperty("pointer-events");
+  return !seen;
+}`;
+
 // What the element a node of the DOM agent is says before it is hidden: whether it shows
-// a loading sign, as one that is gone afterwards may only be hidden, and whether it is
-// pinned to a part of the page.
+// a loading sign, as one that is gone afterwards may only be hidden, whether it is
+// pinned to a part of the page, and whether it lies behind it.
 const GROUP = "easyscreenshotkit-clean";
 async function askBox(cdp, nodeId) {
   try {
     const { object } = await resolveOwn(cdp, { nodeId, objectGroup: GROUP }, 5_000);
     // With the check of the kit's world (see callOwn() in chrome.js): on a
     // node an old id of that world resolved in another, it fails.
-    const { result } = await callOwn(cdp, { objectId: object.objectId, functionDeclaration: `function () { return [Boolean(${SIGN_IN}(this)), (${OF_THE_PAGE}).call(this)]; }`, returnByValue: true });
-    const [sign, ofThePage] = (result && result.value) || [];
-    return { sign: sign === true, ofThePage: ofThePage === true };
+    const { result } = await callOwn(cdp, { objectId: object.objectId, functionDeclaration: `function () { return [Boolean(${SIGN_IN}(this)), (${OF_THE_PAGE}).call(this), (${BEHIND}).call(this)]; }`, returnByValue: true });
+    const [sign, ofThePage, behind] = (result && result.value) || [];
+    return { sign: sign === true, ofThePage: ofThePage === true, behind: behind === true };
   } catch {
     return {};
   }

@@ -89,7 +89,7 @@ test("sign-in, legal and other pages are left out with a reason", () => {
   assert.equal(reason("/company/careers"), "not a product page");
   assert.equal(reason("/contact-sales", "Contact sales"), "not a product page");
   // Nobody shows a page that asks for money or for an address.
-  for (const at of ["/advertise", "/sponsors", "/donate", "/subscribe", "/waitlist/", "/become-a-sponsor", "/donate-now", "/company/advertise-with-us.html"]) assert.equal(reason(at), "not a product page", at);
+  for (const at of ["/advertise", "/sponsors", "/donate", "/subscribe", "/waitlist/", "/join-waitlist", "/join-the-waitlist", "/become-a-sponsor", "/donate-now", "/company/advertise-with-us.html"]) assert.equal(reason(at), "not a product page", at);
   assert.equal(reason("/features/subscribe-buttons"), "");
   assert.equal(reason("/x", "Advertise"), "not a product page");
   // A page kept in a file is the page its name says.

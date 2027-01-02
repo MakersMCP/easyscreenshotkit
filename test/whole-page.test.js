@@ -208,7 +208,7 @@ test("a page that is a map or a game and holds no link is no loading screen, wha
     const notes = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8")).pages.map((page) => page.notes);
     assert.deepEqual(notes, [
       ["it is one drawing, as a map or a game is, so what it pins over that stays: give --hide the selector of a box that is not its own"],
-      ["the map, game or scene it is was still next to empty when it was taken, as one not drawn yet is: a computer with a graphics chip draws it sooner"],
+      ["the map, game or scene it is was still next to empty when it was taken: where the picture lacks it, it was not drawn yet, and a computer with a graphics chip draws it sooner"],
     ]);
   } finally {
     server.close();
